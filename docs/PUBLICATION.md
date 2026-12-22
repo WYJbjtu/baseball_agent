@@ -4,6 +4,10 @@ The designated remote is [WYJbjtu/baseball_agent](https://github.com/WYJbjtu/bas
 
 The implementation commit is `e53fffce3d02553c6914030608e571aea120ad8d`. The publication commit's **`Development-Revision:`** trailer identifies the exact subsequent development revision including documentation and captures. Use `git log -1 --format='%H%n%B'` on the initial public commit to see the public SHA and the corresponding private revision. A private SHA is an identifier, not a Git parent or a remote that collaborators need to fetch.
 
+## Dynamic visual answers update
+
+The next reviewed sync is based on public `953dc902a7a89245c31ba1dbdd2e9e719622c310`. Use the new public commit’s `Development-Revision:` trailer for the exact source revision, not a private Git parent. In addition to changes to existing shareable files, the reviewed additions are `ballagent/{presentation,portraits,spatial}.py`, `tools/{portrait_population,prepare_affiliations}.py`, `tests/test_{presentation,spatial}.py`, `docs/visual/{SPATIAL,VERIFICATION}.md`, 13 cropped `docs/screenshots/live-*.png` component captures and 775 hash-named WebP derivatives with attribution. The supplementary affiliations contain selected club/year facts and public revision links, not article text. Roster responses, source thumbnails, review workspaces, private overlays, inference records and full browser turns are not export inputs. See [verification](visual/VERIFICATION.md) and [attribution](../ATTRIBUTION.md).
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

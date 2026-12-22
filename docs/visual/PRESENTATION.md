@@ -1,51 +1,48 @@
-# Desk presentation contract · v1
+# Dynamic answers · presentation contract v1
 
-The cognitive runtime does **not** emit a layout or run UI code. The desk reads the existing terminal response, and a small adapter creates component specifications in the browser. The offline gallery calls the same renderer with a separate map of example results. No model calls, new roles, history endpoint, or mutation of `Run`, assessment or conversation memory are involved.
+The product Composer can choose **zero, one or several** visual components and where to put them. This is the existing Composer call, not a separate role, keyword router, question template or image generator. The answer is useful as text in the CLI and if every component fails. [Real browser checks and known misses](VERIFICATION.md) · [Measured location conventions](SPATIAL.md) · [Portraits](PORTRAITS.md) · [Parks](PARKS.md).
 
-## Wire boundary
+## From a request to the browser
 
-- `POST /api/ask` takes `{question, thread}`; `thread` is null initially. Match the cookie, exact numeric loopback Host, same origin, JSON content type and `X-Baseball-Desk: 1`. Request `Accept: application/x-ndjson`. `start` supplies `thread` and `request`; `progress`, `sample` and `draft` are nonfinal. A draft is a replacement snapshot, not a token delta. Only a matching `terminal.result` becomes the answer. `POST /api/finish` sends that same pair; **keep reading** the original stream. Cancel aborts it. Threads expire after 15 minutes idle or restart. The browser index is only DOM navigation, not durable history.
-- Terminal `answer` is inert prose plus a small Markdown subset. `citations` provides eligible HTTPS links with local/provider/original distinctions. `observations` is the server's published `Observation.native()` projection, **not** all computations. `analysis_tables` names retained `tN` and figure handles. `/api/artifact` resolves `(cookie, thread, request, ref, offset)` or `format=png` on demand. Inline PNGs are attached near a matching citation, deduplicated by digest. Expired or wrong-session handles do not expand access. Execution, resource detail and the Research inspector remain disclosures, not evidence.
-- Model-free `/api/lookup` uses the same observation adapter. `/api/rank` already emits compatible records, but has no separate gallery-to-live dispatch. There is no endpoint accepting browser-authored observations, HTML, arbitrary formulas, dynamic URLs, SVG paths or model code.
+1. `POST /api/ask` still takes `{question, thread}` (null thread initially) with numeric loopback Host, same origin, cookie and `X-Baseball-Desk: 1`. `Accept: application/x-ndjson` yields `start` with request/thread, provisional progress, samples and replacement drafts, then the matching terminal. `POST /api/finish` uses that same pair; keep reading the original stream. Cancellation aborts it. No browser-supplied component plan, measurements or executable markup endpoint exists.
+2. `product_composer.py` presents the available evidence and a small vocabulary of optional choices, including dated venue keys. Catalog hints are not evidence. Composer writes complete Markdown, then optionally a line containing `:::visuals` and up to six JSON objects. `after` counts prose blocks from 1 (paragraph, heading, list or table); omitted or out-of-range positions use the end. The rest of the answer never depends on successfully rendering a chart. For example, **control data only**, assuming an eligible `t0` with two seasons:
 
-## Render, then bind
+   ```text
+   :::visuals
+   {"kind":"players","ref":"t0","rows":[0,1],"after":1}
+   {"kind":"trend","ref":"t0","metrics":[{"column":"speed","n":"measured","unit":"mph"}],"after":2}
+   ```
 
-`await Scorebook.load()` reads the allowlisted same-origin catalogs once per page. `Scorebook.render(spec, records)` returns a DOM node; it does not attach to the document or issue queries. The following runs on an open gallery page using its small aggregate examples:
+3. `model_stream.article` withholds partial fences and the whole suffix from drafts. Usage, refusal, completion, source-copy and inspection controls still apply. If the provider reaches the token cap **in the suffix**, completed prose survives; truncated ordinary output is not a finished answer. `presentation.split` removes the suffix regardless of validity. Duplicate keys, unexpected data, unrecognized selectors and bad bindings do not become prose. A malformed visual can be discarded independently. No retry or extra model call to repair a visual. Finish Now omits the optional editor.
+4. `presentation.compile_views` binds references on the server. `oN` denotes a position in **this turn’s published observations**, not an internal `rN`. `tN` must be retained, non-local, admitted with a basis line and matching inspectable citation (or the dedicated native-measurement terminal). Provisional unreviewed tables in other terminals are not drawable. Previous results must be legitimately imported and republished with new references. A drawing cannot introduce a quotation: free-form boards are omitted when a facts-only private passage is present. URLs, paths, markup, arbitrary styles, SVG commands, record bodies and measured points are not Composer fields.
+5. `Run.presentation` crosses the same worker delivery boundary as the answer, never the memory service. Optional terminal `presentation: {v:1, request, items:[{after,spec,records}]}` is independent of `answer`, `citations`, `observations`, `analysis_tables`, usage and the Research inspector. No saved layout or conversation database. `/api/artifact` continues to bind cookie, thread, request, reference and page offset (or PNG format). Existing PNGs are deduplicated by digest near their citation. Wrong/expired handles cannot grant new access. A thread expires after 15 minutes idle or server restart.
+6. `Scorebook.place` checks the request, resolves only the supplied records, and inserts nodes next to the original blocks without changing the underlying evidence. A missing catalog, image or renderer cannot prevent text delivery. The renderer creates elements and text, never evaluates output or inserts model markup. Same-origin catalogs and images, allowlisted palette, finite coordinates and CSP remain in effect. An empty editorial choice means text alone. Model-free exact lookup and the older native observation adapter retain their automatic rendering for compatible small sets without a plan.
 
-```js
-const rows = await Scorebook.read('fixtures');
-const view = Scorebook.render({v:1, kind:'players', refs:['fried','snell'],
-                              metrics:['pitch_speed','usage_pct']}, rows);
+## Selectors and trusted records
+
+| Choice | Source and constraints |
+|---|---|
+| `players` | Select published observations by `refs`, or `ref`/`refs` naming native tables and optional zero-based `rows`. Up to 10 cards; compact above two. Repeating a player with different years/scopes is valid. Select up to six `metrics` by actual column name; without a list, use the recognized measured columns of that table. `role` disambiguates pitcher and batter. No name joins. |
+| `trend` | One numeric metric, 2–10 distinct ordered seasons. SQL uses one relation, verified season dimension, one player/role and constant non-year dimensions. Observation scopes must match apart from year. Points, reported n and years remain readable by scrolling a wide plot. The vertical range spans the observations, not necessarily zero. Lines connect the displayed years; intervening seasons are not estimates. |
+| `mix` | A published pitch-only breakdown, or one grouped relation with a real `pitch_type` dimension and a verified direct pitch-row `COUNT(*)` selected by `count`. No selected row subsets. At most 18 distinct pitch labels, including unclassified if present. Native bars show counts and `100 × count / sum(listed counts)`. A filtered/limited list is not necessarily the whole repertoire. |
+| `locations` | One or more native distribution tables, optional `rows`, `display` = `heat`, `density` or `scatter`. Up to six compatible groups, positive denominators, one coordinate frame and common scale. Native bins and captions only. [Aggregation, orientation, exclusions and normalization](SPATIAL.md). |
+| `park` | `park` is a dated key such as `BOS@2025`. Server and renderer join team, venue and edition. Includes club, city, feature, reference, schematic and distances, not a current schedule. |
+| `board` | Reusable field or zone plus **new, hypothetical** annotation layers. May carry a dated field background. No fixture IDs or measured mode in this input. |
+
+`sql_tools.display_bindings` tracks simple projections through SQL scopes. A direct mean/min/max of a known physical field carries a label and unit, and binds `n` to a matching non-null count from the same aggregation. `COUNT(*)` is valid for this purpose only with a guaranteed non-null filter. An incompatible `n` is replaced with a verified count if available, otherwise omitted. A count, rank or player ID is not a velocity. Ranks must be returned `RANK`/`DENSE_RANK` values, not preview positions; eligibility and tie rules still belong in the answer and inspected method. A projected dimension cannot be relabeled to switch batter and pitcher. Single-year/single-subject bindings are accepted when unambiguous. Missing values are dashes, not zeros. Nonzero values too small for the selected decimals use scientific notation.
+
+The compiler does **not** prove the meaning of arbitrary derived formulas or the adequacy of the population. Reviewed custom numeric columns may retain their column label, requested display precision and appropriate units; `fraction` converts a 0–1 value to a percentage, `%` expects 0–100. Filters on simple native dimensions are displayed when established. Complex result sets may say “Scoped sample”, lack sample labels, or have no view. Inspect the native method and accompanying analysis, not a badge or photograph, for exact coverage. Names, team spans, reviewed photo assets and samples are separate bindings.
+
+## Composing a teaching board
+
+```json
+{"kind":"board","view":"field","park":"BOS@2025","title":"One possible relay","marks":[{"type":"marker","at":[-70,150],"ink":"navy","label":"SS"},{"type":"arrow","points":["LF",[-70,150]],"ink":"blue"},{"type":"arrow","points":[[-70,150],"H"],"ink":"brick"},{"type":"route","points":["2B","3B","H"],"ink":"gold"}],"legend":[{"ink":"gold","label":"Runner"}]}
 ```
 
-| Kind | Spec and data | Shipping use |
-|---|---|---|
-| `players` | `refs` (1–10 keys), optional `compact`, optional ordered `metrics` subset. Each row selects its own measurements by default. `rank` adds a position. Repeated MLBAM IDs with different scopes compare seasons. | **Live**: 1–6 eligible observations; compact beyond two. Missing or larger sets keep the underlying answer/evidence. Expanded, ranked and multiple-period fixtures. |
-| `mix` | Single reference with pitch-only `breakdown` of `{pitch,rows,usage_pct}`; bars show all scoped rows including unclassified, not only non-null speeds. | **Live** for compatible grouped observations; skipped for multi-dimensional or non-pitch groupings. Also in the gallery. |
-| `trend` | Ordered references to the same player, period and filter, different years; `metric` selects a common finite value. Point labels and sample sizes, vertical scale spanning observed values. | Gallery; no inference from arbitrary SQL columns. |
-| `park` | `team` and `venue` are numeric catalog IDs, verified against the club association. Dated team, field, dimensions, site and notes. | Atlas, 2025 reference. |
-| `board` | `view: 'field'` or `'zone'`, optional field `venue`, `mode`, `title`, optional `text`, `legend: [{ink,label}]`, `marks` **or** a measured `ref`. | Gallery only, including one measured aggregate grid. No inferred real positions or movement. |
+- `templates.json` supplies reusable geometry. Field points are feet from home, +x toward first/right and +y toward center. Named points `H`, `1B`, `2B`, `3B` are bags; `P`, `C`, `SS`, `LF`, `CF`, `RF` are illustrative positions. Set other positions explicitly. A `route` lists adjacent bases in order and becomes a dashed arrow. No game or player tracking is inferred.
+- Zone boards use the catcher’s view, bottom left `(0,0)`, top right `(1,1)`, with room around the box. These are normalized **illustrative targets**, not measurements. Draw numbered markers and explain the sequence in the legend or prose.
+- Up to 32 marks: `marker`, `point`, `label` at a point; `line`, `arrow`, `area` or `route` with 2–16 points (polygon ≥3). Four inks: navy, blue, brick, gold. Optional dashed strokes. Draw areas underneath paths, markers and plain-text callouts. A field diagram for an unsupported year uses the generic field. Model choices can be tactically mistaken, crowded or incomplete; the label is not an endorsement of the play.
 
-A **record** for a player has `player` (positive MLBAM ID), display `name`, `role`, `year`, `period`, `filters`, `source`, `metrics: {key:{value,n}}`, optional `note`, `rank`, `breakdown`. Values are finite numbers or explicit null (dash, not zero). Supported keys/units are in `visuals.js`: observed event counts, `pitch_rows`, `pitch_speed`, `pitch_spin`, `exit_velocity`, `usage_pct`. Each metric's `n` is independent; usage uses the scoped pitch population, speed/spin use their measured samples. Live records derive these from `scope`, `player_id`, `samples`, `value`, `source` and, if present, `ranking.position` and `breakdown`. The browser uses array offsets only **within this terminal projection**. They are not `rN` and cannot be reused across requests. Do not parse figures out of a narrative or pass model-written numbers as artifacts.
+## Gallery versus live use
 
-**Assets** stay separate. Portraits are selected only by MLBAM ID and a local content-addressed filename. Absent or failed images use an anonymous illustration. The pre-existing Wiki's `players.json` supplies names and `affiliations.json` supplies dated context, with five additional 2022 entries in `season-clubs.json`. No club is displayed on ambiguous spans. A club is a season annotation, not a team filter on the sample, and photo uniforms are not evidence. `parks.json` has the dated franchise/team and venue links, not a live team feed. See [portraits](PORTRAITS.md) and [parks](PARKS.md).
-
-## Spatial vocabulary
-
-`templates.json` defines field, bases, illustrative positions, zone, marks and fixed palette. `boards.js` draws the base first and a separate annotation layer. +x is toward first base/right field; +y toward center; feet from home. Pitch locations use the catcher's view, normalized from bottom-left `(0,0)` through top-right `(1,1)`. A 3×3 `heat` array runs **top row first, left to right**. The measured example uses pitch centers, not personalized zones, calls or paths. Counts are for half-open bounds −17/24 ≤ x < 17/24 ft, 1.5 ≤ z < 3.5 ft.
-
-```js
-const teach = {v:1, kind:'board', view:'field', venue:3, mode:'illustrative',
-  title:'Relay option', marks:[
-    {type:'marker', at:[-55,143], label:'SS', ink:'navy'},
-    {type:'arrow', points:[[-64,158],[-92,217]], ink:'brick'}
-  ], legend:[{ink:'brick',label:'Possible coverage'}]};
-const heat = {v:1, kind:'board', view:'zone', mode:'measured',
-              title:'Four-seam pitch centers', ref:'snellZone'};
-```
-
-`schematic` has an empty `marks` list. `illustrative` supports `marker`, `point` and `label` (`at`); `area`, `line`, `arrow` and `cloud` (`points`); and `heat` (`cells`). `ink` is one of navy, brick, gold, blue. A `measured` spec cannot supply marks. It resolves a **separate input record** with matching view/venue, source and point/cloud/heat marks only. It cannot supply a measured trajectory, tactical arrow or quote. Runtime checks bound counts, dimensions, finite coordinates, links and labels; fail closed to an unavailable note or the original answer. The fixture adapter is trusted code, not an external protocol or permission for a model to create the record map. The renderer builds elements, attributes and text; it never evaluates content. CSP disallows script injection, remote assets and inline handlers.
-
-## Next integration boundary
-
-A future selector would need request-scoped validated **references**, not model-produced result bodies: stable publication IDs for observations, admitted `tN` column/unit/denominator mappings, direction and comparison baselines, dates, coordinate frame and calibration, explicit measured vs illustrative status, permitted captions and placement anchors. Verify filtered/tied groups, multi-club seasons and source authority server-side. Do not send local-only artifacts, private directories or portraits back to the processor. Preserve plain responses and the existing Figure/Context lifetimes. No automatic chart choice, Semantic Interpreter, role-policy or research lifecycle changes in v1.
+`await Scorebook.load()` and `Scorebook.render(spec, records)` use the same renderer in both modes. `serve --gallery` has no API. The searchable portrait shelf, atlas navigation, authored bilingual example, staged stream and failure states, and fixture-only low-level `cloud`/`heat` marks remain demonstrations. The live Composer does **not** choose canned gallery answers. All six component kinds above are available during real conversations. There is no live trajectory, batted-ball flight, fielder-tracking or surveyed park overlay source. A grid of plate crossings must not be interpreted as any of these.

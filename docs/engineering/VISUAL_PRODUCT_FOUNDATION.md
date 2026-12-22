@@ -1,5 +1,7 @@
 # Visual product foundation · V2
 
+> Historical report for the first visual release. For subsequent live integration, roster coverage, and verification see [Dynamic visual answers](../visual/VERIFICATION.md). Counts and gallery-only boundaries below describe the earlier revision.
+
 **Baseline:** `0e38a4c` → **implementation:** `e53fffce3d02553c6914030608e571aea120ad8d`. [Publication and revision mapping](../PUBLICATION.md) · [setup](../DEVELOPER_SETUP.md) · [presentation contract](../visual/PRESENTATION.md).
 
 ## What shipped

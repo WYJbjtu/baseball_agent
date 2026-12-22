@@ -282,6 +282,11 @@ async def complete(role, instructions, data, schema, run: Run):
                 if native:
                     if reason!='stop':raise Stop('native search incomplete')
                     return deepseek_web.native_hits(choice['message'],usage,run)
+                if product and prose and reason=='length' and isinstance(content,str):
+                    from .presentation import split
+                    # A cut-off optional graphic must not cost a complete article.
+                    body,suffix=split(content)
+                    if body.strip() and body!=content:content,reason=body,'stop'
                 if product and (reason=='length' or reasoning_only):
                     blank=content is None or isinstance(content,str) and not content.strip()
                     structured=isinstance(content,str) and re.match(r'\s*(?:```json\s*)?[{\[]',content) and not re.search(r'"(?:refusal|denied|error)"\s*:',content)

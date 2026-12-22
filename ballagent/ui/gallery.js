@@ -26,21 +26,25 @@
       widgets('trend',[2019,2020,2021,2022,2023].map(y=>'cole'+y),{metric:'pitch_speed'}),
       subhead('Fastest four-seam averages'),el('p','caption','Top three · 2022 regular season · at least 1,000 measured four-seamers per pitcher.'),
       widgets('players',['rank0','rank1','rank2'],{compact:true,metrics:['pitch_speed']}));
-    const search=el('input');search.type='search';search.placeholder='Name, alias or MLBAM ID';search.setAttribute('aria-label','Find a portrait');
-    const shelf=el('div','shelf'), photos=Object.entries(catalog.players.players||{});
+    const search=el('input');search.type='search';search.placeholder='Name, MLBAM ID, club or photo date';search.setAttribute('aria-label','Find a portrait');
+    const shelf=el('div','shelf'), photos=Object.entries(catalog.players.players||{}).flatMap(([id,who])=>
+      who.assets.map(key=>[id,{...who,...catalog.players.assets[key]}]));
     const normalize=s=>s.normalize('NFKD').replace(/\p{Mark}/gu,'').toLowerCase();
     function find(){
       shelf.replaceChildren();const q=normalize(search.value.trim());
       for(const [id,p] of photos){
-        if(!/^[0-9a-f]{64}\.webp$/.test(p.file) || !normalize([id,p.name,...(p.aliases || [])].join(' ')).includes(q))continue;
+        if(!/^[0-9a-f]{64}\.webp$/.test(p.file) || !normalize([id,p.name,p.team,p.capture,...(p.aliases || [])].join(' ')).includes(q))continue;
         const box=el('figure'),img=el('img');img.loading='lazy';img.alt=p.name;
         img.src='/assets/portraits/'+p.file;img.onerror=()=>img.replaceWith(el('small','','Image unavailable'));
         const a=el('a','',p.name);a.href=p.source;a.target='_blank';a.rel='noopener noreferrer';
-        box.append(img,a,el('small','',`MLBAM ${id} · ${p.credit} · ${p.license} · crop`));shelf.append(box);
+        const credit=el('small','',`${p.team || (p.neutral?'Neutral':'Club unverified')} · ${p.capture || 'Date unknown'} · MLBAM ${id} · ${p.credit} · `);
+        const license=el('a','',p.license);license.href=p.licenseUrl;license.target='_blank';license.rel='noopener noreferrer';
+        credit.append(license,' · crop');credit.title=p.context;
+        box.append(img,a,credit);shelf.append(box);
       }
       if(!shelf.children.length)shelf.append(el('p','','No matching local portraits.'));
     }
-    exhibit.append(subhead('Portrait index'),search,shelf);find();search.oninput=find;
+    exhibit.append(subhead('Portrait index'),el('p','caption',`${photos.length} photos · ${Object.keys(catalog.players.players || {}).length} players. Club and date describe the image, not a roster.`),search,shelf);find();search.oninput=find;
   }
   function parks(){
     const {teams,parks,asOf}=catalog.parks;

@@ -85,7 +85,7 @@ def smoke(browser, out, cancelled, prior):
         page.wait_for_selector('.shelf img');wait('document.querySelector(".portrait img").naturalWidth>0')
         assert page.locator('.player').count()==7 and page.locator('.trend svg').count()==1
         if width in [390,1400]:capture('players'+mobile,False)
-        page.fill('.wrap input[type=search]','大谷翔平');assert page.locator('.shelf figure').count()==1
+        page.fill('.wrap input[type=search]','大谷翔平');assert page.locator('.shelf figure').count()>=2
         page.click('#sections a[href="#parks"]')
         page.wait_for_selector('.park-profile .board')
         if width in [390,1400]:capture('parks'+mobile)
@@ -110,6 +110,23 @@ def smoke(browser, out, cancelled, prior):
             wait('document.querySelector("#draft").textContent.endsWith("sizes.")')
             capture('stream-narrow')
         assert page.evaluate('document.body.scrollWidth<=innerWidth')
+    # Club, capture date and identity must be independently checked. A
+    # transfer year without a narrower sample is not a one-uniform decision.
+    assert page.evaluate('''async()=>{
+      const pick=(player,year,team)=>Scorebook.resolvePortrait({player,year,team});
+      const card={answerBody:document.createElement('div')};card.answerBody.className='analysis';
+      card.answerBody.append(document.createElement('p'),document.createElement('p'));
+      const item={after:1,spec:{v:1,kind:'park',team:111,venue:3,season:2025},records:{}};
+      const data={request:'live',presentation:{v:1,request:'previous',items:[item]}};
+      await Scorebook.place(card,data);if(card.answerBody.children.length!==2)return false;
+      data.presentation.request='live';data.presentation.items.unshift({...item,spec:{kind:'bad'}});
+      await Scorebook.place(card,data);
+      return card.answerBody.children.length===3 && !!card.answerBody.children[1].querySelector('.park-profile') &&
+        pick(543037,2014)?.team==='PIT' && pick(543037,2019)?.team==='HOU' && pick(543037,2022)?.team==='NYY' &&
+        pick(660271,2022)?.capture==='2022-07-08' && pick(660271,2024)?.team==='LAD' &&
+        !pick(453286,2021) && pick(453286,2021,'WSH')?.team==='WSH' && !pick(453286,2021,'LAD') &&
+        pick(605141,2019)?.team==='BOS' && !pick(999999,2023) && !pick(605483,2022);
+    }''')
     # Exercise missing derivatives, malicious labels and rejection of ungrounded motion.
     assert page.evaluate('''()=>{
       const s={v:1,kind:'board',mode:'illustrative',view:'zone',title:'<script>',marks:[{type:'label',at:[0,0],ink:'navy',label:'<img src=x>'}]};

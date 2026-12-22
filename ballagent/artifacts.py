@@ -197,6 +197,7 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
     if tab.get('png'):
         out['figure'] = figure(tab)
     if checks:=tab.get('version',{}).get('population_checks'):out['population_checks']=checks
+    if spatial:=tab.get('version',{}).get('spatial'):out['spatial']=spatial
     if method:
         out.update(method=tab['code'], version=tab.get('version',{}))
         if tab['source'] in ('parquet','postgres'):
@@ -357,6 +358,7 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
         if t.get('local_only'):
             continue
         item = {k:t[k] for k in ('source','years','inputs')} | {'ref':ref}
+        if spatial:=t.get('version',{}).get('spatial'):item['spatial']=spatial
         if deduplicate and t['code'] in included:
             item['method_ref']=included[t['code']]
         elif size(t['code']) <= budget:
@@ -380,6 +382,8 @@ def display(ref, tab, budget):
     data = [f"{ref} ({tab['source']}, years {tab['years']}, {v['total_rows']} result rows" +
             (f", inputs {', '.join(tab['inputs'])}" if tab['inputs'] else '') +
             (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]
+    if spatial:=tab.get('version',{}).get('spatial'):
+        data.extend(spatial[k] for k in ('coordinates','vertical','population','grid','density'))
     def display_row(row):
         cells = list(map(cell,row))
         for name in ('pitcher','batter'):

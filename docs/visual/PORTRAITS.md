@@ -1,48 +1,106 @@
-# Portraits · editorial asset register
+# Player photography · 2026-12-22 UTC
 
-The machine-readable **[attribution register](../../ballagent/ui/assets/players.json)** is part of the distribution. Every 240 × 240 [portrait](../../ballagent/ui/assets/portraits) is a square crop, resize and WebP conversion of the credited Wikimedia Commons work, distributed under **that image's own license**. Each MLBAM entry identifies its title, creator(s), Commons source and license link, including version, modification notice and review date. Keep those credits with copies, including in screenshot publications. No claim to endorsement, trademarks, publicity rights or blanket photographic rights. A uniform belongs to the image, **not** necessarily to the season or team being analyzed. Portraits are only editorial identifiers, not evidence or model inputs.
+The [attribution register](../../ballagent/ui/assets/players.json) ships with [892 local photos](../../ballagent/ui/assets/portraits) for **761 MLBAM identities**. Every file is a reviewed 240 × 240 square crop, resize and WebP conversion of a Wikimedia Commons photograph. These are editorial identifiers, not an official headshot product, evidence, a model input or a roster database. Keep the per-image credits, links, licenses and change notices with copies. Publicity, endorsement, trademark and other rights may apply independently.
 
-## Snapshot · 2026-12-22 UTC
+## What is covered
 
-- 117 distinct photos (1,466,442 encoded bytes): 32 [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), 7 [BY 4.0](https://creativecommons.org/licenses/by/4.0/), 58 [BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), 1 [BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), 19 [BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Attribute all images. Adaptations here retain the original license, including ShareAlike where required. Commons upload revision time (`version`) is not a capture date. For source history, further credits and any earlier cropping see `source`.
-- 41 of 44 project [Wiki identities](../../ballagent/wiki_assets/players.json) (93.2%). No suitable selected image yet for Devin Williams, Luis Gil or Julio Rodríguez. No fake photos, MLB headshot scraping or remote image fallthrough.
-- 92 of 2,563 distinct pitcher IDs (3.59%) in the operator's 2015–2023 pitch archive, **50/50** among those with the most retained rows. Includes all game types, including pitchers with short stints and position players who pitched; rank by valid rows, then lower numeric ID. Not the entire MLB population, PostgreSQL dictionary or an estimate of current-roster coverage. Populations overlap. Coverage uses the same year, name and positive-ID guards as `knowledge_data.archive_records`. No private partition, ranking or directory export. The local identity pool is never sent to an image service.
-- Public card lookup is by exact **MLBAM number**, not a name, team, Retrosheet ID or photo filename. Where available, names and aliases come from the project's Wiki; otherwise the public biography title identifies the reviewed person. The small file only indexes illustrated players. Keep analysis periods, affiliations, performance and sample sizes out of it.
+- **117 previous images preserved**, including their original filenames and attribution. Historical review added 275 assets for 208 people (152 new identities). The current-roster pass added another 500 for 492 new identities, including eight additional variants. In total 90 people have multiple photos; 77 have photos with multiple verified MLB clubs. Examples: Gerrit Cole (PIT/HOU/NYY), Shohei Ohtani (LAA/LAD), Mookie Betts (BOS/LAD), Juan Soto (WSH/SD/NYY/NYM), Max Scherzer (DET/WSH/NYM). This is not exhaustive career coverage.
+- **679 photos** have an identified MLB club context (557 people); four are reviewed neutral; 209 have no usable MLB club binding. Minor-league, college, national or other uniforms are not silently assigned to an MLB parent. The gallery shows all reviewed photos. The stricter card selector may use a silhouette even for a pictured player. Capture precision: 802 day, 20 month, 63 year, 7 unknown. A date on a Commons upload is **not** a capture date.
+- **42/44** project [Wiki identities](../../ballagent/wiki_assets/players.json). Luis Gil and Julio Rodríguez remain absent after review. **310/2,563** distinct pitchers in the operator's 2015–23 archive, including **50/50** highest by retained pitch rows. This count uses positive pitcher IDs, valid names and dates in the matching partition; all game types, including short stints and position players pitching. Rank ties break by lower numeric ID. No roster, private partition, dictionary or ranking is bundled. The populations overlap; these figures are not additive.
+- **10,797,006 encoded bytes.** Licenses by photo: CC BY 2.0: 239, 3.0: 2, 4.0: 146; CC BY-SA 2.0: 287, 3.0: 15, 4.0: 114; CC0 1.0: 89. Each adaptation retains the terms for that image, including ShareAlike where required. CC0 is an explicit dedication, not the same as an unverified “public domain” label. [Attribution](../../ATTRIBUTION.md).
 
-## Use and restore
+### Dated roster census, not a claim of complete active-player coverage
 
-No runtime dependency or request to Commons. From the project root:
+For **2026-12-22**, checked the MLB Stats API [sport/season club list](https://statsapi.mlb.com/api/v1/teams?sportId=1&season=2026) against all 30 team IDs, then each `/api/v1/teams/{id}/roster/{40Man|active}?date=2026-12-22` response. Both returned the same **1,192 unique players**, all status `A`, matching teams. This is an **offseason** snapshot, not 30 in-season 26-man lists, injured-list coverage, minor-league systems, free agents or everyone who played in 2026. A future API replay can differ. Join on exact MLBAM ID. Count identities, not files or name matches.
+
+| Club | Population | Any photo | Any MLB club | Roster club | Club + capture year |
+|---|---:|---:|---:|---:|---:|
+| ARI | 38 | 14 | 12 | 9 | 8 |
+| ATH | 40 | 16 | 4 | 1 | 1 |
+| ATL | 40 | 23 | 18 | 13 | 4 |
+| BAL | 40 | 13 | 10 | 6 | 3 |
+| BOS | 39 | 16 | 13 | 4 | 1 |
+| CHC | 40 | 18 | 9 | 3 | 2 |
+| CIN | 40 | 20 | 9 | 6 | 1 |
+| CLE | 40 | 21 | 18 | 16 | 5 |
+| COL | 40 | 13 | 10 | 1 | 0 |
+| CWS | 40 | 12 | 5 | 0 | 0 |
+| DET | 40 | 22 | 11 | 6 | 5 |
+| HOU | 40 | 13 | 9 | 6 | 0 |
+| KC | 40 | 29 | 10 | 4 | 0 |
+| LAA | 39 | 18 | 9 | 7 | 0 |
+| LAD | 40 | 26 | 20 | 16 | 1 |
+| MIA | 40 | 14 | 7 | 2 | 0 |
+| MIL | 40 | 17 | 12 | 8 | 4 |
+| MIN | 39 | 17 | 8 | 2 | 1 |
+| NYM | 40 | 28 | 25 | 18 | 8 |
+| NYY | 40 | 15 | 9 | 3 | 0 |
+| PHI | 39 | 23 | 14 | 9 | 0 |
+| PIT | 40 | 16 | 6 | 4 | 1 |
+| SD | 40 | 23 | 15 | 12 | 4 |
+| SEA | 38 | 18 | 11 | 5 | 2 |
+| SF | 40 | 13 | 11 | 3 | 0 |
+| STL | 40 | 19 | 17 | 15 | 4 |
+| TB | 40 | 19 | 10 | 7 | 5 |
+| TEX | 40 | 18 | 11 | 3 | 0 |
+| TOR | 40 | 19 | 11 | 4 | 1 |
+| WSH | 40 | 12 | 7 | 5 | 0 |
+| **Unique union** | **1,192** | **545** | **341** | **198** | **61** |
+
+Thus **45.72%** have any reviewed photo, **16.61%** have one matching the roster club and **5.12%** have a club-and-year match. Even a match does not establish the player’s role, contractual status, current appearance or affiliation on a particular day.
+
+**647 without a reviewed photo** in this pass (one disposition per missing identity): 276 no lead image returned, 186 no verified English biography link among titles tested, 65 unusable crops, 46 public-domain labels outside the allowlist, 32 review flags or video-derived files, 22 reviewed alternatives unsuitable, 9 artist missing or special terms, 7 identity/context conflicts, 2 held for further rights review, 2 no Commons metadata. This describes the search and clearance limits, not a finding that photos do not exist. The historical pass also left gaps: for example no acceptable Padres variant for Blake Snell. A busy Commons search was not retried.
+
+## Register and selection
+
+- Schema 2: `players[mlbam]` holds `name`, `aliases`, a public identity link and an ordered list of `assets`. Each key identifies one `assets[assetId]`, where the ID is the derivative SHA-256; `file` is that digest plus `.webp`. Multiple years and clubs coexist; no replacement on transfer. A photo has its own MLBAM ID, `team` or null, `neutral`, `capture` (ISO year/month/day precision or null), `precision` and reviewed `context`. The team is what the photographer captured or identified, **never inferred from the career list**. Context may include a training uniform or club event rather than a playing appearance.
+- `title`, `credit`, `identity`, `source`, `license`, `licenseUrl`, `changes`, `reviewed`, `acquired` and upstream upload `version` retain provenance. `originalSha1` identifies the Commons revision; it is **not** a claim to have downloaded the full original. The reviewed thumbnail URL, SHA-256 and pixel crop plus derivative hash bind restoration. The register contains neither candidate descriptions nor private source records.
+- Club scope comes first from a verified pitching/batting team in the result. Otherwise show the [Wiki seasons](../../ballagent/wiki_assets/affiliations.json) or [supplementary spans](../../ballagent/ui/assets/season-clubs.json) as a **season annotation**, not a performance split. The latter contains 699 identities: 697 linked Wikipedia revision references for selected MLB playing seasons and two retained MLB profile entries. These are facts, not copied biographies. Codes are normalized, e.g. Oakland → ATH. Overlapping years remain multiple; spans do not claim days, transactions, current rights or appearances. `python -m tools.prepare_affiliations /absolute/private/proposal.json` proposes literal spans from linked public biographies with unique matching MLB profile IDs. Verify revisions, aliases, non-MLB leagues, coaching sections, mixed years and unsupported franchises before merging. Some histories are deliberately partial.
+- For a single team choose a verified same-team picture nearest the season (same year first, unknown date last), then reviewed neutral. For a mixed season prefer neutral; never choose one of two clubs based on gallery order. If there is no club information, an unambiguous same-year picture may identify the person, with photo club and date explicitly labeled. Otherwise show the anonymous illustration. A failed download also leaves it visible. Photos never establish names by resemblance or change the analysis. Search the gallery by name, alias, ID, club or capture date.
+
+## Verify locally
 
 ```sh
 python tools/prepare_portraits.py coverage
-# Optional, local only; requires DuckDB and operator-supplied trusted partitions:
-python tools/prepare_portraits.py coverage --archive "$BASEBALL_ARCHIVE"
-python -m pytest -q tests/test_portraits.py
+python tools/prepare_portraits.py coverage --archive "$BASEBALL_ARCHIVE"  # optional, DuckDB
+python -m pytest -q tests/test_portraits.py tests/test_visuals.py
+# With separate authorization to collect roster facts, in a new private directory:
+umask 077
+work=$(mktemp -d)
+python tools/portrait_population.py "$work/roster" --collect 2026-12-22
+python tools/portrait_population.py "$work/roster"  # offline rerun; --missing is local-only
 ```
 
-Prefer restoring published images from Git. For optional maintenance, use a separate environment with `python -m pip install Pillow requests beautifulsoup4` (snapshot used Pillow 12.2.0 / libwebp 1.6.0, requests 2.34.2, beautifulsoup4 4.14.3). `python tools/prepare_portraits.py restore 657277` checks the file and, **only if absent**, requests the listed Wikimedia thumbnail and reproduces the approved crop. Omit IDs to check all. Both the input and encoded output must match SHA-256; changed thumbnails and encoder drift require review, not silent substitution.
+Roster tooling keeps projected facts and source receipts **outside** the project. Do not commit or redistribute that directory. Respect [MLB terms](https://www.mlb.com/official-information/terms-of-use). The audit rejects wrong dates, club sets, duplicate IDs and inconsistent membership. No archive directory, conversation or dossier is used for public discovery.
 
-## Add or replace a photo
+## Acquire a missing player or variant on demand
 
-This is an operator-run maintenance command, not a new research provider. Respect Wikimedia's [API etiquette](https://www.mediawiki.org/wiki/API:Etiquette) and [media reuse guidance](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia). Use a private working directory **outside the checkout**. Never publish this review cache. Names here are public biography titles, not private dictionary search terms.
+Normal serving, lookup and the gallery need **no remote photos**. Discovery of an unknown image is an explicit operator action, not a free-running chat search. Use the `visual` extra (`uv sync --locked --extra visual --extra webui`), a private working directory and an independently established public MLBAM number/title. Respect [Wikimedia API etiquette](https://www.mediawiki.org/wiki/API:Etiquette) and [reuse guidance](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia). No MLB headshot scraping. Stop on refusals or rate limits.
 
 ```sh
 umask 077
 work=$(mktemp -d)
-# Example: re-evaluate an already published photo.
+cache=$(mktemp -d)
+# A known match verifies/reuses local files. A miss proposes a candidate for review.
+python tools/prepare_portraits.py resolve "$work" 657277 'Logan Webb' --team SF --season 2021 --cache "$cache"
+# Request a particular Commons photo from that biography for a fresh review:
 python tools/prepare_portraits.py preview "$work" 'Logan Webb' --refresh \
   --photo 'File:Logan Webb 20210928 (cropped).jpg'
-# For new candidates omit --refresh and --photo (defaults to the infobox).
-# Alternatively: python tools/prepare_portraits.py preview "$work" --wiki
 ```
 
-Preview only proposes candidates. It checks a single canonical MLB profile link and a Commons image on the same biography; Wiki lookups also require the expected ID. This is **not** proof of identity or rights. Review `<id>.json` and `<id>.img` together: check the actual subject, MLBAM link, caption and Commons description, photographer, attribution, license history, flags, rights and crop. Exclude uncertain, disputed, video-derived, noncommercial, no-derivatives, fair-use and special-attribution material. Where an upstream Flickr license changed, rely only on documented free-license review of the Commons upload, not the current Flickr page. Use a different candidate or leave the ID absent on doubt. `--refresh` rechecks published titles; use a new work directory for replacements. A missing entry is safe. Refusals and rate limits stop the operation; do not bypass them.
+For a new subject omit `--photo` to try the infobox; `preview --wiki` can evaluate the public project seeds. `resolve` team/season options describe the desired **cache match**, not proof about a proposed file. Use a fresh work directory for another candidate for the same person. Check the photo itself, caption, date, original and license history, artist, MLB profile and actual subject. A matching biography link is necessary but not sufficient. Reject uncertain identity, disputed material, video frames, special restrictions, noncommercial/no-derivatives/fair-use or missing credits. Do not equate upload date, an opponent name, a category or current roster membership with the depicted club. For a changed Flickr license require documented free-license review of the Commons version.
 
-For approved candidates only, make `$work/approved.json` a JSON object mapping each six-digit ID to `["thumbnailSha256 from that reviewed file", left, top, squareSide]` in **thumbnail pixels**, e.g. `110, 0, 227` for this revision of Webb. This explicitly binds the crop to reviewed bytes. Install is offline:
+Create an offline approval only after review: `approved.json` maps each six-digit ID to `[thumbnailSha256, left, top, squareSide, context]` in **thumbnail pixels**, using the digest in the candidate JSON checked against the inspected bytes. Example context: `{"team":"SF","capture":"2021-09-28","context":"Giants City Connect uniform per Commons description; Commons original date."}`. Omit unverified fields; set `neutral:true` only after review, never together with a club. For the example Webb revision the crop is `110, 0, 227`. Do not publish candidates, working images or approval files.
 
 ```sh
-python tools/prepare_portraits.py install "$work" "$work/approved.json"
-python -m pytest -q tests/test_portraits.py
+# Choose one target. Private overlays do not alter packaged assets.
+python tools/prepare_portraits.py install "$work" "$work/approved.json" --cache "$cache" --lazy
+# Without --lazy also store the reviewed derivative immediately.
+export BASEBALL_PORTRAIT_CACHE="$cache"
+export BASEBALL_PORTRAIT_RESTORE=1   # optional, permits a pinned Wikimedia media GET
+python -m ballagent serve           # normal local credentials still required
 ```
 
-Compare the result visually, inspect attribution diffs, and remove any reported obsolete derivatives from the checkout only after review. Reused originals across identities are rejected, filenames are content-addressed and rerunning a reviewed set does not add copies. Keep private, unreviewed and local-use-only material outside both the public index and the web root. Update snapshot counts after additions or withdrawals. The API-provided `originalSha1` identifies the upstream revision; it is **not** a verification claim about downloaded full-size originals. The thumbnails and final derivatives, not full originals, were hashed locally.
+The private cache must be operator-owned, mode 0700, absolute, not a symlink and outside the checkout. Restart after installing pins. On the **local** profile the server merges only approved public metadata, not arbitrary review fields. The anonymous fallback renders without waiting. A same-origin image GET for a registered but missing derivative can restore it from the allowlisted, pinned Wikimedia thumbnail on a separate thread. **No question, player directory, model-generated URL or credentials** go to Wikimedia; like any such download, the file requested is observable by that host. One fetch at a time, bounded queue, at most one attempt per image and 30 per server lifetime. No redirects or retry loops. Missing tooling, mismatched hashes, encoder drift or network failures leave the fallback; provider stop signals disable further recovery. The preview-only server ignores the overlay. Unknown IDs cannot trigger automatic internet discovery or bypass review.
+
+For release maintenance, `install` without `--cache` appends reviewed derivatives to the bundled catalog; inspect the images and attribution diff before committing. Reruns are idempotent. `migrate` is only for the prior single-photo format and verifies old derivatives first. Prefer Git for restoring release files; `python tools/prepare_portraits.py restore 657277` verifies existing files and only downloads a missing pinned thumbnail. Use `--cache` for private entries. The snapshot used Pillow 12.2.0 / libwebp 1.6.0. Both thumbnail and encoded output must match their pins; never silently substitute an image.

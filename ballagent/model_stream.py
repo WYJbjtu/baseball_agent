@@ -28,6 +28,7 @@ async def events(response, limit):
 async def article(response, run, allowed, output):
     from .model import unique_object
     from .product_composer import publishable, render
+    from .presentation import stream_text
     usage=reason=name=None
     text='';last='';sent=0;first=True
     async for payload in events(response, max(1_000_000,output*1024)):
@@ -54,23 +55,24 @@ async def article(response, run, allowed, output):
         if not isinstance(part,str) or len(text)+len(part)>48000:raise Stop('invalid_model_output')
         text+=part
         if sent and monotonic()-sent<.08:continue
-        stripped=text.lstrip()
+        prose=stream_text(text)
+        stripped=prose.lstrip()
         if not stripped or 'INSPECT'.startswith(stripped) or stripped.startswith('INSPECT'):continue
         if re.search(r'(?i)</?(?:think|reasoning)>',text):raise Stop('invalid_model_output')
         if first:
             run.event('answer_token');first=False
         # Wait for a word boundary (also works for CJK punctuation). Hold a
         # possibly split Markdown link, citation or tag until it is complete.
-        end=max(text.rfind(c) for c in ' \t\n，。；！？')
+        end=max(prose.rfind(c) for c in ' \t\n，。；！？')
         if end<1:continue
         if run.assessment and run.assessment.private_lines:
             # Examine ahead of display so a streamed copy does not expose its
             # first nine words before the final-response overlap check trips.
-            if not publishable(run,render(text,allowed)):continue
-            words=list(re.finditer(r'[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+',text))
+            if not publishable(run,render(prose,allowed)):continue
+            words=list(re.finditer(r'[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+',prose))
             if len(words)<11:continue
             end=min(end,words[-10].start())
-        prefix=text[:end]
+        prefix=prose[:end]
         if prefix.rfind('[')>prefix.rfind(']') or prefix.rfind('<')>prefix.rfind('>'):continue
         clean=render(prefix,allowed)
         if not clean or clean==last or not publishable(run,clean):continue

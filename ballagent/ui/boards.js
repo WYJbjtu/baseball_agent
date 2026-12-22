@@ -50,6 +50,19 @@ const Boards=(()=>{
     for(const [x,y] of Object.values(base.bases)){
       g.append(svg('path',{d:`M${x} ${-y-5}l5 5-5 5-5-5z`,fill:'#fffef6'}));
     }
+    // Editorial silhouettes only, following the dated schematic wall. Neither
+    // feature changes the fence coordinates or supplies a height measurement.
+    if(park?.season===2025 && park.id===3){
+      const monster=wall.slice(0,2);
+      g.append(svg('polyline',{points:pairs(monster),stroke:'#1f5541','stroke-width':12,fill:'none'}),
+        svg('polyline',{points:pairs(monster),stroke:'#dce3cf','stroke-width':2,'stroke-dasharray':'2 13',fill:'none'}));
+    }
+    if(park?.season===2025 && park.id===2395){
+      for(const d of [35,43,51]){
+        const water=wall.slice(-4).map(([x,y])=>[x+d*.58,y-d*.8]);
+        g.append(svg('polyline',{points:pairs(water),fill:'none',stroke:'#7099a3','stroke-width':4,'stroke-linejoin':'round'}));
+      }
+    }
     for(const end of [wall[0],wall.at(-1)])g.append(svg('circle',{cx:end[0],cy:end[1],r:5,fill:'#f1bd48',stroke:'#57400d'}));
     if(dimensions && park){
       const angles=f.landmarkAngles;
@@ -66,12 +79,12 @@ const Boards=(()=>{
     }
     return g;
   }
-  function zone(z){
+  function zone(z,wide){
     const {left:x,bottom:y,width:w,height:h,divisions:n}=z;
     const g=svg('g');
     g.append(svg('rect',{x,y:y-h,width:w,height:h,fill:'#fcfbf5',stroke:'#17314b','stroke-width':2}));
     for(let i=1;i<n;i++)g.append(svg('path',{d:`M${x+w*i/n} ${y}v${-h}M${x} ${y-h*i/n}h${w}`,stroke:'#8e9aa6','stroke-dasharray':'5 3'}));
-    g.append(svg('path',{d:'M130 366h220v23l-110 28-110-28z',fill:'#edebe1',stroke:'#687686','stroke-width':2}),
+    if(!wide)g.append(svg('path',{d:'M130 366h220v23l-110 28-110-28z',fill:'#edebe1',stroke:'#687686','stroke-width':2}),
       label(240,387,'HOME PLATE','#556675',13),label(240,22,'CATCHER’S VIEW','#556675',14));
     return g;
   }
@@ -83,7 +96,8 @@ const Boards=(()=>{
     check(Array.isArray(marks) && marks.length<=120 && (spec.mode!=='schematic'|| !marks.length));
     check(spec.mode!=='measured'|| (marks.length>0 && !spec.marks));
     const root=svg('svg',{viewBox:diamond?'-330 -490 660 590':'0 0 480 444',class:'board',role:'img','aria-label':spec.title});
-    root.append(svg('title',{},spec.title),diamond?field(templates.field,park,spec.dimensions):zone(z));
+    const wide=spec.mode==='measured' && marks.some(m=>['density','scatter'].includes(m.layout));
+    root.append(svg('title',{},spec.title),diamond?field(templates.field,park,spec.dimensions):zone(z,wide));
     function project(point){
       check(Array.isArray(point) && point.length===2 && point.every(Number.isFinite));
       const [x,y]=point;
@@ -91,18 +105,34 @@ const Boards=(()=>{
       check(x>=-.48 && x<=1.48 && y>=-.33 && y<=1.18);
       return [z.left+x*z.width,z.bottom-y*z.height];
     }
-    for(const m of marks){
+    // Keep arrows behind position markers even if Composer describes people first.
+    const layers={area:0,line:1,arrow:1,marker:2,point:2,label:3};
+    const ordered=spec.mode==='illustrative'?[...marks].sort((a,b)=>layers[a.type]-layers[b.type]):marks;
+    const markers=ordered.filter(m=>m.type==='marker').map(m=>project(m.at));
+    for(const m of ordered){
       check(templates.marks.includes(m.type) && Object.hasOwn(inks,m.ink));
       if(spec.mode==='measured')check(['point','cloud','heat'].includes(m.type) && !m.label);
       const fill=inks[m.ink];
       if(m.type==='heat'){
-        check(!diamond && m.cells.length===9 && m.cells.every(n=>Number.isSafeInteger(n) && n>=0));
-        const max=Math.max(1,...m.cells), w=z.width/3,h=z.height/3;
+        check(!diamond && m.cells.length===(wide?108:9) && m.cells.every(n=>Number.isSafeInteger(n) && n>=0));
+        const scaled=m.total!=null, cols=wide?12:3,w=z.width/(wide?6:3),h=z.height/(wide?6:3);
+        const total=scaled?m.total:1, max=scaled?m.max:Math.max(1,...m.cells);
+        check(Number.isSafeInteger(total) && total>0 && Number.isFinite(max) && max>=0 && (!scaled || spec.mode==='measured' && max<=1));
         m.cells.forEach((value,i)=>{
-          const x=z.left+(i%3)*w,y=z.bottom-z.height+Math.floor(i/3)*h;
-          root.append(svg('rect',{x:x+1,y:y+1,width:w-2,height:h-2,fill,opacity:value/max}),
-            label(x+w/2,y+h/2,String(value),value/max>.74?'white':'#081b2c',20));
+          const x=z.left+(i%cols-(wide?3:0))*w,y=z.bottom-z.height+(Math.floor(i/cols)-(wide?1:0))*h;
+          const ratio=value/total, strength=ratio/(max || 1);
+          check(strength<=1 && (!scaled || !value || max>0));
+          const shape=m.layout==='scatter'?svg('circle',{cx:x+w/2,cy:y+h/2,r:Math.sqrt(strength)*w*.47,fill}):
+            svg('rect',{x:x+1,y:y+1,width:w-2,height:h-2,fill,opacity:strength});
+          if(scaled)shape.append(svg('title',{},`${value} / ${total} · ${(100*ratio).toFixed(2)}%`));
+          root.append(shape);
+          if(!wide){
+            const ink=strength>.66?'white':'#081b2c';
+            root.append(label(x+w/2,y+h/2-(scaled?10:0),String(value),ink,scaled?25:20));
+            if(scaled)root.append(label(x+w/2,y+h/2+14,(100*ratio).toFixed(1)+'%',ink,17));
+          }
         });
+        if(wide)root.append(svg('rect',{x:z.left,y:z.bottom-z.height,width:z.width,height:z.height,fill:'none',stroke:'#142b44','stroke-width':3}));
       }else if(['line','arrow','area','cloud'].includes(m.type)){
         check(Array.isArray(m.points) && m.points.length<=(m.type==='cloud'?1500:40));
         const pts=m.points.map(project);
@@ -116,14 +146,20 @@ const Boards=(()=>{
         }
         root.append(svg('polyline',{points:pairs(pts),fill:'none',stroke:fill,'stroke-linejoin':'round','stroke-width':4,'stroke-dasharray':m.dashed?'8 5':'none'}));
         if(m.type==='arrow'){
-          const [x,y]=pts.at(-1),[a,b]=pts.at(-2);check(x!==a||y!==b);
-          root.append(svg('path',{d:'M0 0L-17 -8-14 0-17 8Z',fill,transform:`translate(${x} ${y}) rotate(${Math.atan2(y-b,x-a)*180/Math.PI})`}));
+          const [x,y]=pts.at(-1),[a,b]=pts.at(-2),angle=Math.atan2(y-b,x-a);check(x!==a||y!==b);
+          // Leave the tip visible when the receiving player's badge covers
+          // the last point. The line itself still reaches the target.
+          const inset=markers.some(([u,v])=>Math.hypot(u-x,v-y)<5)?(diamond?23:19):0;
+          root.append(svg('path',{d:'M0 0L-17 -8-14 0-17 8Z',fill,stroke:'#fffdf6','stroke-width':1,
+            transform:`translate(${x} ${y}) rotate(${angle*180/Math.PI}) translate(${-inset} 0)`}));
         }
       }else{
         const [cx,cy]=project(m.at),text=m.label || '';
         check(typeof text==='string' && text.length<=(m.type==='label'?36:3));
         if(m.type==='label'){
-          const tag=label(cx,cy,text,fill,diamond?21:16);tag.setAttribute('class','halo');root.append(tag);
+          const size=diamond?21:16, halfWidth=Math.min((diamond?310:230),text.length*size*.47);
+          const left=diamond?-320:6,right=diamond?320:474;
+          const tag=label(Math.min(right-halfWidth,Math.max(left+halfWidth,cx)),cy,text,fill,size);tag.setAttribute('class','halo');root.append(tag);
         }else{
           const r=m.type==='point'?6:diamond?19:15;
           root.append(svg('circle',{cx,cy,r,fill,stroke:'#fffefa','stroke-width':2}));

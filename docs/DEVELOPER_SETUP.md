@@ -13,7 +13,7 @@ source .venv/bin/activate
 python -c 'import sqlite3; c=sqlite3.connect(":memory:"); c.execute("CREATE VIRTUAL TABLE t USING fts5(body)"); c.execute("SELECT * FROM json_each(?)", ("[]",))'
 ```
 
-Without `uv`, create and activate a venv with `/usr/bin/python3 -m venv .venv` and `source .venv/bin/activate`, then `python -m pip install -e '.[webui,knowledge,postgres,analytics,test]'` (not a locked resolution). The `visual` extra is for asset/browser tooling, not serving. For Wiki-only development `.[knowledge,test]` suffices.
+Without `uv`, create and activate a venv with `/usr/bin/python3 -m venv .venv` and `source .venv/bin/activate`, then `python -m pip install -e '.[webui,knowledge,postgres,analytics,test]'` (not a locked resolution). The `visual` extra is for asset/browser tooling and optional pinned-photo recovery; neither the offline gallery nor normal serving requires it. For Wiki-only development `.[knowledge,test]` suffices.
 
 ## 2. Reproduce a Wiki edition offline
 
@@ -102,6 +102,7 @@ Configure the **server shell** before launch; `.env` files are not loaded automa
 - **Models:** `role_settings.py` defaults local Planner and Web Research to `deepseek-v4-pro`; Orchestrator, Analytics, Judge and Composer use `deepseek-flash`. Only Flash supports the latter three roles' image slots. `BASEBALL_PRODUCT_MODEL=deepseek-flash` overrides defaults; per-role pins such as `BASEBALL_PRODUCT_MODEL_WEB_RESEARCH` win. The `cloud` profile defaults to Flash with tighter budgets, not a public listener.
 - **Research:** keep `BASEBALL_WEB_ENABLED=0` for no web research (live chat still sends model requests). Set it to `1` to restore the product default, keyless Mwmbl absent overrides. Public queries leave the machine. `BASEBALL_WEB_PUBLISHERS` filters original hosts; `BASEBALL_WEB_DOCUMENT_RIGHTS` separates processing, quotation and conversation reuse. Respect robots, refusals and holds. A locator grants no rights.
 - **Extra-cost standalone tools:** with web enabled, a key and billing approval, set `BASEBALL_SEARCH_INDEX=deepseek` and `BASEBALL_DEEPSEEK_TOOLS=1`, or use private local `deepseek-tools.json` containing `{"standalone_tools":true}` without conflicting overrides. Search can request page content; Fetch needs an eligible discovered target and robots preflight. Provider content is not an independent visit or permission to ingest.
+- **Portraits:** all bundled photos work offline. See [review, private cache and opt-in recovery](visual/PORTRAITS.md) before setting `BASEBALL_PORTRAIT_CACHE` or `BASEBALL_PORTRAIT_RESTORE`. No key is needed for the catalog. Recovery can make separate Wikimedia media requests, not research calls.
 - **Chat-native search:** leave `BASEBALL_DEEPSEEK_NATIVE_SEARCH=0`. This separate first-discovery option is off by default and incompatible with the default Pro research role.
 
 ```bash

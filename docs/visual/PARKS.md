@@ -2,6 +2,12 @@
 
 `ballagent/ui/assets/parks.json` covers the 30 primary MLB home venues as of **September 28, 2025**. It is a local, dated reference, not a schedule or a claim that every home game was played at the primary venue. The atlas does not infer a player's club. Use dated affiliations from the Wiki or a scoped result.
 
+## Use in an answer
+
+The same plans work in the gallery and in Composer-selected `park` profiles or `board` backgrounds. An edition key such as `BOS@2025` resolves through the local club/venue join, never through an image URL. The park name, year and schematic disclaimer remain visible. Unavailable editions drop the profile; tactical overlays fall back to a generic field. A question naming an explicit four-digit season other than 2025 cannot silently receive a 2025 background. Ambiguous references and relative dates still require editorial judgment. The team panel is a dated reference, not proof of a present-day home.
+
+Fenway’s green left-field segment and the water strokes beyond Oracle’s right-field wall are illustrative details, not new coordinates or height data. Position markers, runner routes, throw arrows, areas and callouts are independent layers. See [drawing vocabulary](PRESENTATION.md).
+
 ## What the drawing means
 
 - Join `teams[].id` (MLBAM team number) → `teams[].venue` → `parks[].id` (MLBAM venue number), **within the same season**. `code` and the `team` back-reference match `ballagent.teams.CLUBS`. `franchise` is a project key anchored to the MLB team number, not a Retrosheet code or a claim about historical franchise continuity. `color` and `accent` are editorial approximations; the short code is a text identifier, not a logo.

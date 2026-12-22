@@ -212,6 +212,32 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
 .pitch:nth-child(2) .bar>div{background:var(--brick)}
 .mix .attribution,.trend .attribution{margin-top:.65rem}
 .trend svg,.board{display:block;width:100%;max-width:660px;margin:auto;fill:var(--ink);font-family:var(--sans)}
+.trend-scroll{overflow-x:auto}
+.analysis .native{font:1rem/1.5 var(--sans);container-type:inline-size}
+.analysis .native .scope,.analysis .native .note,.analysis .native .legend{margin:0}
+.analysis .native .bio h3,.analysis .native .team h3{margin:.28rem 0 0}
+.native .measure{min-width:0;max-width:100%;flex-basis:32%;flex-grow:1;overflow-wrap:anywhere}
+.native .compact .player{grid-template-columns:1.3fr 1fr .95fr}
+.native .compact .measures:has(.measure:nth-child(2)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem}
+.native .compact .measure{padding:0;border:0}
+.native .compact .player:has(.measure:nth-child(2)){grid-template-columns:1fr 1fr}
+.native .compact .player:has(.measure:nth-child(2)) .attribution{grid-column:1/-1}
+.native .park-profile{gap:1.25rem;grid-template-columns:1.2fr 1fr}
+.native .park-text h2{font-size:2rem;margin-top:1rem}
+.locations{margin:1.2rem 0;padding:.9rem 0;border-block:2px solid var(--ink)}
+.analysis .locations h3,.locations h3{font-size:1.35rem;margin:.5rem 0 1rem}
+.locations .pair{grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr))}
+.locations .pair:has(>:only-child){grid-template-columns:1fr}
+.locations section{background:var(--white);padding:.85rem;border:1px solid var(--line)}
+.locations .board{max-height:330px}
+.locations h4{margin:0;font:650 1rem/1.3 var(--sans);color:var(--ink)}
+.locations details{margin-top:.65rem}.locations summary{font-size:.85rem;padding-bottom:0}
+.locations figcaption{margin-top:.85rem;font-size:.87rem}
+.locations .zone-stats{font-size:.97rem}.zone-stats b{color:var(--brick)}
+@container(max-width:600px){
+ .native .compact .player,.native .compact .player:has(.measure:nth-child(2)),.native .park-profile,.native .lineup{grid-template-columns:1fr;gap:.65rem}
+ .native .compact .measure{display:block}.native .measure{flex-basis:48%}
+}
 /* Venue pages & tactical plates */
 .chooser,.park-index{display:flex;align-items:center;gap:.55rem}
 .chooser select{width:min(65%,430px);margin-right:auto}
@@ -219,7 +245,7 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
 .park-index button{padding:.38rem .5rem;min-width:48px;font:600 .94rem var(--cond)}
 .park-index button[aria-pressed=true]{background:var(--navy);color:white;border-color:var(--ink)}
 .park-profile{display:grid;grid-template-columns:minmax(0,1.27fr) minmax(345px,1fr);gap:3rem;align-items:center;margin:1rem 0}
-.monogram{padding:.48rem .62rem;font:600 1.5rem var(--cond);color:white;border-bottom:5px solid}
+.monogram,.analysis .monogram{padding:.48rem .62rem;font:600 1.5rem var(--cond);color:white;border-bottom:5px solid}
 .team h3{font-size:1.3rem}
 .park-text h2{font-size:2.45rem;margin:1.35rem 0 .2rem;letter-spacing:-.035em}
 .city{font-weight:600;color:var(--muted)}

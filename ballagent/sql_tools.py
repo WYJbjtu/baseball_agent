@@ -113,7 +113,7 @@ def schema(source,years,work):
 def pg_field(k):return {'pitcher':'pitcher_id','batter':'batter_id'}.get(k,k)
 
 
-def result_table(cur):
+def result_table(cur, *, spatial_meta=None):
     cols=[d[0] for d in cur.description]
     if not 0<len(cols)<=40 or len(set(cols))!=len(cols):raise ToolError('use unique aliases for at most 40 outputs')
     def scalar(v):
@@ -122,7 +122,14 @@ def result_table(cur):
         if isinstance(v,float) and not math.isfinite(v):return None
         if v is None or type(v) in (bool,int,float) or isinstance(v,str) and len(v)<=300:return v
         raise ToolError('expected bounded scalar cells')
-    rows=[list(map(scalar,row)) for row in cur.fetchmany(MAX_ROWS+1)]
+    if spatial_meta:
+        from . import spatial
+        keys=spatial_meta['groups']
+        if cols!=keys+['n','located','density']:raise ToolError('invalid spatial projection')
+        cols=keys+spatial.COLUMNS
+        rows=[list(map(scalar,row[:-3]))+spatial.counts(*row[-3:]) for row in cur.fetchmany(MAX_ROWS+1)]
+    else:
+        rows=[list(map(scalar,row)) for row in cur.fetchmany(MAX_ROWS+1)]
     if len(rows)>MAX_ROWS or len(json.dumps(rows))>512000:raise ToolError('result too large; aggregate or request an explicit subset')
     return {'columns':cols,'rows':rows}
 
@@ -261,6 +268,90 @@ def ratio_columns(tree):
     return pairs
 
 
+def display_bindings(tree):
+    """Trace simple column projections, *not* inferred aliases or populations.
+
+    In particular, COUNT(*) cannot certify the measured n for AVG(x) unless
+    the very same aggregation excludes null x. Keep the value even if its n
+    cannot be established. Forward computed ranks, never synthesize row order.
+    """
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+    scopes = {}
+    measures = {'release_speed':('pitch speed','mph'), 'release_spin_rate':('spin','rpm'),
+                'launch_speed':('exit speed','mph'), 'hit_distance_sc':('hit distance','ft'),
+                'plate_x':('plate x','ft'), 'plate_z':('plate z','ft'), 'launch_angle':('launch angle','°')}
+    meta = {}
+    physical = False
+    for scope in traverse_scope(tree):
+        select = scope.expression
+        meta = scopes[scope] = {}
+        if not isinstance(select, exp.Select) or scope.outer_columns or len(scope.selected_sources) != 1:
+            continue
+        source = next(iter(scope.selected_sources.values()))[1]
+        previous = scopes.get(source, {})
+        physical = isinstance(source, exp.Table) and source.name == 'pitches' and not any(
+            a.columns for a in select.find_all(exp.TableAlias))
+        nonnull = set()
+        for term in where_terms(select):
+            test = term.this if isinstance(term, exp.Not) else term
+            if (isinstance(test, exp.Is) and bool(test.args.get('negate')) != isinstance(term, exp.Not)
+                    and isinstance(test.expression, exp.Null) and isinstance(test.this, exp.Column)):
+                nonnull.add(test.this.name)
+        for field in select.expressions:
+            name, value = field.alias_or_name, field.unalias()
+            if isinstance(value, exp.Window) and isinstance(value.this, (exp.Rank, exp.DenseRank)):
+                meta[name] = ('rank',)
+            elif isinstance(value, exp.Column) and value.name in previous:
+                info = previous[value.name]
+                # A projection can rename a mean, but batter AS pitcher (or
+                # inning AS year) cannot change the role of a dimension.
+                if info[0] != 'dimension' or value.name == name:
+                    meta[name] = info
+            elif isinstance(value, exp.Star) and not any(value.args.values()):
+                meta.update(previous)
+            elif physical and isinstance(value, exp.Column) and value.name == name:
+                meta[name] = ('dimension',)
+            elif physical and name in ('year', 'season'):
+                key = value.this if isinstance(value, exp.Cast) else value
+                arg = (key.this if isinstance(key, exp.Year) else key.expression if isinstance(key, exp.Extract)
+                       and key.this.name.upper() == 'YEAR' else None)
+                if isinstance(arg, exp.Column) and arg.name == 'game_date':
+                    meta[name] = ('dimension',)
+            elif isinstance(value, (exp.Avg, exp.Min, exp.Max)) and isinstance(value.this, exp.Column):
+                meta[name] = ('measurement', scope, value.this.name, value.this.name in nonnull, physical, value.key)
+            elif isinstance(value, exp.Count) and isinstance(value.this, (exp.Column, exp.Star)):
+                meta[name] = ('count', scope, value.this.name, physical)
+            elif value.find(exp.AggFunc) and not value.find(exp.Subquery):
+                meta[name] = ('derived',)
+    out = {'dimensions': [], 'aggregate_columns': []}
+    for name, info in meta.items():
+        if info[0] == 'dimension':
+            out['dimensions'].append(name)
+        elif info[0] == 'count':
+            out['aggregate_columns'].append(name)
+            out.setdefault('count_columns', []).append(name)
+            if info[3]:
+                out.setdefault('pitch_samples', []).append(name)
+                if info[2] == '*' and len(scopes) == 1:
+                    out.setdefault('pitch_counts', []).append(name)
+        elif info[0] == 'rank':
+            out.setdefault('rank_columns', []).append(name)
+        elif info[0] == 'derived':
+            out['aggregate_columns'].append(name)
+        elif info[0] == 'measurement':
+            out['aggregate_columns'].append(name)
+            _, owner, column, required, direct, op = info
+            if direct and column in measures:
+                title, unit = measures[column]
+                out.setdefault('units', {})[name] = unit
+                out.setdefault('measure_labels', {})[name] = ('mean' if op == 'avg' else op) + ' ' + title
+            counts = [k for k, v in meta.items() if v == ('count', owner, column, direct)
+                      or required and v == ('count', owner, '*', direct)]
+            out.setdefault('samples', {})[name] = counts
+    return out
+
+
 def plain_aggregate(tree):
     """Shape of a mechanical scalar read, not an assertion about user intent."""
     from sqlglot import exp
@@ -284,7 +375,7 @@ def plain_aggregate(tree):
             and any(t.this.name=='game_type' for t in terms))
 
 
-def execute(source,sql,years,inputs,work):
+def execute(source,sql,years,inputs,work,*,zone=None):
     from sqlglot import exp
     run=work.run
     if source not in ('parquet','postgres','artifacts'):raise ToolError('unknown SQL source')
@@ -294,6 +385,12 @@ def execute(source,sql,years,inputs,work):
         if not re.fullmatch(r'[rt]\d{1,3}',ref) or not all(ID.fullmatch(k) for k in t['columns']):raise ToolError('use identifier column aliases for a dependent join')
     if source=='postgres':allowed.add('players')
     compiled,used,tree=compile_query(sql,source,allowed)
+    spatial_meta=None
+    if zone:
+        from . import spatial
+        if inputs:raise ToolError('zone requires a direct pitches query')
+        aggregate,spatial_meta=spatial.prepare(tree,zone,source)
+        compiled,used,tree=compile_query(aggregate,source,{'pitches'})
     if source!='artifacts':
         # A CTE cannot see a cohort from a season excluded by the outer trusted
         # view. Report this directly rather than a plausible-looking empty join.
@@ -310,16 +407,23 @@ def execute(source,sql,years,inputs,work):
     known_ids.update(int(s) for s in re.findall(r'(?<!\d)\d{5,9}(?!\d)',work.question))
     if run.established_subject:
         name,i=run.established_subject;known_ids.add(run.passages[i].identity(name))
-    scope_info={}
+    scope_info=display_bindings(tree) if source!='artifacts' else {}
     if source!='artifacts':
         if notes:=method_notes(tree):scope_info['population_checks']=notes
         if pairs:=ratio_columns(tree):scope_info['ratio_columns']=pairs
         if not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
     # Carry a prepared directory identity only for an unambiguous, single-relation
     # positive filter. Don't infer the subject of joins, ORs, subqueries or awards.
-    if len(list(tree.find_all(exp.Select)))==1 and len(list(tree.find_all(exp.Table)))==1 and (where:=tree.args.get('where')):
-        predicate=where.this
-        for term in (predicate.flatten() if isinstance(predicate,exp.And) else [predicate]):
+    if (isinstance(tree,exp.Select) and len(list(tree.find_all(exp.Select)))==1
+            and len(list(tree.find_all(exp.Table)))==1 and tree.find(exp.Table).name=='pitches'
+            and not tree.args.get('joins') and not tree.args.get('with_')
+            and not any(alias.columns for alias in tree.find_all(exp.TableAlias))):
+        for term in where_terms(tree):
+            if (isinstance(term,exp.EQ) and isinstance(term.this,exp.Column) and isinstance(term.expression,exp.Literal)
+                    and term.this.name in ('game_type','pitch_type','stand','p_throws','pitching_team','batting_team','balls','strikes','inning','game_date')):
+                value=term.expression
+                if value.is_int or value.is_string:
+                    scope_info.setdefault('filters',{})[term.this.name]=int(value.this) if value.is_int else value.this
             if isinstance(term,exp.EQ) and isinstance(term.this,exp.Column) and term.this.name in ('pitcher','batter') and term.expression.is_int:
                 pid=int(term.expression.this);names={v['name'] for group in run.entity_candidates.values() for v in group if v['mlbam']==pid} or {k for k,v in work.prior_ids.items() if v==pid}
                 if len(names)==1:scope_info.setdefault('subjects',[]).append({'role':term.this.name,'name':next(iter(names)),'mlbam':pid})
@@ -336,6 +440,11 @@ def execute(source,sql,years,inputs,work):
     # of intermediate records for joins, CTEs and downstream local work.
     local=private_result(tree,inputs)
     cols=schema(source,years,work) if source!='artifacts' else {}
+    required=set()
+    if spatial_meta:
+        if local:raise ToolError('zone requires a publishable aggregate')
+        compiled,required=spatial.statement(tree,spatial_meta,source,cols)
+        scope_info['spatial']=spatial_meta
     command=f'SELECT * FROM ({compiled}) AS measured_result LIMIT {MAX_ROWS+1}'
     if source=='postgres':
         if any(inputs[k].get('local_only') for k in used & inputs.keys()):raise ToolError('local-only inputs cannot be forwarded to another source')
@@ -365,7 +474,7 @@ def execute(source,sql,years,inputs,work):
             def heavy(p):return p['Total Cost']>8_000_000 or p['Plan Rows']>30_000_000 or any(heavy(child) for child in p.get('Plans',[]))
             if heavy(plan):raise ToolError('estimated workload too large; narrow or pre-aggregate the join')
             run.db_call('execute_sql');run.event('sql_execution',source=source)
-            cur.execute(actual);out=result_table(cur)
+            cur.execute(actual);out=result_table(cur,spatial_meta=spatial_meta)
         return out|{'local_only':local},actual,{**scope_info,'snapshot':snapshot,'transaction_utc':stamp.isoformat(),'postgres_version':pg_version,'observed_at':meta['observed_at'],'years':years,'date_coverage':span}
     import duckdb
     import pyarrow as pa
@@ -374,7 +483,7 @@ def execute(source,sql,years,inputs,work):
         try:
             if source=='parquet':
                 # Load only the query's referenced columns into a reusable local relation.
-                requested={n.name for n in tree.find_all(exp.Column)}
+                requested=required|{n.name for n in tree.find_all(exp.Column)}
                 names=[k for k in cols if k in requested] or ['game_date']
                 if any(isinstance(n,exp.Star) and not isinstance(n.parent,exp.Count) for n in tree.walk()):names=list(cols)
                 if 'game_date' not in names:names.append('game_date')
@@ -388,7 +497,7 @@ def execute(source,sql,years,inputs,work):
             seconds=run.limits.sql_seconds if run.limits and run.limits.profile=='local' else 6
             timer=threading.Timer(min(seconds,run.acquisition_time()),db.interrupt);timer.start()
             run.event('sql_execution',source=source)
-            try:out=result_table(db.execute(command))
+            try:out=result_table(db.execute(command),spatial_meta=spatial_meta)
             finally:timer.cancel();timer.join()
         except duckdb.Error as exc:
             # Binder labels help repair schema errors. Conversion/data errors may

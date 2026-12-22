@@ -36,10 +36,26 @@ def test_gallery_does_not_open_api_ledger_or_private_storage(monkeypatch):
                          '/assets/affiliations.json','/assets/season-clubs.json','/assets/fixtures.json','/assets/ball.svg'):
                 assert (await c.get(path)).status_code==200
                 assert (await c.get(path,headers={'Host':'other.example'})).status_code==403
-            players=(await c.get('/assets/players.json')).json()['players']
-            image='/assets/portraits/'+players['657277']['file']
+            catalog=(await c.get('/assets/players.json')).json()
+            key=catalog['players']['657277']['assets'][0]
+            image='/assets/portraits/'+catalog['assets'][key]['file']
             assert (await c.get(image)).headers['content-type']=='image/webp'
             assert (await c.get(image,headers={'Sec-Fetch-Site':'cross-site'})).status_code==403
+    asyncio.run(check())
+
+
+def test_malformed_private_overlay_cannot_prevent_serving_the_bundled_catalog(monkeypatch,tmp_path):
+    tmp_path.chmod(0o700)
+    (tmp_path/'players.json').write_text('{"schema":2,"assets":[],"private":"internal"}')
+    monkeypatch.setenv('BASEBALL_PORTRAIT_CACHE',str(tmp_path))
+    monkeypatch.setenv('BASEBALL_PORTRAIT_RESTORE','1')
+    async def check():
+        app=api.create_app(limits=product.Limits(),archive_only=True)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://'+api.HOST) as c:
+            result=await c.get('/assets/players.json')
+            assert result.status_code==200 and result.json()==json.loads((ASSETS/'players.json').read_bytes())
+            missing=await c.get('/assets/portraits/'+'1'*64+'.webp')
+            assert missing.status_code==404
     asyncio.run(check())
 
 
@@ -71,5 +87,7 @@ def test_template_frames_and_club_links():
     extra=json.loads((ASSETS/'season-clubs.json').read_text())['players']
     assert extra.keys().isdisjoint(json.loads((ASSETS.parents[1]/'wiki_assets/affiliations.json').read_text()))
     for pid,entry in extra.items():
-        assert entry['url'].endswith(pid)
+        url=entry['url']
+        assert (url.startswith('https://www.mlb.com/player/') and url.endswith(pid) or
+                url.startswith('https://en.wikipedia.org/w/index.php?oldid=') and url.split('=')[-1].isdecimal())
         assert all(code in {c['code'] for c in teams} and start<=end for code,start,end in entry['seasons'])

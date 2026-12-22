@@ -49,7 +49,7 @@ function entry(label, text) {
   card.dir='auto';
   const split=label==='You' ? -1 : text.indexOf('\n\nEvidence:\n');
   const main=split<0 ? text : text.slice(0,split);
-  const formatted=split>=0 || (label!=='You' && /\*\*|^(?:#{1,5}|[-*]) |\n\|/m.test(main));
+  const formatted=split>=0 || (label!=='You' && /\n\n|\*\*|^(?:#{1,5}|[-*]) |\n\|/m.test(main));
   const body=formatted?richAnswer(main):document.createElement('p');
   if(!formatted)body.textContent=main;
   card.answerBody=body; card.append(heading, body);
@@ -91,8 +91,9 @@ function sources(card, links) {
 function present(card,data){
   sources(card,data.citations);
   evidence(card,data.observations);
+  if(data.presentation)globalThis.Scorebook?.place(card,data).catch(()=>{});
+  else if(data.observations?.length)globalThis.Scorebook?.attach(card,data.observations).catch(()=>{});
   analysisTables(card,data);
-  if(data.observations?.length)globalThis.Scorebook?.attach(card,data.observations);
   return showActivity(card,data.activity) || card;
 }
 function analysisTables(card, data) {

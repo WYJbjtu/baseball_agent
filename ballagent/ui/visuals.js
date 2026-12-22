@@ -29,7 +29,8 @@ globalThis.Scorebook=(()=>{
   const pitchNames={FF:'Four-seam',SL:'Slider',ST:'Sweeper',SI:'Sinker',FC:'Cutter',CU:'Curveball',FS:'Splitter',CH:'Changeup',KC:'Knuckle curve',SV:'Slurve',CS:'Slow curve',FT:'Two-seam',KN:'Knuckleball',FO:'Forkball',FA:'Fastball',SC:'Screwball',EP:'Eephus'};
   const metrics={pitch_speed:['Mean speed','mph'],pitch_spin:['Mean spin','rpm'],exit_velocity:['Exit speed','mph'],pitch_rows:['Pitch rows',''],usage_pct:['Usage','%'],
     singles:['Singles',''],doubles:['Doubles',''],triples:['Triples',''],home_runs:['Home runs',''],walks:['Walks',''],strikeouts:['Strikeouts',''],hits:['Hits','']};
-  const number=(v,places=0)=>v==null?'—':v.toLocaleString('en-US',{maximumFractionDigits:places,minimumFractionDigits:places});
+  const number=(v,places=0)=>v==null?'—':v!==0 && Math.abs(v)<.5*10**-places?v.toExponential(2):
+    v.toLocaleString('en-US',{maximumFractionDigits:places,minimumFractionDigits:places});
   const positive=v=>Number.isSafeInteger(v) && v>0;
   const color=c=>/^#[0-9a-f]{6}$/i.test(c)?c:'#162e48';
   const short=(a,n=240)=>typeof a==='string' && a.length<=n;
@@ -62,16 +63,38 @@ globalThis.Scorebook=(()=>{
     return box;
   }
   function affiliation(data){
+    if(data.team && club(data.team))return {codes:[data.team],scoped:true};
     const entry=catalog.affiliations[data.player] || catalog['season-clubs'].players?.[data.player];
     const codes=entry?.seasons.filter(([,a,b])=>a<=data.year && b>=data.year).map(x=>x[0]) || [];
-    // A player's season can span clubs. Do not assign mixed samples to a club.
-    if(codes.length===1)return {code:codes[0],url:entry.url};
-    return null;
+    return {codes:[...new Set(codes)],url:entry?.url};
+  }
+  function resolvePortrait(data,context=affiliation(data)){
+    // A photograph never determines the card's club, population, or period.
+    const who=catalog.players.players?.[data.player], codes=context.codes;
+    const options=(who?.assets || []).map(id=>catalog.players.assets?.[id]).filter(p=>p && String(data.player)===p.mlbam);
+    const distance=p=>p.capture?Math.abs(Number(p.capture.slice(0,4))-data.year):Infinity;
+    const nearest=list=>list.sort((a,b)=>distance(a)-distance(b))[0];
+    if(codes.length===1){
+      const same=nearest(options.filter(p=>p.team===codes[0]));
+      if(same)return same;
+    }
+    // No uniform choice for a mixed year. With no club information at all,
+    // a dated, labelled picture can identify the person, never the sample.
+    const dated=options.filter(p=>p.team && distance(p)===0);
+    return nearest(options.filter(p=>p.neutral && !p.team)) ||
+      (!codes.length && new Set(dated.map(p=>p.team)).size===1 && dated[0]) || null;
+  }
+  function metricInfo(key,m){
+    if(Object.hasOwn(metrics,key))return [...metrics[key],metrics[key][1]?2:0];
+    requireValue(/^m[0-5]$/.test(key) && short(m.label,64) && short(m.unit,12) && Number.isInteger(m.places) && m.places>=0 && m.places<=5);
+    return [m.label,m.unit,m.places];
   }
   function metric(key,m){
-    requireValue(Object.hasOwn(metrics,key) && (m.value===null || Number.isFinite(m.value)) && (m.n==null || Number.isSafeInteger(m.n) && m.n>=0));
-    const [label,unit]=metrics[key], box=el('div','measure');
-    const value=el('dd','value',number(m.value,unit?2:0));
+    requireValue((m.value===null || Number.isFinite(m.value)) && (m.n==null || Number.isSafeInteger(m.n) && m.n>=0));
+    const [label,unit,places]=metricInfo(key,m), box=el('div','measure');
+    const value=el('dd','value',number(m.value,places));
+    if(m.value==null)value.title='Not measured';
+    if(m.column)box.title=m.column+(m.sampleColumn?' · n: '+m.sampleColumn:'');
     if(unit)value.append(el('span','unit',unit));
     box.append(el('dt','',label),value);
     if(m.n!=null && key!=='pitch_rows')box.append(el('dd','sample',`n = ${number(m.n)}`));
@@ -79,16 +102,18 @@ globalThis.Scorebook=(()=>{
   }
   function playerCard(data,spec){
     requireValue(positive(data.player) && positive(data.year) && short(data.name,90) && short(data.role) && short(data.period));
-    const player=catalog.players.players?.[data.player], wiki=catalog.identities[data.player];
-    const name=wiki?.[0] || player?.name || data.name;
+    const who=catalog.players.players?.[data.player], wiki=catalog.identities[data.player];
+    const name=wiki?.[0] || who?.name || data.name;
     const card=el('section','player'), side=el('div','identity'), bio=el('div','bio');
-    const clubYear=affiliation(data), team=clubYear && club(clubYear.code);
+    const clubYear=affiliation(data), {codes}=clubYear, team=codes.length===1 && club(codes[0]);
+    const player=resolvePortrait(data,clubYear);
     if(team)card.style.setProperty('--club',color(team.color));
-    side.append(portrait(player));
+    side.append(portrait(player && {...player,name}));
     const meta=el('div','kicker',data.role);
-    if(team){
-      const teamLink=link(team.code,clubYear.url);teamLink.title=`${data.year} affiliation · ${team.name}`;
-      meta.append('  /  ',teamLink);
+    if(codes.length){
+      const teamLink=link(codes.join(' + '),clubYear.url);
+      teamLink.title=clubYear.scoped?'Club in this result':`${data.year} affiliation · not a sample filter`;
+      meta.append('  /  ',teamLink,clubYear.scoped?' · result':' · season');
     }
     const title=el('h3','',name);
     if(positive(data.rank))title.prepend(el('span','rank',String(data.rank).padStart(2,'0')+' '));
@@ -103,7 +128,9 @@ globalThis.Scorebook=(()=>{
     const source=el('div','attribution',data.source || 'Source unavailable');
     if(player?.file){
       const credit=el('span','photo-credit');
-      credit.append(link('Photo: '+player.credit,player.source),' / ',link(player.license,player.licenseUrl),' (crop)');
+      credit.append(`Photo · ${player.team || 'neutral'} · ${player.capture || 'date unknown'} · `,
+        link(player.credit,player.source),' / ',link(player.license,player.licenseUrl),' (crop)');
+      credit.title=player.title+' · '+player.changes;
       source.append('  ',credit);
       side.querySelector('img')?.addEventListener('error',()=>credit.remove());
     }
@@ -121,31 +148,70 @@ globalThis.Scorebook=(()=>{
       row.append(el('span','',pitchNames[cell.pitch] || cell.pitch || 'Other'),bar,el('b','',number(cell.usage_pct,2)+'%'),el('span','sample',number(cell.rows)));
       chart.append(row);
     }
-    chart.append(el('div','attribution',`${data.period} · ${data.filters} · share & count of scoped rows · ${data.source}`));
+    chart.append(el('div','attribution',[data.period,data.filters,`share & count of ${data.listed?'listed groups':'scoped rows'}`,data.source].filter(Boolean).join(' · ')));
     return chart;
   }
   function trend(data,key){
     const first=data[0];
-    requireValue(data.length>=2 && data.length<=10 && Object.hasOwn(metrics,key) && data.every((d,i)=>
-      d.player===first.player && d.filters===first.filters && d.period===first.period && positive(d.year) && (!i || d.year>data[i-1].year) && Number.isFinite(d.metrics[key].value)));
-    const [label,unit]=metrics[key],vals=data.map(d=>d.metrics[key].value);
+    requireValue(data.length>=2 && data.length<=10 && data.every((d,i)=>
+      d.player===first.player && d.role===first.role && d.filters===first.filters && d.period===first.period && positive(d.year) && (!i || d.year>data[i-1].year) && Number.isFinite(d.metrics[key].value)));
+    const [label,unit,places]=metricInfo(key,first.metrics[key]),vals=data.map(d=>d.metrics[key].value);
     const hi=Math.max(...vals),lo=Math.min(...vals),delta=hi-lo||1;
     const fig=el('figure','trend');
-    const title=[first.name,first.filters,label,unit].filter(Boolean).join(' · ');
+    const title=[catalog.identities[first.player]?.[0] || catalog.players.players?.[first.player]?.name || first.name,first.filters,label,unit].filter(Boolean).join(' · ');
     fig.append(el('figcaption','kicker',title));
-    const plot=Boards.svg('svg',{viewBox:'0 0 540 174',role:'img','aria-label':`${title}. `+data.map((d,i)=>`${d.year}: ${vals[i]}`).join(', ')});
-    const pts=data.map((d,i)=>[42+(d.year-first.year)*456/(data.at(-1).year-first.year),118-(vals[i]-lo)/delta*85]);
-    plot.append(Boards.svg('path',{d:'M10 33H530M10 75H530M10 118H530',stroke:'#d5d8d7','stroke-dasharray':'3 3'}),
+    const span=data.at(-1).year-first.year,width=Math.max(390,Math.min(2400,span*85+100));
+    const plot=Boards.svg('svg',{viewBox:`0 0 ${width} 174`,role:'img','aria-label':`${title}. `+data.map((d,i)=>`${d.year}: ${vals[i]}`).join(', ')});
+    plot.style.minWidth=width*.82+'px';
+    plot.style.maxWidth=Math.min(660,width*1.25)+'px';
+    const pts=data.map((d,i)=>[50+(d.year-first.year)*(width-100)/span,118-(vals[i]-lo)/delta*85]);
+    plot.append(Boards.svg('path',{d:`M10 33H${width-10}M10 75H${width-10}M10 118H${width-10}`,stroke:'#d5d8d7','stroke-dasharray':'3 3'}),
       Boards.svg('polyline',{points:pts.join(' '),stroke:'#1c344e','stroke-width':3,fill:'none'}));
     pts.forEach(([x,y],i)=>plot.append(Boards.svg('circle',{cx:x,cy:y,r:5,fill:'#a93f32',stroke:'white'}),
-      Boards.svg('text',{x,y:y-13,'text-anchor':'middle','font-weight':700},number(vals[i],2)),
+      Boards.svg('text',{x,y:y-13,'text-anchor':'middle','font-weight':700},number(vals[i],places)),
       Boards.svg('text',{x,y:148,'text-anchor':'middle'},data[i].year),
-      Boards.svg('text',{x,y:168,'text-anchor':'middle','font-size':13},`n=${number(data[i].metrics[key].n)}`)));
-    fig.append(plot,el('div','attribution',`${first.period} · ${[...new Set(data.map(d=>d.source))].join(', ')}`));return fig;
+      Boards.svg('text',{x,y:168,'text-anchor':'middle','font-size':13},data[i].metrics[key].n==null?'':`n=${number(data[i].metrics[key].n)}`)));
+    const viewport=el('div','trend-scroll');viewport.append(plot);
+    fig.append(viewport,el('div','attribution',`${first.period} · ${[...new Set(data.map(d=>d.source))].join(', ')}`));return fig;
+  }
+  function locations(data,display){
+    const heat=display==='heat',zone=data[0].zone;
+    requireValue(data.length<=6 && ['heat','density','scatter'].includes(display) && ['fixed','personal'].includes(zone));
+    const cells=d=>heat?d.cells:d.density, sum=a=>a.reduce((s,n)=>s+n,0);
+    for(const d of data){
+      requireValue(d.zone===zone && positive(d.located) && d.n>=d.located && d.located>=d.window && d.window>=d.inside &&
+        d.inside===sum(d.cells) && d.window===sum(d.density) && short(d.label,640));
+    }
+    // Normalize to ALL located pitches per group, never to its nine cells.
+    const max=Math.max(...data.flatMap(d=>cells(d).map(n=>n/d.located)));
+    const fig=el('figure','locations'),pair=el('div','pair');
+    const name={heat:'Zone grid',density:'Location density',scatter:'Binned scatter'}[display];
+    const frame=zone==='fixed'?'Fixed reference · 1.5–3.5 ft high':'Personalized · each pitch’s recorded bottom to top';
+    fig.append(el('div','kicker',`${name}  /  Measured centers · catcher’s view`),el('h3','',frame));
+    for(const d of data){
+      const panel=el('section'), title=el('h4','',d.label);
+      const spec={v:1,view:'zone',mode:'measured',title:d.label};
+      const art=Boards.draw(spec,catalog.templates,null,[{type:'heat',layout:display,ink:'brick',cells:cells(d),total:d.located,max}]);
+      const stats=el('div','zone-stats');
+      stats.append(el('b','',number(100*d.inside/d.located,1)+'% in zone'),` · ${number(d.inside)} of ${number(d.located)} located`);
+      const details=el('details'), summary=el('summary','',`${number(d.n)} pitches · ${d.source}`);
+      const values=el('pre','');
+      const cols=heat?3:12;
+      values.textContent=Array.from({length:heat?3:9},(_,i)=>cells(d).slice(i*cols,i*cols+cols).map(n=>String(n).padStart(5)).join(' ')).join('\n');
+      details.append(summary,'Counts · top row first, left to right',values);
+      panel.append(title,art,stats,el('div','sample',`${number(d.located-d.inside)} outside · ${number(d.n-d.located)} unlocated`+
+        (heat?'':` · ${number(d.located-d.window)} beyond plot`)),details);pair.append(panel);
+    }
+    const symbol=display==='scatter'?'Circle area':'Shading';
+    const caption=el('figcaption','attribution',`${symbol} · ${heat?'cell':'bin'} share of each group’s located pitches, common scale 0–${number(100*max,2)}%. `+
+      (heat?'Counts and shares. ':'12 × 9 bins, one sixth of zone width and height. Not individual dots. ')+
+      'Plate crossing, x increases right, z up · 17 in across, left and bottom edges included, right and top excluded. Not calls or flight paths.');
+    fig.append(pair,caption);return fig;
   }
   function board(spec,artifacts){
     const park=spec.venue!=null?venue(spec.venue):null;
     requireValue(short(spec.title,120) && (spec.venue==null || park));
+    if(spec.season!=null)requireValue(park?.season===spec.season && club(park.team)?.id===spec.team);
     const fig=el('figure','diagram');
     const source=spec.mode==='measured'?artifacts[spec.ref]:null;
     if(spec.mode==='measured')requireValue(short(source.source) && source.source && source.view===spec.view && (source.venue??null)===(spec.venue??null));
@@ -168,7 +234,7 @@ globalThis.Scorebook=(()=>{
   }
   function profile(spec){
     const p=venue(spec.venue),team=club(p.team);
-    requireValue(team && spec.team===team.id);
+    requireValue(team && spec.team===team.id && team.venue===p.id && (spec.season==null || spec.season===p.season));
     const box=el('section','park-profile'),panel=el('div','park-text');
     const clubLine=el('div','team'),code=el('strong','monogram',team.code);
     code.style.backgroundColor=color(team.color);code.style.borderBottomColor=color(team.accent);
@@ -189,6 +255,7 @@ globalThis.Scorebook=(()=>{
       if(spec.kind==='park')return profile(spec);
       requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=10);
       const data=spec.refs.map(ref=>{requireValue(typeof ref==='string' && Object.hasOwn(artifacts,ref));return artifacts[ref];});
+      if(spec.kind==='locations')return locations(data,spec.display);
       if(spec.kind==='mix')return mix(data[0]);
       if(spec.kind==='trend')return trend(data,spec.metric);
       requireValue(spec.kind==='players');
@@ -210,5 +277,25 @@ globalThis.Scorebook=(()=>{
       }
     }
   }
-  return {render,attach,load,el,read,observation};
+  async function place(card,data){
+    const plan=data.presentation;
+    if(plan?.v!==1 || plan.request!==data.request || !Array.isArray(plan.items))return;
+    const body=card.answerBody,blocks=body.classList.contains('analysis')?[...body.children]:[body];
+    if(!blocks.length || !plan.items.length)return;
+    await load();
+    const slots=new Map();
+    for(const item of plan.items.slice(0,6)){
+      try{
+        const records=Object.fromEntries(Object.entries(item.records).map(([k,r])=>[k,r.observation?observation(r.observation):r]));
+        const view=render(item.spec,records);
+        if(view.className==='unavailable')continue;
+        const anchor=blocks[item.after-1] || blocks.at(-1);
+        if(!slots.has(anchor)){
+          const slot=el('div','native');anchor.after(slot);slots.set(anchor,slot);
+        }
+        slots.get(anchor).append(view);
+      }catch{ /* independent, optional enhancements */ }
+    }
+  }
+  return {render,attach,place,load,el,read,observation,resolvePortrait};
 })();

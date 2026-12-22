@@ -146,6 +146,10 @@ class Prompts:
             data={**data,'image_slots':config.images}
         def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
         raw=encode(data)
+        if config and role=='composer' and len(raw)>config.context_bytes and 'presentation_options_not_evidence' in data:
+            # Optional catalog hints must be discarded before shrinking evidence.
+            data={k:v for k,v in data.items() if k!='presentation_options_not_evidence'}
+            raw=encode(data)
         if config and len(raw)>config.context_bytes and role in ('judge','planner','composer') and data.get('analysis_tables'):
             # An inspection, many passages, or mandatory scope can change the
             # available space. Re-page the same handles, never trim scope or a

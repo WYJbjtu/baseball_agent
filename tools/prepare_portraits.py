@@ -1,25 +1,25 @@
-"""Prepare *reviewed* Creative Commons portraits. No runtime downloads or name joins."""
+"""Resolve, review and install Creative Commons portraits by MLBAM identity."""
 from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import re
-import time
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / 'ballagent'
+if __name__ == '__main__' and not __package__:
+    sys.path.insert(0, str(ROOT.parent))
+from ballagent.portraits import cache_root, check_origin, crop, get, license_url, metadata, store
 WIKI = ROOT / 'wiki_assets' / 'players.json'
 ASSETS = ROOT / 'ui' / 'assets'
 INDEX = ASSETS / 'players.json'
 IMAGES = ASSETS / 'portraits'
-UA = 'BaseballAgentV2/1.0 (https://github.com/WYJbjtu/baseball_agent; editorial portrait preparation)'
 API = 'https://commons.wikimedia.org/w/api.php'
-LICENSE = re.compile(r'CC BY(-SA)? (2\.0|2\.5|3\.0|4\.0)')
 PHOTO = re.compile(r'File:[^/\n]+\.(?:jpe?g|png)', re.I)
 CHANGES = 'Square crop, resize and WebP conversion; adapted image under the same license.'
 
@@ -36,29 +36,6 @@ def save(path, data):
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + '\n', 'utf-8')
     tmp.replace(path)
-
-
-def get(url, **params):
-    """Only Wikimedia endpoints. One in flight. Never retry or follow a redirect."""
-    import requests
-    u = urlsplit(url)
-    if (u.scheme != 'https' or (u.netloc, u.path.split('/')[1]) not in {
-            ('en.wikipedia.org', 'wiki'), ('commons.wikimedia.org', 'w'),
-            ('upload.wikimedia.org', 'wikipedia'), ('thumb.wikimedia.org', 'wikipedia')}):
-        raise ValueError('unexpected origin')
-    time.sleep(.45)
-    with requests.get(url, headers={'User-Agent': UA}, timeout=20, params=params,
-                      allow_redirects=False, stream=True) as response:
-        if response.status_code in (301, 302, 404):
-            raise ValueError('missing page or redirect: enter the canonical title')
-        if response.status_code != 200:
-            raise RuntimeError(f'HTTP {response.status_code}; stopping')
-        out = bytearray()
-        for chunk in response.iter_content(65536):
-            out.extend(chunk)
-            if len(out) > 8_000_000:
-                raise ValueError('resource too large')
-        return bytes(out)
 
 
 def discover(name, expected, photo=None):
@@ -92,13 +69,6 @@ def credit(line):
     return re.sub(r' from [A-Za-z .,-]+, (?:USA|United States|PA)$', '', line.split(': Flickr ,')[0]).strip()
 
 
-def license_url(license):
-    m = LICENSE.fullmatch(license)
-    if not m:
-        raise ValueError('license outside allowlist')
-    return f'https://creativecommons.org/licenses/by{"-sa" if m[1] else ""}/{m[2]}/'
-
-
 def commons(title):
     from bs4 import BeautifulSoup
     data = json.loads(get(API, action='query', format='json', prop='imageinfo', titles=title,
@@ -126,7 +96,7 @@ def commons(title):
     return dict(credit=value('Artist'), source=info['descriptionurl'], license=license,
                 licenseUrl=link, changes=CHANGES, acquired=today(), version=info['timestamp'],
                 originalSha1=info['sha1'], thumbnail=info['thumburl'].split('?')[0],
-                categories=value('Categories'), description=value('ImageDescription'))
+                categories=value('Categories'), description=value('ImageDescription'), dateHint=value('DateTimeOriginal'))
 
 
 def preview(work, titles, photo=None, refresh=False):
@@ -134,7 +104,7 @@ def preview(work, titles, photo=None, refresh=False):
         raise ValueError('keep unreviewed candidates outside the project')
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     wiki = read(WIKI)
-    published = read(INDEX, {'players': {}})['players']
+    published = read(INDEX, {'players': {}})
     for name, expected in titles:
         if expected and (work / f'{expected}.json').exists():
             continue
@@ -143,7 +113,7 @@ def preview(work, titles, photo=None, refresh=False):
             path = work / f'{pid}.json'
             if path.exists():
                 continue
-            if not refresh and published.get(pid, {}).get('title') == who['title']:
+            if not refresh and any(p['title'] == who['title'] for p in variants(published, pid)):
                 print(name, 'unchanged candidate'); continue
             who.update(commons(who['title']))
             who['name'], _, *aliases = wiki.get(pid, [who['name'], None])
@@ -157,27 +127,54 @@ def preview(work, titles, photo=None, refresh=False):
             print(name, 'skipped:', error)
 
 
-def crop(image, row):
-    from PIL import Image
-    if hashlib.sha256(image).hexdigest() != row['thumbnailSha256']:
-        raise ValueError('thumbnail changed; review again')
-    x, y, size = row['crop']
-    with Image.open(io.BytesIO(image), formats=('JPEG', 'PNG')) as src:
-        if (src.width * src.height > 5_000_000 or min(x, y) < 0 or size < 96
-                or x + size > src.width or y + size > src.height):
-            raise ValueError(f'invalid crop {row["crop"]} for {src.size}')
-        square = src.convert('RGB').crop((x, y, x + size, y + size))
-        output = io.BytesIO()
-        square.resize((240, 240), Image.Resampling.LANCZOS).save(output, 'WEBP', quality=87, method=6)
-        return output.getvalue()
+def variants(catalog, pid):
+    return [catalog['assets'][key] for key in catalog['players'].get(pid, {}).get('assets', [])]
 
 
-def install(work, approvals):
+def append(catalog, pid, row, evidence):
+    check_origin(row)
+    key = row['file'][:-5]
+    wiki = read(WIKI).get(pid)
+    name, aliases = row.pop('name'), row.pop('aliases', [])
+    who = catalog['players'].setdefault(pid, dict(name=wiki[0] if wiki else name,
+              aliases=wiki[2:] if wiki else aliases, identity=row['identity'], assets=[]))
+    if key in catalog['assets'] and key in who['assets']:
+        return  # idempotent; don't overwrite an earlier review
+    if not re.fullmatch('[a-f0-9]{64}', key) or key in catalog['assets'] or any(
+            a['originalSha1'] == row['originalSha1'] or a['thumbnailSha256'] == row['thumbnailSha256']
+            for a in catalog['assets'].values()):
+        raise ValueError('duplicate image: review before adding another identity or crop')
+    catalog['assets'][key] = dict(row, mlbam=pid, assetId=key, **metadata(evidence))
+    who['assets'].append(key)
+
+
+def migrate(context):
+    previous = read(INDEX)
+    if previous.get('schema') == 2:
+        return
+    catalog = {'schema':2, 'asOf':today(), 'players':{}, 'assets':{}}
+    for pid, row in previous['players'].items():
+        if hashlib.sha256((IMAGES / row['file']).read_bytes()).hexdigest()+'.webp' != row['file']:
+            raise ValueError('restore original derivative before migration')
+        append(catalog, pid, row, context.get(pid, {}))
+    save(INDEX, catalog)
+
+
+def paths(cache):
+    if cache is None:
+        return INDEX, IMAGES
+    cache = cache_root(cache, create=True)
+    return cache / 'players.json', cache_root(cache / 'portraits', create=True)
+
+
+def install(work, approvals, *, cache=None, lazy=False):
     """An approval binds the human-reviewed thumbnail bytes, not just a URL, to an ID."""
-    catalog = read(INDEX, {'players': {}})
-    players = catalog['players']
+    if lazy and not cache:
+        raise ValueError('lazy derivatives only allowed in a private cache')
+    index, directory = paths(cache)
+    catalog = read(index, {'schema':2, 'players':{}, 'assets':{}})
     images = {}
-    for pid, (sha, x, y, size) in approvals.items():
+    for pid, (sha, x, y, size, *context) in approvals.items():
         if not re.fullmatch(r'\d{6}', pid):
             raise ValueError('expected MLBAM ID')
         row = read(work / f'{pid}.json')
@@ -187,50 +184,69 @@ def install(work, approvals):
         if re.search(r'review needed|needs review|disputed|deletion request|youtube', row['categories'], re.I):
             raise ValueError('review needed, disputed or video-derived material')
         row['credit'] = credit(row['credit'])
-        del row['description'], row['categories']  # review context only; no imported prose
+        # Copy only the attribution/restore contract, never review cache prose.
+        row = {k:row[k] for k in ('name','aliases','identity','title','credit','source','license','licenseUrl',
+                                  'changes','acquired','version','originalSha1','thumbnail','thumbnailSha256')}
         row.update(crop=[x, y, size], reviewed=today())
         image = crop((work / f'{pid}.img').read_bytes(), row)
         row['file'] = hashlib.sha256(image).hexdigest() + '.webp'
         images[row['file']] = image
-        players[pid] = row
-    for key in ('originalSha1', 'file'):
-        if len({v[key] for v in players.values()}) != len(players):
-            raise ValueError('duplicate image across identities')
-    IMAGES.mkdir(parents=True, exist_ok=True)
+        append(catalog, pid, row, *context or [{}])
+    directory.mkdir(parents=True, exist_ok=True)
     for name, image in images.items():
-        if not (IMAGES / name).exists():
-            (IMAGES / name).write_bytes(image)
+        target = directory / name
+        if not lazy and not target.exists():
+            store(target, image)
     catalog['asOf'] = today()
-    save(INDEX, catalog)
-    for path in IMAGES.glob('*.webp'):
-        if path.name not in {row['file'] for row in players.values()}:
-            print('Check obsolete file before manually removing:', path.name)
+    save(index, catalog)
 
 
-def restore(ids):
+def restore(ids, cache=None):
     """Recreate missing local derivatives only if both input and output match their pins."""
-    players = read(INDEX)['players']
-    IMAGES.mkdir(parents=True, exist_ok=True)
-    for pid in ids or players:
-        row = players[pid]
+    index, directory = paths(cache)
+    catalog = read(index)
+    directory.mkdir(parents=True, exist_ok=True)
+    for row in (p for pid in ids or catalog['players'] for p in variants(catalog, pid)):
         name = row['file']
         if not re.fullmatch(r'[a-f0-9]{64}\.webp', name):
             raise ValueError('invalid asset filename')
-        target = IMAGES / name
+        target = directory / name
         if target.exists():
             if hashlib.sha256(target.read_bytes()).hexdigest() != name[:-5]:
                 raise ValueError('existing derivative differs: inspect before removing')
             continue
-        image = crop(get(row['thumbnail']), row)
-        if hashlib.sha256(image).hexdigest() != name[:-5]:
-            raise ValueError('different encoder or crop; restore from Git or review afresh')
-        target.write_bytes(image)
+        check_origin(row)
+        store(target, crop(get(row['thumbnail']), row))
+
+
+def resolve(args):
+    """An operator supplies a public identity; no chat or dossier is used for discovery."""
+    pid = args.mlbam
+    if not re.fullmatch(r'[0-9]{6}', pid):
+        raise ValueError('expected MLBAM ID')
+    for cache in ([args.cache, None] if args.cache else [None]):
+        index, _ = paths(cache)
+        for photo in variants(read(index, {'players':{}}), pid):
+            if args.photo and photo['title'] != args.photo:
+                continue
+            if args.team and photo['team'] != args.team:
+                continue
+            if args.season and not (photo['capture'] or '').startswith(str(args.season)):
+                continue
+            restore([pid], cache)
+            print('Verified, cached:', photo['assetId'], photo['team'], photo['capture'])
+            return
+    preview(args.work, [(args.title, pid)], args.photo, refresh=True)
+    print('Review the candidate against the requested club and period before approval. No automatic publication.')
 
 
 def coverage(archive):
     pics = set(read(INDEX)['players'])
     wiki = set(read(WIKI))
-    print('Catalog:', len(pics), 'Wiki:', len(pics & wiki), '/', len(wiki))
+    catalog = read(INDEX)
+    print('Catalog:', len(pics), 'identities;', len(catalog['assets']), 'photos;',
+          sum(len(w['assets']) > 1 for w in catalog['players'].values()), 'with variants;',
+          'Wiki:', len(pics & wiki), '/', len(wiki))
     if archive:
         import duckdb
         # Mirror knowledge_data.archive_records' identity guards; never send names/IDs to a service.
@@ -260,8 +276,21 @@ def main():
     sub.add_argument('--wiki', action='store_true', help='also look up the project-authored Wiki seeds')
     sub.add_argument('--photo', help='alternative Commons File: title present in this biography')
     sub.add_argument('--refresh', action='store_true', help='recheck even published titles in a fresh workdir')
-    cmd.add_parser('restore').add_argument('ids', nargs='*', help='MLBAM IDs (default: all)')
+    sub = cmd.add_parser('resolve')
+    sub.add_argument('work', type=Path)
+    sub.add_argument('mlbam')
+    sub.add_argument('title', help='public canonical English Wikipedia biography')
+    sub.add_argument('--team')
+    sub.add_argument('--season', type=int)
+    sub.add_argument('--photo')
+    sub.add_argument('--cache', type=Path)
+    sub = cmd.add_parser('restore')
+    sub.add_argument('ids', nargs='*', help='MLBAM IDs (default: all)')
+    sub.add_argument('--cache', type=Path)
+    cmd.add_parser('migrate').add_argument('context', type=Path)
     sub = cmd.add_parser('install')
+    sub.add_argument('--cache', type=Path, help='install into a private local overlay instead of the release')
+    sub.add_argument('--lazy', action='store_true', help='cache just reviewed pins for on-demand restoration')
     sub.add_argument('work', type=Path)
     sub.add_argument('approvals', type=Path)
     cmd.add_parser('coverage').add_argument('--archive', type=Path)
@@ -273,10 +302,14 @@ def main():
         if args.photo and len(titles) != 1:
             cli.error('--photo requires a single biography')
         preview(args.work, titles, args.photo, args.refresh)
+    elif args.command == 'resolve':
+        resolve(args)
+    elif args.command == 'migrate':
+        migrate(read(args.context))
     elif args.command == 'restore':
-        restore(args.ids)
+        restore(args.ids, args.cache)
     elif args.command == 'install':
-        install(args.work, read(args.approvals))
+        install(args.work, read(args.approvals), cache=args.cache, lazy=args.lazy)
     else:
         coverage(args.archive)
 

@@ -4,7 +4,7 @@ The CLI, loopback API and browser use `delivery.deliver`. One killable worker ow
 
 ## Browser and presentation
 
-`api.create_app` serves a loopback-only desk. The renderer receives inert stream frames, a terminal answer, scoped `observations` and authorized analytical handles. It never reads native files, provider credentials or private stores. See the [presentation contract](visual/PRESENTATION.md), [setup guide](DEVELOPER_SETUP.md) and [visual engineering report](engineering/VISUAL_PRODUCT_FOUNDATION.md). Gallery-only startup registers no API routes.
+`api.create_app` serves a loopback-only desk. The renderer receives inert stream frames, a terminal answer, scoped `observations`, authorized analytical handles and optional request-bound `presentation` items. The product Composer can select components in a non-prose suffix; `presentation.py` resolves them against the admitted/retained boundary. No component specification is carried to a later conversation turn. `spatial.py` provides a bounded native plate-location aggregation on the existing SQL path. It never reads native files, provider credentials or private stores. See the [presentation contract](visual/PRESENTATION.md), [setup guide](DEVELOPER_SETUP.md) and [visual engineering report](engineering/VISUAL_PRODUCT_FOUNDATION.md). Gallery-only startup registers no API routes.
 
 ## Product execution after the full-system diagnostic
 

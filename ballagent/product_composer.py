@@ -3,7 +3,7 @@ from hashlib import sha256
 import re
 from pydantic import Field
 
-from . import artifacts, knowledge_runtime
+from . import artifacts, knowledge_runtime, presentation
 from .answer import finish
 from .domain import Inspection, Strict
 from .role_settings import settings
@@ -37,7 +37,18 @@ def context(question, run, grounded):
     tables=artifacts.evidence_views(selected,budget*55//100,method=False)
     for v in tables:
         v['citation']=citations[v['ref']]
-        if 'retained_from' in selected[v['ref']].get('version',{}):v['prior_turn']=True
+        tab=selected[v['ref']]
+        if 'retained_from' in tab.get('version',{}):v['prior_turn']=True
+        if samples:=tab.get('version',{}).get('samples'):
+            v['verified_counts_by_measure']=samples
+        if tab.get('version',{}).get('spatial'):
+            from .spatial import summaries
+            # Positional 108-bin arrays obscure the denominator in prose. Keep
+            # them in the inspectable native result, not the synthesis preview.
+            if named:=summaries(tab):
+                v['location_summary']=named[:len(v['rows'])]
+                for key in ('rows','extrema_rows','full_table_summary'):
+                    v.pop(key,None)
     data={'question':question,'prior_user_scope':run.context.focus_question,'resumed_user_requests':run.task.originals,
           'utc':run.requested_at.isoformat(),'assessment':[(r.quote,r.status,r.refs,r.reason) for r in run.task.requirements],
           'unresolved':material.gaps,'basis_lines':[i+1 for i in material.basis_lines] if grounded else [],
@@ -51,7 +62,7 @@ def context(question, run, grounded):
           'methods':artifacts.methods(run.tables,list(reversed(selected)),budget=budget//5,deduplicate=True),
           'unit':'Each pitches row is one observed pitch. AVG(metric) over pitches weights non-null pitches equally.'}
     if selected:
-        data['numeric_checks']=artifacts.comparisons(selected)
+        data['numeric_checks']=artifacts.comparisons({k:t for k,t in selected.items() if not t.get('version',{}).get('spatial')})
         if any('method_ref' in m for m in data['methods']):
             data['method_ref']='Identical code; each table retains its own source, enforced years and inputs.'
     if material.unreviewed:
@@ -151,20 +162,35 @@ If the latest question asks what slang means, give the likely referent (name the
         prompt+=' Paraphrase facts_only_do_not_quote in your own words. No quotations, copied sentences or ten-word spans. Use plain language instead of mirroring formal clauses. Change sentence structure and format dates differently from the report. Attribute the reporting outlet with its citation. Use the exact evidence type: Search page content and Fetch Markdown are document text, NOT summaries. Only call a source a summary or snippet if its label says so. Never turn the index timestamp into an event or deadline date. Omit unrelated statistics and details not requested. Distinguish intentions from confirmed transactions. Do not describe provider text as a direct visit.'
     if run.finishing():
         prompt+=' The user requested Finish Now. Answer from the assessed work so far, clearly identify missing parts, and do not request inspection. If no evidence was verified, say so without implying the sources lack the answer.'
+    if not run.finishing():
+        try:
+            guide,catalog=presentation.suggestions(run)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            guide,catalog='',{}
+        prompt+=guide
+        if data.get('analysis_tables'):
+            prompt+=' For AVG and other measurements with verified_counts_by_measure, n must be one of its listed count columns; empty means omit measured n. Overall row counts can exceed measured n.'
+        if any('location_summary' in v for v in data.get('analysis_tables',[])):
+            prompt+=' Use location_summary as authoritative. If a locations graphic helps, place it directly after the main takeaway with after:1. Use inside, outside and their supplied percentages of located; check direction and modal_zone_cells by group. Do not restate the grid in another table or confuse density window with zone. Cite the native result.'
+        # Don't crowd evidence out of a small configured context.
+        if artifacts.size(data)+artifacts.size(catalog)+2048<settings('composer').context_bytes:
+            data['presentation_options_not_evidence']=catalog
     try:
         draft=await call('composer',prompt,data,Article,run)
         if draft.inspect and grounded and not run.finishing() and run.role_seconds('composer')>12:
             with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'composer',draft.inspect)
             if extra['requested_pages']:
                 draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',{**data,**extra},Article,run)
-        text=render(draft.answer,{str(n) for n in data['basis_lines']})
+        body,suffix=presentation.split(draft.answer)
+        text=render(body,{str(n) for n in data['basis_lines']})
         if text and not publishable(run,text):
             if run.live:run.live({'type':'draft','text':''})
             run.event('paraphrase_required')
             text=''
             if not run.finishing() and run.role_seconds('composer')>12:
                 rewrite=await call('composer',prompt+' Write a much shorter factual paraphrase with different wording and syntax. Include citations but no quotations or inspection.',data,Article,run)
-                text=render(rewrite.answer,{str(n) for n in data['basis_lines']})
+                body,suffix=presentation.split(rewrite.answer)
+                text=render(body,{str(n) for n in data['basis_lines']})
                 draft=rewrite
             if not text or not publishable(run,text):
                 if run.live:run.live({'type':'draft','text':''})
@@ -177,8 +203,17 @@ If the latest question asks what slang means, give the likely referent (name the
                 label=('Provisional measurements: '+', '.join(f'[{i}]' for ref,i in material.table_lines if ref in material.unreviewed)
                        if material.refs else 'Provisional — independent review incomplete.')
                 text=f'**{label}**\n\n'+text
+            # A plain article is a positive editorial choice. Don't invoke
+            # the legacy automatic exact-lookup adapter for this terminal.
+            run.presentation={'v':1,'request':run.id,'items':[]}
+            if suffix and not run.finishing():
+                try:
+                    run.presentation=presentation.compile_views(run,suffix,question,offset=int(provisional))
+                except Exception as exc:
+                    # No control payload, error text or source excerpts go on the wire.
+                    run.event('visual_skipped',reason=type(exc).__name__)
             run.event('composition',characters=len(text),answer_sha256=sha256(text.encode()).hexdigest(),
-                      changed=text!=draft.answer,citations=data['basis_lines'],
+                      changed=text!=body,citations=data['basis_lines'],
                       inline_citations=sorted({int(n) for group in re.findall(r'\[([0-9, ]+)\]',text)
                                                for n in re.findall(r'[0-9]+',group) if len(n)<=3 and int(n) in data['basis_lines']}))
             # Even if no affirmative claim was admitted, the native conflict

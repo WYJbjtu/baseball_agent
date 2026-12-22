@@ -257,6 +257,7 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             focus=(run.memory or {}).get('analytical_focus',{})
             handles=[{k:v[k] for k in ('ref','total_rows','source','figure','citation') if k in v} for v in focus.get('tables',[]) if v['ref'] in run.memory['native_tables']]
             result=response({'answer':text,'analysis_tables':handles,'citations':citations(run,text),'observations':run.published,'thread':thread if isinstance(question,str) else None,'request':run.id,
+                             **({'presentation':run.presentation} if run.presentation else {}),
                              'activity':activity(run),'usage':client_usage(usage),'disposition':terminal.get('status'),'stop_reason':terminal.get('reason')})
             return result
 
@@ -303,6 +304,16 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         font='assets/fonts/'+name+'.woff2'
         assets['/'+font]=(font,'font/woff2')
 
+    overlay=None
+    if not preview and limits.profile=='local' and (cache:=os.getenv('BASEBALL_PORTRAIT_CACHE')):
+        from .portraits import Overlay
+        try:
+            overlay=Overlay(cache,recover=os.getenv('BASEBALL_PORTRAIT_RESTORE')=='1')
+            response(overlay.catalog)  # validate JSON encoding before enabling the overlay
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            overlay=None
+            print('Portrait overlay unavailable; using bundled assets.',file=sys.stderr)
+
     async def asset(req):
         if not local(req):
             return response({'error':'loopback only'},403)
@@ -312,10 +323,18 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             name,mime='assets/portraits/'+portrait,'image/webp'
         else:
             name,mime=assets[req.url.path]
+        if overlay and name=='assets/players.json':return response(overlay.catalog)
         root=files('ballagent')
         resource=(root if name.startswith('wiki_assets/') else root.joinpath('ui')).joinpath(name)
         try:content=resource.read_bytes()
-        except FileNotFoundError:return response({'error':'missing asset'},404)
+        except FileNotFoundError:
+            content=None
+            if overlay and mime=='image/webp':
+                with suppress(OSError):content=await asyncio.to_thread(overlay.image,portrait)
+            if not content:return response({'error':'missing asset'},404)
+        if mime=='image/webp':
+            from hashlib import sha256
+            if sha256(content).hexdigest()+'.webp'!=portrait:return response({'error':'bad derivative'},404)
         if name=='index.html':
             gallery=preview or req.url.path=='/gallery'
             content=content.replace(b'{{page}}',b'gallery' if gallery else b'desk').replace(b'{{home}}',b'/gallery' if preview else b'/')

@@ -205,6 +205,17 @@ def test_stream_uses_only_sanitized_prose_and_complete_usage(desk,monkeypatch):
     assert product.status(r.limits,r.id)['turn']['unsettled']==0
 
 
+def test_stream_cut_off_during_visual_preserves_article_and_settles(desk,monkeypatch):
+    monkeypatch.setenv('DEEPSEEK_API_KEY','fixture')
+    wire(monkeypatch,lambda req:streamed('The answer is complete. ', '\n::', ':visuals\n',
+                                         '{"kind":"board", "title":"optional', reason='length'))
+    run=product.Limits().run();drafts=[];run.live=drafts.append
+    response=asyncio.run(model.complete('composer','Write.',{},Article,run))
+    assert response.answer=='The answer is complete.'
+    assert drafts and not any(k in str(drafts) for k in ('::','visuals','optional','board'))
+    assert product.status(run.limits,run.id)['turn']['unsettled']==0
+
+
 @pytest.mark.parametrize('case',['missing_usage','missing_done','refusal','hidden','inspect','length'])
 def test_stream_control_frames_do_not_become_findings(case,desk,monkeypatch):
     monkeypatch.setenv('DEEPSEEK_API_KEY','fixture');r=product.Limits().run();public=[];r.live=public.append
