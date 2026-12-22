@@ -1,0 +1,20 @@
+{
+ "pitcher":["MLBAM ID of the pitcher. player_name is the pitcher's label, not the batter's name.",["pitcher_id","pitcher identifier","投手编号"]],
+ "batter":["MLBAM ID of the batter; do not resolve a batter by joining the same row's player_name.",["batter_id","hitter identifier","打者编号"]],
+ "player_name":["Source display label for the pitcher, usually Family, Given. Resolve against pitcher ID in season scope.",["pitcher name","投手姓名"]],
+ "game_type":["Competition code: R regular season; F, D, L and W are the postseason codes supported by this reader. Do not silently include spring or exhibition games.",["competition","比赛类型","常规赛","季后赛"]],
+ "game_pk":["Game identifier. A game contains many pitch rows; this field is not unique per pitch.",["game ID","比赛编号"]],
+ "game_date":["Recorded game date; the reader's start and end filters are inclusive and must belong to the selected season.",["比赛日期"]],
+ "release_speed":["Pitch release velocity in miles per hour, not the speed of a batted ball. Early tracking and Statcast measurements need not be interchangeable.",["pitch speed","球速"]],
+ "release_spin_rate":["Spin of the pitch in revolutions per minute. The reader excludes missing values from the mean.",["spin rate","转速","轉速"]],
+ "pitch_type":["Recorded classification such as FF, SI, SL or CH. Source classifications can change; do not infer pitch type solely from velocity.",["pitch code","球种","球種"]],
+ "events":["Plate-appearance result label on a terminal row, not one event per pitch. A null value is not a strikeout or a hit.",["plate appearance outcome","打席结果"]],
+ "description":["Pitch-level description, distinct from the terminal plate-appearance outcome in events.",["pitch outcome"]],
+ "plate_x":["Horizontal plate-crossing location in feet in catcher-view coordinates; not release position.",["horizontal location"]],
+ "plate_z":["Vertical plate-crossing height in feet; compare to the applicable batter-specific strike zone.",["vertical location"]],
+ "sz_top":["Estimated top of batter strike zone in feet.",["zone top"]],"sz_bot":["Estimated bottom of batter strike zone in feet.",["zone bottom"]],
+ "p_throws":["Pitching hand (L or R) on the recorded pitch.",["pitcher handedness","投手惯用手"]],"stand":["Batting side (L or R) used on this pitch, not an immutable switch-hitter or roster attribute.",["batter side","batter handedness","打者站位"]],
+ "balls":["Balls in the count before this pitch.",[]],"strikes":["Strikes in the count before this pitch.",[]],"zone":["Reported location zone code, not the umpire decision.",[]],"inning":["Inning number.",[]],
+ "launch_speed":["Measured batted-ball exit speed in mph. Not pitch release speed; not every pitch produces a measured batted ball.",["exit velocity","击球初速"]],"launch_angle":["Vertical launch angle of a batted ball in degrees.",["发射角"]],"hit_distance_sc":["Projected batted-ball distance in feet when available.",[]],
+ "estimated_ba_using_speedangle":["Provider's estimated batting average from batted-ball characteristics; not an observed hit.",["expected batting average","xBA"]],"estimated_woba_using_speedangle":["Provider's estimated weighted on-base value for the contact, not an official season wOBA.",["expected wOBA","xwOBA"]]
+}

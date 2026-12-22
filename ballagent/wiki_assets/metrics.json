@@ -1,0 +1,128 @@
+{
+  "k_rate": {
+    "title":"Strikeout rate", "aliases":["K%","K rate","strikeout percentage","三振率","被三振率","奪三振率"],
+    "measure":["completed plate appearance","batting or pitching, not pitches","strikeouts including strikeout double plays","batting PA or pitching batters faced","100 × K / PA (pitcher: K / BF × 100)","percent",["events","pitcher","batter"]],
+    "caution":"Use terminal events, not every two-strike pitch. Exclude truncated_pa. Pitcher changes mid-PA and missing rows can separate observed terminal credit from official scoring.",
+    "url":"https://library.fangraphs.com/pitching/rate-stats/"
+  },
+  "bb_rate": {
+    "title":"Walk rate", "aliases":["BB%","walk percentage","base on balls rate","保送率","四球率"],
+    "measure":["completed plate appearance","batting PA or batters faced","walks (state whether intentional walks included)","PA for batters or BF for pitchers","100 × BB / PA (pitching: 100 × BB / BF)","percent",["events"]],
+    "caution":"Hit-by-pitch is not a walk. A no-pitch intentional walk may not be represented in retained pitches. Do not count incomplete trips.",
+    "url":"https://library.fangraphs.com/offense/rate-stats/"
+  },
+  "k_minus_bb": {
+    "title":"Strikeout minus walk percentage", "aliases":["K-BB%","K minus BB","K% - BB%","三振保送率差"],
+    "measure":["batter faced","pitcher, same competition and scope for both rates","strikeouts minus walks","batters faced","100 × (K − BB) / BF","percentage points",["events","pitcher"]],
+    "caution":"Different from K/BB, which is undefined with zero walks. Pool totals before division for a BF-weighted comparison.",
+    "url":"https://library.fangraphs.com/pitching/rate-stats/"
+  },
+  "k_per_nine": {
+    "title":"Strikeouts per nine innings", "aliases":["K/9","SO/9","K9","每九局三振"],
+    "measure":["pitcher stint","pitching outs credited to this pitcher","27 times strikeouts","outs pitched","9 × K / IP = 27 × K / outs","strikeouts per nine innings",[]],
+    "caution":"Not K%: allowing more baserunners can raise opportunities per inning. Convert baseball innings notation to outs; do not infer innings pitched from pitch count.",
+    "url":"https://library.fangraphs.com/pitching/rate-stats/"
+  },
+  "whiff_rate": {
+    "title":"Whiff rate", "aliases":["Whiff%","whiffs per swing","swing and miss rate","挥空率","揮空率","空振り率"],
+    "measure":["swing","swings on pitches with classified swing outcomes","swinging misses","swings including contact, not all pitches","100 × misses / swings","percent",["description"]],
+    "caution":"Fouls involve contact. State treatment of foul tips, blocked swinging strikes, checked swings and bunts. Zero eligible swings gives an undefined rate, not zero. SwStr% is per pitch.",
+    "url":"https://www.mlb.com/glossary/statcast/whiff-rate"
+  },
+  "swstr": {
+    "title":"Swinging strike rate", "aliases":["SwStr%","swinging strike percentage","misses per pitch","每球挥空率"],
+    "measure":["pitch","all eligible pitches, including takes","swinging misses","pitches, not swings","100 × swinging strikes / pitches","percent",["description"]],
+    "caution":"With common definitions this equals swing probability times whiff probability given a swing, expressed as a percentage. Inspect pitch labels; an automatic strike is not a miss.",
+    "url":"https://library.fangraphs.com/offense/plate-discipline/"
+  },
+  "chase": {
+    "title":"Chase rate", "aliases":["O-Swing%","outside swing rate","chase%","坏球挥棒率","壞球揮棒率","追打率"],
+    "measure":["pitch","located pitches outside a specified strike zone","swings outside the zone","all eligible out-of-zone pitches, including takes","100 × out-of-zone swings / out-of-zone pitches","percent",["zone","description"]],
+    "caution":"Not the share of swings outside. Exclude unclassified locations from both terms. Zone definitions vary by system; balls called by the umpire are not a location filter.",
+    "url":"https://library.fangraphs.com/offense/plate-discipline/"
+  },
+  "z_contact": {
+    "title":"In-zone contact rate", "aliases":["Z-Contact%","zone contact","好球区接触率"],
+    "measure":["swing","located in-zone swings","in-zone swings making contact","in-zone swings","100 × zone contacts / zone swings","percent",["zone","description"]],
+    "caution":"Includes foul contact under ordinary contact definitions. Not the proportion of all pitches put into fair play. Match zone and swing conventions across years.",
+    "url":"https://library.fangraphs.com/offense/plate-discipline/"
+  },
+  "swing_rate": {
+    "title":"Swing rate", "aliases":["Swing%","swing frequency","挥棒率","揮棒率"],
+    "measure":["pitch","pitches with usable swing classifications","swings","all eligible pitches","100 × swings / pitches","percent",["description"]],
+    "caution":"A location split changes both populations. Compare within count and location before attributing differences to approach rather than pitches offered.",
+    "url":"https://library.fangraphs.com/offense/plate-discipline/"
+  },
+  "woba": {
+    "title":"Weighted on-base average", "aliases":["wOBA","linear weights","加权上垒率","加權上壘率"],
+    "measure":["batting event","eligible batting outcomes under the selected season's weights","weighted sum of unintentional BB, HBP, singles, doubles, triples and HR","AB + BB − IBB + HBP + SF","Σ(event count × annual linear weight) / (AB + BB − IBB + HBP + SF)","OBP scale",[]],
+    "caution":"FanGraphs convention. Use that year's constants and scale; do not average player wOBA without denominators or substitute xwOBA contact values. Not park adjusted.",
+    "url":"https://library.fangraphs.com/offense/woba/"
+  },
+  "wrc_plus": {
+    "title":"Weighted runs created plus", "aliases":["wRC+","wRC plus","加权得分创造指数","打击贡献指数"],
+    "measure":["batter season","batting value in the applicable league, park and season context","adjusted runs created per PA","reference league runs created per PA under provider convention","100 × adjusted production rate / league reference rate","index; 100 is league average",[]],
+    "caution":"Interpret 120 as 20% above reference rate, not 20 additional runs. Use provider park factors, wOBA scale and league adjustments for reproduction. Not a fielding or baserunning measure.",
+    "url":"https://library.fangraphs.com/offense/wrc/"
+  },
+  "fip": {
+    "title":"Fielding independent pitching", "aliases":["FIP","FIP constant","独立防御率","獨立防禦率"],
+    "measure":["pitcher season","HR, walks, hit batters, strikeouts and credited innings","13 HR + 3 (BB + HBP) − 2 K","innings pitched (outs / 3)","(13 HR + 3 (BB + HBP) − 2 K) / IP + season constant","ERA scale",[]],
+    "caution":"The constant aligns the league scale with ERA. Not actual runs allowed; sequencing and non-HR contact are not directly priced. Check walk convention and do not use decimal .1 for one out.",
+    "url":"https://library.fangraphs.com/pitching/fip/"
+  },
+  "xfip": {
+    "title":"Expected fielding independent pitching", "aliases":["xFIP","预期独立防御率"],
+    "measure":["pitcher season","FIP inputs with classified fly balls and league context","FIP numerator replacing HR by FB × league HR/FB","credited innings pitched","FIP with HR := fly balls × league HR per fly ball","ERA scale",[]],
+    "caution":"Regresses HR per fly ball to a league rate, not to a pitcher's park or contact quality. Match provider fly-ball definitions. Not expected ERA from Statcast.",
+    "url":"https://library.fangraphs.com/pitching/xfip/"
+  },
+  "war": {
+    "title":"Wins above replacement", "aliases":["WAR","fWAR","bWAR","rWAR","胜场贡献值","替补以上胜场","勝場貢獻值"],
+    "measure":["player season","playing time and production versus a replacement baseline","runs above replacement under a specified model","seasonal runs per win","runs above replacement / runs per win","wins",[]],
+    "caution":"A counting estimate, not wins personally decided. Position-player components include batting, baserunning, fielding and adjustments. Pitching fWAR generally starts with FIP; Baseball Reference starts with runs allowed and context. Do not mix implementations or overread small gaps.",
+    "url":"https://library.fangraphs.com/misc/war/"
+  },
+  "xba": {
+    "title":"Expected batting average", "aliases":["xBA","estimated_ba_using_speedangle","expected hits","预期打击率","預期打擊率"],
+    "measure":["batted ball for the field; at-bat for aggregate xBA","eligible fair contact, plus non-contact outs for a season batting-average denominator","sum of estimated hit probabilities","AB for season xBA; matched measured balls for a contact-only mean","expected hits / AB","fraction",["estimated_ba_using_speedangle","description","events"]],
+    "caution":"Comparable EV and launch angle, with sprint speed for some balls. Compare observed hits to probabilities on identical contacts with known outcomes and non-null estimates. A contact-only mean excludes strikeouts and is not season xBA. Residuals are not proof of luck.",
+    "url":"https://www.mlb.com/glossary/statcast/expected-batting-average"
+  },
+  "xwoba": {
+    "title":"Expected weighted on-base average", "aliases":["xwOBA","estimated_woba_using_speedangle","预期加权上垒率"],
+    "measure":["contact probability distribution plus non-contact events","eligible wOBA outcomes, not only measured balls in play","expected weighted value on contact plus actual non-contact contributions","provider wOBA denominator","expected weighted offensive value / eligible opportunities","wOBA scale",["estimated_woba_using_speedangle","events"]],
+    "caution":"Contact estimates use exit velocity, launch angle and sometimes sprint speed. Season xwOBA still accounts for walks, HBP and strikeouts. AVG of the non-null contact field measures something different.",
+    "url":"https://www.mlb.com/glossary/statcast/expected-woba"
+  },
+  "barrel_rate": {
+    "title":"Barrel rate", "aliases":["Barrel%","barrels per BBE","Brl/PA","桶状击球率","強勁擊球率"],
+    "measure":["batted ball event","eligible BBE with Statcast contact classification","barrels","eligible BBE for Barrel%; plate appearances for barrels/PA","100 × barrels / BBE","percent",["launch_angle","launch_speed"]],
+    "caution":"The qualifying angle band widens with exit velocity starting at 98 mph. A fixed launch-angle box or a 95 mph cutoff cannot reproduce the classification. Report missing coverage and the denominator variant.",
+    "url":"https://www.mlb.com/glossary/statcast/barrel"
+  },
+  "fast_swing": {
+    "title":"Fast-swing rate", "aliases":["fast swing%","bat speed","球棒速度","挥棒速度","揮棒速度"],
+    "measure":["measured swing","eligible tracked swings","swings at least 75 mph","tracked swings in scope","100 × count(bat speed ≥ 75 mph) / measured swings","percent",["bat_speed"]],
+    "caution":"Bat speed is not launch_speed (ball exit velocity). Confirm bat tracking coverage; older pitch partitions need not have this field. Not the same population as average competitive bat speed.",
+    "url":"https://www.mlb.com/glossary/statcast/fast-swing-rate"
+  },
+  "oaa": {
+    "title":"Outs above average", "aliases":["OAA","防守出局贡献","高於平均出局數"],
+    "measure":["fielding opportunity","tracked defensive chances with modeled out probabilities","sum of actual outs minus expected outs","none; cumulative over eligible opportunities","Σ(out indicator − estimated out probability)","outs",[]],
+    "caution":"An out on a 20% chance contributes +0.8; a miss costs 0.2. Opportunity difficulty and tracking coverage matter. Not runs saved, errors or a simple fielding percentage.",
+    "url":"https://www.mlb.com/glossary/statcast/outs-above-average"
+  },
+  "wpa": {
+    "title":"Win probability added", "aliases":["WPA","胜率贡献","勝利機率增加"],
+    "measure":["play","states in a chosen win-expectancy model, from the same team's perspective","change in win expectancy","none; additive over plays","win probability after − win probability before","wins or probability points",[]],
+    "caution":"Depends on inning, score, outs and runners. A high-leverage hit can dominate the total without demonstrating repeatable clutch skill. State the perspective and model.",
+    "url":"https://library.fangraphs.com/misc/wpa/"
+  },
+  "re24": {
+    "title":"Base-out run expectancy change", "aliases":["RE24","run expectancy matrix","期望得分","得分期望"],
+    "measure":["play","eight base configurations × three out counts in a reference run environment","runs scored plus remaining run expectancy change","none; additive run value","runs on play + RE(after) − RE(before)","runs",[]],
+    "caution":"Use zero remaining runs at inning end. Condition on the correct era and rules. Maximizing expected runs need not maximize probability of scoring once or winning a particular game.",
+    "url":"https://library.fangraphs.com/misc/re24/"
+  }
+}

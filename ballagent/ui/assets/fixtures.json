@@ -1,0 +1,306 @@
+{
+  "fried": {
+    "player": 608331,
+    "name": "Max Fried",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2022",
+    "metrics": {
+      "pitch_speed": {
+        "value": 94.01,
+        "n": 885
+      },
+      "pitch_spin": {
+        "value": 2142.5,
+        "n": 886
+      },
+      "usage_pct": {
+        "value": 31.44,
+        "n": 2818
+      }
+    }
+  },
+  "friedMix": {
+    "player": 608331,
+    "name": "Max Fried",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "All pitches",
+    "source": "Statcast archive · 2022",
+    "breakdown": [
+      {
+        "pitch": "FF",
+        "rows": 886,
+        "usage_pct": 31.44
+      },
+      {
+        "pitch": "CU",
+        "rows": 606,
+        "usage_pct": 21.5
+      },
+      {
+        "pitch": "SL",
+        "rows": 519,
+        "usage_pct": 18.42
+      },
+      {
+        "pitch": "SI",
+        "rows": 406,
+        "usage_pct": 14.41
+      },
+      {
+        "pitch": "CH",
+        "rows": 397,
+        "usage_pct": 14.09
+      },
+      {
+        "pitch": "ST",
+        "rows": 4,
+        "usage_pct": 0.14
+      }
+    ],
+    "metrics": {
+      "pitch_rows": {
+        "value": 2818
+      }
+    }
+  },
+  "snell": {
+    "player": 605483,
+    "name": "Blake Snell",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2022",
+    "metrics": {
+      "pitch_speed": {
+        "value": 95.83,
+        "n": 1300
+      },
+      "pitch_spin": {
+        "value": 2434.04,
+        "n": 1300
+      },
+      "usage_pct": {
+        "value": 55.53,
+        "n": 2341
+      }
+    }
+  },
+  "snellMix": {
+    "player": 605483,
+    "name": "Blake Snell",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "All pitches",
+    "source": "Statcast archive · 2022",
+    "breakdown": [
+      {
+        "pitch": "FF",
+        "rows": 1300,
+        "usage_pct": 55.53
+      },
+      {
+        "pitch": "SL",
+        "rows": 569,
+        "usage_pct": 24.31
+      },
+      {
+        "pitch": "CU",
+        "rows": 354,
+        "usage_pct": 15.12
+      },
+      {
+        "pitch": "CH",
+        "rows": 118,
+        "usage_pct": 5.04
+      }
+    ],
+    "metrics": {
+      "pitch_rows": {
+        "value": 2341
+      }
+    }
+  },
+  "snellZone": {
+    "view": "zone",
+    "source": "2022 regular season · Statcast archive · 598 in window",
+    "marks": [
+      {
+        "type": "heat",
+        "ink": "brick",
+        "cells": [
+          76,
+          74,
+          83,
+          61,
+          70,
+          100,
+          36,
+          50,
+          48
+        ]
+      }
+    ]
+  },
+  "cole2019": {
+    "player": 543037,
+    "name": "Gerrit Cole",
+    "role": "Pitcher",
+    "year": 2019,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2019",
+    "metrics": {
+      "pitch_speed": {
+        "value": 97.14,
+        "n": 1733
+      },
+      "pitch_spin": {
+        "value": 2530.47,
+        "n": 1733
+      }
+    }
+  },
+  "cole2020": {
+    "player": 543037,
+    "name": "Gerrit Cole",
+    "role": "Pitcher",
+    "year": 2020,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2020",
+    "metrics": {
+      "pitch_speed": {
+        "value": 96.71,
+        "n": 632
+      },
+      "pitch_spin": {
+        "value": 2505.11,
+        "n": 632
+      }
+    }
+  },
+  "cole2021": {
+    "player": 543037,
+    "name": "Gerrit Cole",
+    "role": "Pitcher",
+    "year": 2021,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2021",
+    "metrics": {
+      "pitch_speed": {
+        "value": 97.67,
+        "n": 1400
+      },
+      "pitch_spin": {
+        "value": 2452.31,
+        "n": 1398
+      }
+    }
+  },
+  "cole2022": {
+    "player": 543037,
+    "name": "Gerrit Cole",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2022",
+    "metrics": {
+      "pitch_speed": {
+        "value": 97.77,
+        "n": 1695
+      },
+      "pitch_spin": {
+        "value": 2428.23,
+        "n": 1695
+      }
+    }
+  },
+  "cole2023": {
+    "player": 543037,
+    "name": "Gerrit Cole",
+    "role": "Pitcher",
+    "year": 2023,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2023",
+    "metrics": {
+      "pitch_speed": {
+        "value": 96.66,
+        "n": 1736
+      },
+      "pitch_spin": {
+        "value": 2412.08,
+        "n": 1736
+      }
+    }
+  },
+  "rank0": {
+    "player": 668881,
+    "name": "Hunter Greene",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2022",
+    "metrics": {
+      "pitch_speed": {
+        "value": 98.9,
+        "n": 1185
+      },
+      "pitch_spin": {
+        "value": 2366.85,
+        "n": 1182
+      }
+    },
+    "rank": 1
+  },
+  "rank1": {
+    "player": 675911,
+    "name": "Spencer Strider",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2022",
+    "metrics": {
+      "pitch_speed": {
+        "value": 98.16,
+        "n": 1525
+      },
+      "pitch_spin": {
+        "value": 2342.67,
+        "n": 1524
+      }
+    },
+    "rank": 2
+  },
+  "rank2": {
+    "player": 543037,
+    "name": "Gerrit Cole",
+    "role": "Pitcher",
+    "year": 2022,
+    "period": "Regular season",
+    "filters": "Four-seam",
+    "source": "Statcast archive · 2022",
+    "metrics": {
+      "pitch_speed": {
+        "value": 97.77,
+        "n": 1695
+      },
+      "pitch_spin": {
+        "value": 2428.23,
+        "n": 1695
+      }
+    },
+    "rank": 3
+  }
+}

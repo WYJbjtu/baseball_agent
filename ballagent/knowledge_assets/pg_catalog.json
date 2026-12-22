@@ -1,0 +1,142 @@
+[
+  [
+    "player_id",
+    "integer",
+    "player_dictionary"
+  ],
+  [
+    "player_name",
+    "character varying",
+    "player_dictionary"
+  ],
+  [
+    "game_date",
+    "date",
+    "statcast_pitches"
+  ],
+  [
+    "game_pk",
+    "bigint",
+    "statcast_pitches"
+  ],
+  [
+    "release_speed",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "release_spin_rate",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "pitch_type",
+    "character varying",
+    "statcast_pitches"
+  ],
+  [
+    "player_name",
+    "character varying",
+    "statcast_pitches"
+  ],
+  [
+    "pitcher_id",
+    "integer",
+    "statcast_pitches"
+  ],
+  [
+    "batter_id",
+    "integer",
+    "statcast_pitches"
+  ],
+  [
+    "events",
+    "character varying",
+    "statcast_pitches"
+  ],
+  [
+    "description",
+    "character varying",
+    "statcast_pitches"
+  ],
+  [
+    "plate_x",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "plate_z",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "stand",
+    "character varying",
+    "statcast_pitches"
+  ],
+  [
+    "balls",
+    "integer",
+    "statcast_pitches"
+  ],
+  [
+    "strikes",
+    "integer",
+    "statcast_pitches"
+  ],
+  [
+    "zone",
+    "integer",
+    "statcast_pitches"
+  ],
+  [
+    "inning",
+    "integer",
+    "statcast_pitches"
+  ],
+  [
+    "launch_speed",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "launch_angle",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "hit_distance_sc",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "estimated_ba_using_speedangle",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "estimated_woba_using_speedangle",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "sz_top",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "sz_bot",
+    "double precision",
+    "statcast_pitches"
+  ],
+  [
+    "p_throws",
+    "character varying",
+    "statcast_pitches"
+  ],
+  [
+    "game_type",
+    "character varying",
+    "statcast_pitches"
+  ]
+]

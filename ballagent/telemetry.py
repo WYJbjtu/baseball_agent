@@ -1,0 +1,101 @@
+"""Turn measurements only. No grants, prompts, result values or reasoning text."""
+from collections import Counter
+from datetime import timedelta
+
+
+# List price snapshot 2026-12-13 (nano-USD/token). Weekday peak is an
+# estimate: public holidays and negotiated rates aren't in the local clock.
+RATES={'deepseek-flash':(3,150,600),'deepseek-v4-pro':(22,660,1980)}
+
+
+def estimate(send,utc):
+    if not send.get('settled') or 'cache_hit_tokens' not in send or send['model'] not in RATES:return None
+    hit,miss,out=RATES[send['model']]
+    peak=utc.weekday()<5 and (1<=utc.hour<4 or 6<=utc.hour<10)
+    cached=send['cache_hit_tokens']
+    # Completion tokens already include reasoning.
+    return (2 if peak else 1)*(cached*hit+(send['input_tokens']-cached)*miss+send['output_tokens']*out)
+
+
+def timeline(events):
+    """Wall intervals, not CPU time. Dispatch includes nested native operations;
+    merge overlapping intervals before attributing the uncovered remainder.
+    """
+    from .progress import milestone
+    first={};durations=Counter();intervals=[];native=[]
+    def mark(name,event):first.setdefault(name,event['ms'])
+    for e in events:
+        kind=e['event'];end=e['ms'];duration=0
+        if kind in ('worker_launch','worker_started','answer_token','answer_preview','assessment','composition','worker_received'):
+            mark(kind,e)
+        if 'progress' not in first and milestone(e):mark('progress',e)
+        if (kind=='analysis_result' and not e.get('local_only') and e.get('rows') or kind=='result' and 'missing' not in e):mark('measurement',e)
+        if kind=='artifact':mark('passage',e)
+        if kind=='timing':
+            stage=e['stage'];duration=e['elapsed_us']/1000
+        elif kind=='model_end':
+            stage='model_'+e['role'];duration=e['latency_ms']
+        elif kind=='web_end':
+            stage='web_'+e['stage'];duration=e['latency_ms']
+        elif kind in ('knowledge_retrieval','context_retrieval'):
+            stage=kind;duration=e['ms_local']
+        else:continue
+        durations[stage]+=duration
+        interval=(max(0,end-duration),end)
+        intervals.append(interval)
+        if stage in ('postgres','parquet','artifacts','python','lookup'):native.append(interval)
+    def occupied(spans):
+        cursor=total=0
+        for a,b in sorted(spans):
+            total+=max(0,b-max(cursor,a));cursor=max(cursor,b)
+        return total
+    wall=max((e['ms'] for e in events),default=0)
+    startup=first.get('worker_started',0)
+    return {'first_ms':first,'stage_ms':{k:round(v,2) for k,v in durations.items()},
+            'native_work_ms':round(sum(b-a for a,b in native),2),'native_wall_ms':round(occupied(native),2),
+            'unattributed_ms':round(wall-occupied([(0,startup),*intervals]),2)}
+
+
+def summary(run):
+    sends=[];counts=Counter();status=reason=None;context_bytes={}
+    for e in run.events:
+        kind=e['event'];counts[kind]+=1
+        if kind=='prompt_context':context_bytes[e['role']]=e['size']
+        if kind=='model_send':
+            p=e.get('parameters',{})
+            sends.append({'role':e['role'],'model':e['model'],'ms':e['ms'],'max_output':e['max_output'],
+                          'thinking':p.get('thinking',{}).get('type'),'effort':p.get('reasoning_effort'),
+                          'context_bytes':context_bytes.get(e['role']),'recovery':bool(e.get('recovery'))})
+        elif sends and kind=='native_search':
+            sends[-1]['server_searches']=e['searches']
+        elif sends and kind=='schema_error' and sends[-1]['role']==e['role']:
+            # Pydantic issue categories, not input values, arbitrary property
+            # names, raw messages or provider reasoning.
+            sends[-1]['issues']=[v['type'] for v in e['issues'][:4]]
+        elif sends and kind in ('model_usage','model_end','model_completion','model_settled'):
+            if kind=='model_settled':sends[-1]['settled']=True
+            for k in ('input_tokens','output_tokens','reasoning_tokens','cache_hit_tokens','latency_ms',
+                      'finish_reason','final_characters','reasoning_only'):
+                if k in e:sends[-1][k]=e[k]
+        elif kind=='objective_terminal':status,reason=e['status'],e['reason']
+        elif kind=='final' and e.get('reason') in ('cancelled','deadline','worker_error','worker_unavailable'):
+            reason=e['reason']
+    for send in sends:
+        send['estimated_nano_usd']=estimate(send,run.requested_at+timedelta(milliseconds=send['ms']))
+    return {'outcome':status,'stop':reason,'latency_ms':max((e['ms'] for e in run.events),default=0),
+            'timeline':timeline(run.events),'parallel_waves':counts['ready_wave'],
+            'native_reuse':counts['analysis_reuse'],'metadata_reuse':counts['metadata_reuse'],
+            'tool_stalls':sum(e['event']=='analytics_tool' and bool(e.get('stalled')) for e in run.events),
+            'interrupted_sends':counts['model_interrupted'],
+            'composed':bool(counts['composition']),'replans':max(0,counts['plan']-1),'research_rounds':counts['research_round'],
+            'research_stops':[e['reason'] for e in run.events if e['event']=='research_stop' and e.get('reason') in ('research_limit','no_progress','acquisition_deadline')],
+            'sql_executions':counts['sql_execution'],'python_executions':counts['python_execution'],
+            'search_hits':sum(e['hits'] for e in run.events if e['event']=='discovery_filter'),
+            'eligible_hits':sum(e['eligible'] for e in run.events if e['event']=='discovery_filter'),
+            'web_failures':counts['web_stop']+counts['read_stop'],'model_errors':sum(not s.get('settled') for s in sends),
+            'schema_errors':counts['schema_error'],'assessment_unavailable':counts['assessment_unavailable'],
+            'phase_deadlines':counts['phase_deadline'],
+            'assistance_requests':counts['tool_request'],'assistance_delegations':counts['assistance_delegated'],
+            'generation_recoveries':counts['generation_recovery'],'model_sends':sends,
+            'estimated_model_nano_usd':sum(s['estimated_nano_usd'] or 0 for s in sends),
+            'unpriced_sends':sum(s['estimated_nano_usd'] is None for s in sends)}

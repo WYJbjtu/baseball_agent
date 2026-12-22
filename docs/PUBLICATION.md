@@ -1,0 +1,26 @@
+# Public source snapshot
+
+The designated remote is [WYJbjtu/baseball_agent](https://github.com/WYJbjtu/baseball_agent), `main`. The local V2 development line is **not** a suitable upstream Git history: the 198 commits reachable at baseline `0e38a4c` include evaluation transcripts, session captures and machine-specific notes. Deleting those files on the tip would leave their ancestors reachable. The first publication therefore starts with a reviewed, parentless commit in a **separate repository**, not a branch descended from that history. Local development history remains intact.
+
+The implementation commit is `e53fffce3d02553c6914030608e571aea120ad8d`. The publication commit's **`Development-Revision:`** trailer identifies the exact subsequent development revision including documentation and captures. Use `git log -1 --format='%H%n%B'` on the initial public commit to see the public SHA and the corresponding private revision. A private SHA is an identifier, not a Git parent or a remote that collaborators need to fetch.
+
+## Repeat a reviewed export
+
+From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
+
+```bash
+set -eu -o pipefail
+umask 077
+dev=$(git rev-parse --verify HEAD)
+stage=$(mktemp -d)
+git archive --format=tar "$dev" -- .env.example .gitignore README.md ATTRIBUTION.md \
+  pyproject.toml uv.lock start-local ballagent 'tests/*.py' tests/client.test.cjs 'tools/*.py' \
+  docs/ARCHITECTURE.md docs/DEVELOPER_SETUP.md docs/PUBLICATION.md \
+  docs/engineering/WORKBENCH_SECURITY.md docs/engineering/VISUAL_PRODUCT_FOUNDATION.md \
+  docs/knowledge/BASEBALL_WIKI.md docs/knowledge/SHARED_KNOWLEDGE.md \
+  docs/visual docs/screenshots | tar -xf - -C "$stage"
+```
+
+1. Review every staged filename, added text, binary type and image/attribution. Never export operator configuration, private datasets, DBs, prompts containing private examples, ledgers, receipts, conversations, evaluation traces or dependency/cache directories. The code's role instructions and synthetic tests **are** part of the product. Historical campaign utility code is retained for inspection; private pins and clearance files are intentionally not supplied or reauthorized. The only packaged Parquet files are the three credited, digest-checked Retrosheet projections. Test the exported project independently.
+2. For a **future** sync, clone the target's public `main` separately and compare it with the staged tree. Bring in reviewed changes, reconcile concurrent edits and explicitly inspect deletions. Never copy `.git`, pull private ancestors, or push from the unsanitized checkout. Commit on top of the public branch with the new `Development-Revision: <dev>` trailer. Do not overwrite collaborators' changes.
+3. Verify the push URL and remote tip first. Review `git diff --cached`, author/signing identity, and all commits not yet public. Push only `HEAD:refs/heads/main` (no tags, force or mirror). Verify using `git ls-remote` and a separate clone or GitHub tree read. No public deployment or listener is needed.

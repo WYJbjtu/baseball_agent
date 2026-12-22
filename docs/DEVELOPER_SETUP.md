@@ -1,0 +1,114 @@
+# Developer setup: local backend and data editions
+
+Start with the packaged Wiki. It needs **no key, network, Statcast archive or database server** after installation. Add the pitch sources, sandbox and paid services independently. Neither application startup nor a code upgrade builds, downloads or refreshes your data.
+
+## 1. Install from the project root
+
+Use Bash on Linux (including WSL2), Python 3.11+ and SQLite with FTS5 and JSON support. Use a private local filesystem, not a shared checkout, for data and state.
+
+```bash
+umask 077
+uv sync --locked --python /usr/bin/python3 --extra webui --extra knowledge --extra postgres --extra analytics --extra test
+source .venv/bin/activate
+python -c 'import sqlite3; c=sqlite3.connect(":memory:"); c.execute("CREATE VIRTUAL TABLE t USING fts5(body)"); c.execute("SELECT * FROM json_each(?)", ("[]",))'
+```
+
+Without `uv`, create and activate a venv with `/usr/bin/python3 -m venv .venv` and `source .venv/bin/activate`, then `python -m pip install -e '.[webui,knowledge,postgres,analytics,test]'` (not a locked resolution). The `visual` extra is for asset/browser tooling, not serving. For Wiki-only development `.[knowledge,test]` suffices.
+
+## 2. Reproduce a Wiki edition offline
+
+Use a new directory so a trial build cannot replace an installed edition. Run the following in the same shell:
+
+```bash
+export OPENBLAS_NUM_THREADS=1 BASEBALL_PG_ENABLED=0 BASEBALL_WEB_ENABLED=0
+stage=$(mktemp -d "$HOME/baseball-edition.XXXXXXXX")
+export BASEBALL_KNOWLEDGE_DB="$stage/knowledge.sqlite3"
+python -m ballagent knowledge build
+python -m ballagent knowledge audit
+python -m ballagent knowledge status
+python -m ballagent knowledge coverage
+python -m ballagent knowledge snapshots
+python -m ballagent knowledge search '2023 ALCS Game 7 final score' --club TEX -k 1
+python -m ballagent knowledge resolve 'イチロー' --year 2012
+python -m ballagent knowledge inspect 'rule:timer:2024'
+python -m pytest -q tests/test_baseball_wiki.py
+```
+
+For these assets expect `valid: true`, **6,806 active records** (`baseball-kb-3`), a first generation and hit `game:retro:HOU202310230`. `coverage` reports represented seasons, not completeness or current status. Record the code and dependency versions, `status` fingerprint, pack digests and `model_sha256`. Compare revision lists as well as fingerprints across machines: the numerical encoder is part of the fingerprint. Audit checks local integrity, not source accuracy or rights.
+
+### Where to make changes
+
+The seasonal Wiki is **input to Shared Knowledge**, not a separate service, web search, agent or conversation store. [Runtime architecture](ARCHITECTURE.md) describes the six roles. Under `ballagent/`:
+
+- `knowledge_data.py` adapts `knowledge_assets/` (base notes, bilingual labels, field semantics, catalog snapshot) and the metric contracts in `domain.py`. `knowledge_wiki.py` adapts `wiki_assets/` and checksum-pinned `retrosheet_data/` Daily Logs for 2017, 2023 and 2026. Keep Retro IDs distinct from MLBAM IDs. Review new editions, projection hashes, attribution and permissions before changing `retrosheet.py`.
+- In `wiki_assets/seasons.json`, use a `YYYY` key, ISO `reviewed` date and only supported facts. `world` is `[winner, opponent, losing_games, MVP]`; award entries are AL/NL pairs of `[club, person, position]` (omit position for managers). Use an integer from `players.json` or a sourced name, never an inferred ID. Follow existing `notes` for dated events: stable `id`, collection, title, aliases, original text, source URL and scoped attributes. `affiliations.json` holds inclusive playing seasons, `sections.json` shared notes/rules with effective years, `metrics.json` methods and denominators. Adding a definition does not implement a calculation.
+- `knowledge_build.py` stores canonical JSON revisions (`id@sha256`) separately from active IDs, alias/year/person/club indexes and FTS5. `knowledge.py` combines structured and BM25 retrieval with local LSA vectors for base/reference records only. `search_assets/zh_sections.json` is keyed to source text; review glosses after edits. Search guidance and translations are not evidence.
+- `knowledge_runtime.py` enforces request and source scope. `hints` supplies context; `gather` spends an acquisition and registers versioned `pN` passages for Judge review. A rank, alias or miss is not a finding. Neither chat nor Web Research writes back. Add a bounded adapter, provenance checks, permission review and regression tests for a new source, not a directory of scraped text.
+
+### Why CLI and live searches differ
+
+- CLI searches can inspect private records. Models can use `editorial` and `contract` (400 records here). Another 6,375 packaged `retrosheet` records require `BASEBALL_WEB_ENABLED=1`, `BASEBALL_RETROSHEET=1` (default), eligible request scope and no applicable hold. Set `BASEBALL_RETROSHEET=0` to opt out even with web enabled.
+- Archive, daily-cache and PG knowledge records stay local; `Run(knowledge_local=True)` disables model calls. Separately authorized Analytics results have their own boundaries.
+- `BASEBALL_KNOWLEDGE_ENABLED=0` disables runtime retrieval, not the CLI. `BASEBALL_WIKI_ENABLED` concerns external Wikipedia, not this Wiki.
+
+**The information used here was obtained free of charge from and is copyrighted by Retrosheet. Interested parties may contact Retrosheet at "www.retrosheet.org".**
+
+### Publish or undo an update
+
+Keep an independent, verified backup. With writers stopped, stage a consistent private copy (SQLite backup for a live database). Target it explicitly with `python -m ballagent knowledge --db /absolute/private/copy.sqlite3 COMMAND`:
+
+| Command | Effect on the copy |
+| --- | --- |
+| `season 2025` | Replace that pack **and** shared reference; omitted members are withdrawn. `season reference` updates only shared material. |
+| `season all` | Apply all packaged keys, including cross-year identity changes, preserving private inputs and the encoder. Omitting an entire pack does not delete it. |
+| `update` / `reindex` | Rescan base, Wiki and private inputs; `reindex` forces rebuilding. Repeat **all** original input flags; omitted inputs can disappear or the command can refuse. |
+| `snapshots 1` / `inspect 'id@sha256'` | Read a saved manifest and exact refs / one immutable revision. Substitute the actual generation or ref. |
+| `restore 1` | Rebuild from retained refs and encoder, appending a generation without deleting subsequent history. Not recovery from a lost file. |
+
+Writers lock, stage and atomically replace the target. Check `audit`, `status` (`last_update`, rejections), `coverage` and representative searches before selecting the approved absolute `BASEBALL_KNOWLEDGE_DB` and restarting with a fresh thread. The default is `~/.local/share/baseball-agent/knowledge.sqlite3`.
+
+## 3. Supply trusted pitch data (optional)
+
+**Parquet.** Prepare authorized data outside the repo; there is no downloader. Set `BASEBALL_ARCHIVE` to an absolute, non-symlink directory with one regular `mlb_statcast_YYYY.parquet` per year. To match the archive described by `knowledge_data.py`, keep one row per pitch with both plate coordinates present, enrich `game_type` from schedule `game_pk`, and verify dates, joins and duplicate pitch keys before export. These samples are not official totals.
+
+- Use date/timestamp `game_date`, integer `game_pk`, positive integer MLBAM `pitcher` and `batter`, Arrow **string** `player_name` (pitcher, `Family, Given`), string `game_type` (`R` regular; `F/D/L/W` postseason), `pitch_type`, `stand`, `p_throws`, and terminal `events`.
+- Preserve numeric `plate_x`, `plate_z`, `release_speed` and `launch_speed` (speeds in mph), `release_spin_rate` (rpm); encode missing measurements as null, not zero or NaN. See `knowledge_assets/fields.json` for further dimensions. `archive.season_file` caps files at 192,000,000 bytes, 1,500,000 rows, 120 row groups and 128,000,000 uncompressed bytes per group.
+- Keep a private preparation manifest: source edition/rights, filters and schedule version, schema, row and non-null counts, date ranges by competition, file hashes. No sidecar is consumed. The runtime listing checks metadata, not contents.
+
+To index private projections on your **staged** edition:
+
+```bash
+export BASEBALL_ARCHIVE=/absolute/private/statcast
+python -m ballagent lookup 'Logan Webb' 2022 pitch_speed --pitch SI  # choose a covered pitcher/year
+python -m ballagent knowledge update --archive "$BASEBALL_ARCHIVE"
+python -m ballagent knowledge audit
+python -m ballagent knowledge status  # partitions: filename → sha256, rows, year
+```
+
+The archive reader does not require this index. `--daily-cache` additionally needs matching archive partitions and reviewed sample days; `--legacy-players` accepts only a pinned seed. Neither is needed for a public build.
+
+**PostgreSQL.** Provision separately on `127.0.0.1:5433`, database `baseball_analytics`. Use a separate owner/loader for ordinary tables `public.player_dictionary` and `public.statcast_pitches`. [pg_catalog.json](../ballagent/knowledge_assets/pg_catalog.json) lists `[column, type, table]`, not data or a migration. Dictionary keys are `player_id`/`player_name`; pitch IDs are `pitcher_id`/`batter_id`. Exact archive batter lookup needs this dictionary; missing partitions can fall back to PG for lookup, not rank.
+
+Give login `baseball_readonly` only CONNECT, schema USAGE and SELECT on those tables. Check inherited PUBLIC grants: no database/schema CREATE, table/column writes, ownership, role memberships or elevated role flags. `pg.py` verifies the role, read-only defaults/transaction and `pg_catalog` search path on connection.
+
+Use a clean shell without **any** `PG*` variables; inject only the reader's `POSTGRES_PASSWORD` privately and set `BASEBALL_PG_ENABLED=1`. Check for `reader verified` at startup. Product startup defaults PG on; keep `0` when unused. The Wiki build reads the packaged catalog without connecting.
+
+## 4. Analytics and live startup
+
+`analytics` pins SQLGlot 30.18.0 and DuckDB 1.5.4 for checked SELECTs over logical `pitches`, PG `players` and request tables (`t0`, …). Generated Python additionally needs x86-64 Linux, `/usr` system Python, `/usr/bin/bwrap` (bubblewrap), `/usr/bin/prlimit` (util-linux), user namespaces and `/usr/lib/x86_64-linux-gnu/libseccomp.so.2`. Check `python -c 'from ballagent.sandbox import health; print(health())'` for `verified isolated interpreter`. If unsupported set `BASEBALL_PRODUCT_PYTHON=0`; never run generated code in-process. See [workbench security](engineering/WORKBENCH_SECURITY.md).
+
+Configure the **server shell** before launch; `.env` files are not loaded automatically. Keep `~/.baseball-agent-product/` operator-owned (0700), files private (0600, regular, single link). Inject `DEEPSEEK_API_KEY` from a secret manager or use `deepseek.key` there as fallback. Never commit credentials, ledgers, databases, traces or private data. The local profile records usage in `usage.sqlite3` but has **no daily spending cap**.
+
+- **Models:** `role_settings.py` defaults local Planner and Web Research to `deepseek-v4-pro`; Orchestrator, Analytics, Judge and Composer use `deepseek-flash`. Only Flash supports the latter three roles' image slots. `BASEBALL_PRODUCT_MODEL=deepseek-flash` overrides defaults; per-role pins such as `BASEBALL_PRODUCT_MODEL_WEB_RESEARCH` win. The `cloud` profile defaults to Flash with tighter budgets, not a public listener.
+- **Research:** keep `BASEBALL_WEB_ENABLED=0` for no web research (live chat still sends model requests). Set it to `1` to restore the product default, keyless Mwmbl absent overrides. Public queries leave the machine. `BASEBALL_WEB_PUBLISHERS` filters original hosts; `BASEBALL_WEB_DOCUMENT_RIGHTS` separates processing, quotation and conversation reuse. Respect robots, refusals and holds. A locator grants no rights.
+- **Extra-cost standalone tools:** with web enabled, a key and billing approval, set `BASEBALL_SEARCH_INDEX=deepseek` and `BASEBALL_DEEPSEEK_TOOLS=1`, or use private local `deepseek-tools.json` containing `{"standalone_tools":true}` without conflicting overrides. Search can request page content; Fetch needs an eligible discovered target and robots preflight. Provider content is not an independent visit or permission to ingest.
+- **Chat-native search:** leave `BASEBALL_DEEPSEEK_NATIVE_SEARCH=0`. This separate first-discovery option is off by default and incompatible with the default Pro research role.
+
+```bash
+# Pick one; stop with Ctrl-C before switching.
+python -m ballagent serve --gallery       # offline fixtures only; no API
+python -m ballagent serve --archive-only  # requires a listed archive; no live questions
+python -m ballagent serve                 # credential required; pitch sources and Wiki optional
+```
+
+`./start-local` wraps `serve`; activate the venv and set `BASEBALL_ARCHIVE` explicitly rather than relying on its sibling-directory fallback. Use **http://127.0.0.1:8765/** only; never tunnel or proxy it. For the live desk, inspect configured roles, routes, PG inventory, sandbox and processor-eligible counts before sending a question: `curl -fsS -H 'X-Baseball-Desk: 1' http://127.0.0.1:8765/api/status`. Status is not a model probe. `python -m ballagent ask '…'` and `python -m ballagent chat` use the same live policy.

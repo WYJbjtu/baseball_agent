@@ -1,0 +1,32 @@
+{
+  "edition": "baseball-terms-2026-12-14",
+  "clubs": {
+    "ARI":"响尾蛇 響尾蛇 Diamondbacks D-backs Dbacks", "ATL":"勇士 Braves Bravos", "BAL":"金莺 金鶯 Orioles O’s",
+    "BOS":"红袜 紅襪 Red-Sox BoSox", "CHC":"小熊 Cubs Cubbies", "CWS":"白袜 白襪 White-Sox ChiSox",
+    "CIN":"红人 紅人 Reds", "CLE":"守护者 守護者 Guardians Cleveland-Indians", "COL":"落矶 洛矶 落磯 洛磯 Rockies Rox",
+    "DET":"老虎 Tigers", "HOU":"太空人 太空队 太空隊 Astros Stros Trashstros アストロズ", "KC":"皇家 Royals",
+    "LAA":"天使 Angels Halos エンゼルス", "LAD":"道奇 躲人 Dodgers ドジャース", "MIA":"马林鱼 馬林魚 Marlins",
+    "MIL":"酿酒人 釀酒人 酿酒者 釀酒者 Brewers", "MIN":"双城 雙城 Twins", "NYM":"大都会 大都會 Mets メッツ",
+    "NYY":"洋基 扬基 Yankees Yanks ヤンキース", "ATH":"运动家 運動家 Athletics OAK A's A’s",
+    "PHI":"费城人 費城人 Phillies Phils", "PIT":"海盗 海盜 Pirates Bucs", "SD":"教士 Padres パドレス",
+    "SF":"巨人 Giants Gigantes", "SEA":"水手 Mariners マリナーズ", "STL":"红雀 紅雀 Cardinals Cards",
+    "TB":"光芒 魔鬼鱼 魔鬼魚 Rays", "TEX":"游骑兵 遊騎兵 游骑兵队 Rangers", "TOR":"蓝鸟 藍鳥 Blue-Jays Jays",
+    "WSH":"国民 國民 Nationals Nats"
+  },
+  "concepts": [
+    ["先发 先發 轮值 輪值 開幕投手 先発 abridor abridores SP", "starting pitcher / rotation; distinguish opener and bulk relief"],
+    ["牛棚 救援 中继 中繼 终结者 終結者 守護神 抑え 救援陣 relevista cerrador RP CL", "bullpen / relief pitcher, setup, closer; roles are not roster designations"],
+    ["自由球员 自由球員 自由身 补强 補強 FA mercado", "free agency / offseason needs; check availability, options, service and contract terms separately"],
+    ["让渡 讓渡 指定让渡 戦力外 DFA waivers", "designated for assignment, waivers, outright, release: distinct statuses; check league and later transactions"],
+    ["伤病 傷病 伤兵 傷兵 傷者 IL DL lesionados", "injured list (formerly disabled list), rehab assignment, activation"],
+    ["开轰 開轟 全垒打 全壘打 本垒打 本塁打 大谷砲 jonrón dinger homer", "home run (HR); check batter vs pitcher allowed"],
+    ["三振 挥空 揮空 空振 ponche whiff", "strikeout vs swinging strike / whiff; check denominator"],
+    ["四缝线 四縫線 速球 直球 フォーシーム recta FF", "four-seam fastball vs broader fastball family"],
+    ["暗号 暗號 偷信号 偷訊號 サイン盗み 太鼓 鼓声 鼓聲 敲击 敲擊 敲桶 垃圾桶 drumming banging buzzer", "Fans may use sounds, objects or rhythm as allusions to sign stealing (e.g. trash-can bangs to relay pitch types). Test against season and league. Separate findings from disputed devices, jokes and individual accusations."],
+    ["开药 開藥 禁药 禁藥 药检 藥檢 PED doping", "performance-enhancing drug testing or suspension: distinguish rumor, sanction and appeal"],
+    ["黏性 松焦油 松脂 sticky pine-tar", "foreign substances and grip enforcement; check rules, inspection and rulings"],
+    ["二刀流 二刀 大谷翔平 ShoTime", "two-way player; distinguish pitcher and batter and check actual identity"],
+    ["NPB KBO CPBL 日职 日職 中职 中職 韩职 韓職 プロ野球 선수등록", "Check the league, era and local-script player/club. Overlapping MLB names are alternative readings, not a cross-league ID map."],
+    ["梗 绰号 綽號 外号 外號 昵称 暱稱 ネタ apodo meme nickname", "Interpret fan slang in its original language and baseball context. Test a likely pun or metonym against date, club and event before translating. A nickname is not a finding."]
+  ]
+}

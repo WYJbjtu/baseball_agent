@@ -1,0 +1,857 @@
+[
+  {
+    "id": "metric:avg",
+    "collection": "metric",
+    "title": "Batting average",
+    "text": "Batting average: H / AB. Walks are not at-bats. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "AVG",
+      "打击率",
+      "打擊率"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/batting-average",
+    "attributes": {
+      "formula": "H / AB",
+      "numerator": "hits",
+      "denominator": "official at-bats",
+      "unit": "fraction",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Walks are not at-bats."
+    }
+  },
+  {
+    "id": "metric:obp",
+    "collection": "metric",
+    "title": "On-base percentage",
+    "text": "On-base percentage: (H + BB + HBP) / (AB + BB + HBP + SF). Not times on base divided by every plate appearance; errors and sacrifice bunts are not credited. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "OBP",
+      "上垒率",
+      "上壘率"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/on-base-percentage",
+    "attributes": {
+      "formula": "(H + BB + HBP) / (AB + BB + HBP + SF)",
+      "numerator": "hits + walks + hit by pitch",
+      "denominator": "at-bats + walks + hit by pitch + sacrifice flies",
+      "unit": "fraction",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Not times on base divided by every plate appearance; errors and sacrifice bunts are not credited."
+    }
+  },
+  {
+    "id": "metric:slg",
+    "collection": "metric",
+    "title": "Slugging percentage",
+    "text": "Slugging percentage: (1B + 2×2B + 3×3B + 4×HR) / AB. Stolen bases do not add to total bases. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "SLG",
+      "长打率",
+      "長打率"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/slugging-percentage",
+    "attributes": {
+      "formula": "(1B + 2×2B + 3×3B + 4×HR) / AB",
+      "numerator": "total bases on hits",
+      "denominator": "at-bats",
+      "unit": "bases per at-bat",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Stolen bases do not add to total bases."
+    }
+  },
+  {
+    "id": "metric:ops",
+    "collection": "metric",
+    "title": "On-base plus slugging",
+    "text": "On-base plus slugging: OBP + SLG. The two rates have different denominators; OPS is their sum. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "OPS",
+      "攻击指数",
+      "攻擊指數"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/on-base-plus-slugging",
+    "attributes": {
+      "formula": "OBP + SLG",
+      "numerator": "not one numerator",
+      "denominator": "two component denominators",
+      "unit": "index",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "The two rates have different denominators; OPS is their sum."
+    }
+  },
+  {
+    "id": "metric:era",
+    "collection": "metric",
+    "title": "Earned run average",
+    "text": "Earned run average: 9 × ER / IP. An innings notation ending in .1 denotes one out, not one tenth. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "ERA",
+      "自责分率",
+      "防御率",
+      "防禦率"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/earned-run-average",
+    "attributes": {
+      "formula": "9 × ER / IP",
+      "numerator": "9 times earned runs",
+      "denominator": "innings pitched (outs / 3)",
+      "unit": "earned runs per nine innings",
+      "roles": [
+        "pitcher"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "An innings notation ending in .1 denotes one out, not one tenth."
+    }
+  },
+  {
+    "id": "metric:whip",
+    "collection": "metric",
+    "title": "Walks and hits per inning pitched",
+    "text": "Walks and hits per inning pitched: (BB + H) / IP. Hit batters and runners reaching on errors do not enter the numerator. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "WHIP",
+      "被上垒率",
+      "每局被上垒率"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/walks-and-hits-per-inning-pitched",
+    "attributes": {
+      "formula": "(BB + H) / IP",
+      "numerator": "walks plus hits allowed",
+      "denominator": "innings pitched (outs / 3)",
+      "unit": "runners per inning",
+      "roles": [
+        "pitcher"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Hit batters and runners reaching on errors do not enter the numerator."
+    }
+  },
+  {
+    "id": "metric:hard_hit",
+    "collection": "metric",
+    "title": "Hard-hit rate",
+    "text": "Hard-hit rate: batted balls with EV >= 95 mph / measured batted balls. Threshold is inclusive. This is not the fraction of all pitches. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "hard hit",
+      "hard contact",
+      "硬击球率",
+      "强击球"
+    ],
+    "url": "https://www.mlb.com/glossary/statcast/hard-hit-rate",
+    "attributes": {
+      "formula": "batted balls with EV >= 95 mph / measured batted balls",
+      "numerator": "measured batted balls at least 95 mph",
+      "denominator": "batted balls with usable exit velocity",
+      "unit": "fraction",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Threshold is inclusive. This is not the fraction of all pitches."
+    }
+  },
+  {
+    "id": "metric:babip",
+    "collection": "metric",
+    "title": "Batting average on balls in play",
+    "text": "Batting average on balls in play: (H - HR) / (AB - K - HR + SF). Not a pure measure of luck. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "BABIP",
+      "场内安打率"
+    ],
+    "url": "https://www.mlb.com/glossary/advanced-stats/batting-average-on-balls-in-play",
+    "attributes": {
+      "formula": "(H - HR) / (AB - K - HR + SF)",
+      "numerator": "hits other than home runs",
+      "denominator": "at-bats less strikeouts and home runs plus sacrifice flies",
+      "unit": "fraction",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Not a pure measure of luck."
+    }
+  },
+  {
+    "id": "metric:iso",
+    "collection": "metric",
+    "title": "Isolated power",
+    "text": "Isolated power: SLG - AVG. Singles contribute no extra bases. Definition only; not a supported V2 calculation.",
+    "aliases": [
+      "ISO",
+      "纯长打率"
+    ],
+    "url": "https://www.mlb.com/glossary/advanced-stats/isolated-power",
+    "attributes": {
+      "formula": "SLG - AVG",
+      "numerator": "total bases minus hits",
+      "denominator": "at-bats",
+      "unit": "extra bases per at-bat",
+      "roles": [
+        "batter"
+      ],
+      "aggregation": "compute from component totals",
+      "fields": [],
+      "calculable": false,
+      "definition": "editorial description of MLB definition",
+      "limitation": "Singles contribute no extra bases."
+    }
+  },
+  {
+    "id": "term:pitcher",
+    "collection": "domain",
+    "title": "Pitcher",
+    "text": "The defensive player delivering the pitch. Archive pitcher identity is separate from the batter on that pitch.",
+    "aliases": [
+      "投手",
+      "pitching role",
+      "投球"
+    ],
+    "url": "https://www.mlb.com/glossary/positions/pitcher"
+  },
+  {
+    "id": "term:catcher",
+    "collection": "domain",
+    "title": "Catcher",
+    "text": "Defensive position behind home plate; receiving pitches and throwing against attempted steals are distinct tasks.",
+    "aliases": [
+      "捕手",
+      "receiver",
+      "接手"
+    ],
+    "url": "https://www.mlb.com/glossary/positions/catcher"
+  },
+  {
+    "id": "term:shortstop",
+    "collection": "domain",
+    "title": "Shortstop",
+    "text": "An infielder usually positioned between second and third base; position number 6 in scoring.",
+    "aliases": [
+      "游击手",
+      "遊擊手",
+      "SS"
+    ],
+    "url": "https://www.mlb.com/glossary/positions/shortstop"
+  },
+  {
+    "id": "term:dh",
+    "collection": "domain",
+    "title": "Designated hitter",
+    "text": "A lineup role that hits for the pitcher; it is not a fielding position. Applicability depends on league and season rules.",
+    "aliases": [
+      "DH",
+      "指定打击",
+      "指定打擊"
+    ],
+    "url": "https://www.mlb.com/glossary/rules/designated-hitter-rule"
+  },
+  {
+    "id": "term:sb",
+    "collection": "domain",
+    "title": "Stolen base",
+    "text": "A scorer-credited baserunning advance on a steal attempt. Not every advance without a hit qualifies: for example, a wild pitch is a distinct event.",
+    "aliases": [
+      "SB",
+      "盗垒",
+      "盜壘"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/stolen-base"
+  },
+  {
+    "id": "term:sf",
+    "collection": "domain",
+    "title": "Sacrifice fly",
+    "text": "A scored fly ball that brings a runner home under the sacrifice-fly rule. It counts as a plate appearance but not an at-bat.",
+    "aliases": [
+      "SF",
+      "牺牲飞球",
+      "高飛犧牲打"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/sacrifice-fly"
+  },
+  {
+    "id": "term:dp",
+    "collection": "domain",
+    "title": "Double play",
+    "text": "Two offensive players are put out during one continuous play; two strikeouts in succession are not a double play.",
+    "aliases": [
+      "DP",
+      "双杀",
+      "雙殺"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/double-play"
+  },
+  {
+    "id": "term:force",
+    "collection": "domain",
+    "title": "Force play",
+    "text": "A runner loses the right to occupy a base because the batter became a runner. A force can be removed during the play.",
+    "aliases": [
+      "force out",
+      "封杀",
+      "封殺"
+    ],
+    "url": "https://www.mlb.com/glossary/rules/force-play"
+  },
+  {
+    "id": "term:bunt",
+    "collection": "domain",
+    "title": "Sacrifice bunt",
+    "text": "A batter bunts to advance a teammate, usually trading an out for position. A bunt hit is not automatically a sacrifice.",
+    "aliases": [
+      "sac bunt",
+      "SH",
+      "牺牲触击",
+      "觸擊"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/sacrifice-bunt"
+  },
+  {
+    "id": "term:platoon",
+    "collection": "domain",
+    "title": "Platoon advantage",
+    "text": "A strategy of selecting hitters against pitchers by handedness. The archive stand field describes the side used on a pitch, not a fixed roster designation.",
+    "aliases": [
+      "matchup",
+      "左右对决",
+      "同侧",
+      "opposite handedness"
+    ],
+    "url": "https://www.mlb.com/amp/news/why-left-handed-pitching-matters-in-baseball.html"
+  },
+  {
+    "id": "term:launch",
+    "collection": "domain",
+    "title": "Launch angle",
+    "text": "Vertical angle in degrees at which a batted ball leaves the bat. Launch angle alone does not determine a barrel.",
+    "aliases": [
+      "LA",
+      "发射角",
+      "擊球仰角"
+    ],
+    "url": "https://www.mlb.com/glossary/statcast/launch-angle"
+  },
+  {
+    "id": "term:barrel",
+    "collection": "domain",
+    "title": "Barrel",
+    "text": "Statcast contact class determined jointly by exit velocity and launch angle. A hard-hit ball is not necessarily a barrel.",
+    "aliases": [
+      "barrels",
+      "强劲击球",
+      "桶状击球"
+    ],
+    "url": "https://www.mlb.com/glossary/statcast/barrel"
+  },
+  {
+    "id": "term:whiff",
+    "collection": "domain",
+    "title": "Swinging strike",
+    "text": "A swing without contact. A rate per swing is not the same as a swinging-strike rate per pitch; identify the denominator before comparing providers.",
+    "aliases": [
+      "whiff",
+      "挥空",
+      "揮空"
+    ],
+    "url": "https://www.mlb.com/glossary/statcast/whiff-rate"
+  },
+  {
+    "id": "term:pa",
+    "collection": "domain",
+    "title": "Plate appearance",
+    "text": "A completed trip to the plate. A walk counts as a plate appearance but not an at-bat; do not count every pitch row as a PA.",
+    "aliases": [
+      "PA",
+      "打席",
+      "turn at bat"
+    ],
+    "url": "https://www.mlb.com/glossary/standard-stats/plate-appearance"
+  },
+  {
+    "id": "term:zone",
+    "collection": "domain",
+    "title": "Strike zone",
+    "text": "A rule-defined region over home plate, with vertical bounds tied to the batter. A reported zone code is a measurement aid, not the umpire’s call.",
+    "aliases": [
+      "好球区",
+      "好球帶",
+      "strike zone"
+    ],
+    "url": "https://www.mlb.com/glossary/rules/strike-zone"
+  },
+  {
+    "id": "term:weighted",
+    "collection": "domain",
+    "title": "Pooled mean",
+    "text": "Combine sums and non-null counts across groups, then divide. Averaging the reported means equally generally gives a different result when sample sizes differ.",
+    "aliases": [
+      "weighted average",
+      "加权平均",
+      "加權平均"
+    ],
+    "url": "dataset:ballagent/domain.py#MEASURES"
+  },
+  {
+    "id": "pitch:FF",
+    "collection": "domain",
+    "title": "Four-seam fastball",
+    "text": "Four-seam fastball: Fastball classification; not the same pitch code as SI. In this archive use pitch_type=FF; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "FF",
+      "four seamer",
+      "四缝线速球",
+      "四縫線快速球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:SI",
+    "collection": "domain",
+    "title": "Sinker",
+    "text": "Sinker: Fastball typically with arm-side movement and sink; historical FT is a separate recorded code. In this archive use pitch_type=SI; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "SI",
+      "two seamer",
+      "伸卡球",
+      "沉球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:FT",
+    "collection": "domain",
+    "title": "Two-seam fastball",
+    "text": "Two-seam fastball: Historical two-seam fastball label. Do not silently pool FT with SI. In this archive use pitch_type=FT; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "FT",
+      "二缝线速球",
+      "二縫線速球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:FC",
+    "collection": "domain",
+    "title": "Cutter",
+    "text": "Cutter: Fastball with glove-side cutting action. In this archive use pitch_type=FC; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "FC",
+      "cut fastball",
+      "卡特球",
+      "切球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:SL",
+    "collection": "domain",
+    "title": "Slider",
+    "text": "Slider: Breaking pitch generally thrown harder and with later lateral action than a curve; classification comes from the source. In this archive use pitch_type=SL; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "SL",
+      "滑球",
+      "滑球投球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:CU",
+    "collection": "domain",
+    "title": "Curveball",
+    "text": "Curveball: Breaking ball associated with downward break. In this archive use pitch_type=CU; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "CU",
+      "曲球",
+      "curve ball"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:CH",
+    "collection": "domain",
+    "title": "Changeup",
+    "text": "Changeup: Off-speed pitch intended to disrupt timing relative to a fastball. In this archive use pitch_type=CH; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "CH",
+      "变速球",
+      "變速球",
+      "off speed"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:FS",
+    "collection": "domain",
+    "title": "Split-finger fastball",
+    "text": "Split-finger fastball: A split-grip pitch often producing downward movement. In this archive use pitch_type=FS; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "FS",
+      "splitter",
+      "指叉球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:ST",
+    "collection": "domain",
+    "title": "Sweeper",
+    "text": "Sweeper: Breaking pitch classified separately from SL for its sweeping horizontal action; labels vary by season. In this archive use pitch_type=ST; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "ST",
+      "横扫滑球",
+      "橫掃滑球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:KC",
+    "collection": "domain",
+    "title": "Knuckle curve",
+    "text": "Knuckle curve: Curveball classification; distinct from KN knuckleball. In this archive use pitch_type=KC; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "KC",
+      "弹指曲球"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "pitch:KN",
+    "collection": "domain",
+    "title": "Knuckleball",
+    "text": "Knuckleball: Low-spin pitch with variable movement. In this archive use pitch_type=KN; velocity alone cannot establish pitch type.",
+    "aliases": [
+      "KN",
+      "蝴蝶球",
+      "knuckler"
+    ],
+    "url": "https://www.mlb.com/glossary/pitch-types"
+  },
+  {
+    "id": "rule:postseason-2022",
+    "collection": "domain",
+    "title": "2022 MLB postseason format",
+    "text": "In 2022 twelve clubs qualified. The Wild Card Series was best of three; Division Series best of five. The two League Championship Series and World Series were best of seven. This is the 2022 format, not a rule for every historical year.",
+    "aliases": [
+      "playoffs",
+      "季后赛",
+      "外卡",
+      "季後賽"
+    ],
+    "url": "https://www.mlb.com/press-release/press-release-2022-season-news-notes",
+    "years": [
+      2022
+    ]
+  },
+  {
+    "id": "rule:timer-2023",
+    "collection": "domain",
+    "title": "2023 MLB pitch timer",
+    "text": "In the 2023 MLB regular season the pitch timer allowed 15 seconds with the bases empty and 20 seconds with a runner aboard. Do not apply these limits to all later seasons.",
+    "aliases": [
+      "pitch clock",
+      "投球计时",
+      "投球計時"
+    ],
+    "url": "https://www.mlb.com/press-release/press-release-mlb-announces-rule-changes-for-2023-season",
+    "years": [
+      2023
+    ]
+  },
+  {
+    "id": "award:cy-young:AL:2014",
+    "collection": "history",
+    "title": "2014 AL Cy Young Award",
+    "text": "Corey Kluber won the 2014 AL Cy Young Award as a pitcher for the Cleveland Indians. This is an award-season affiliation, not a current roster statement.",
+    "aliases": [
+      "Cy Young",
+      "赛扬奖",
+      "賽揚獎",
+      "Cleveland Indians",
+      "Corey Kluber"
+    ],
+    "url": "https://www.mlb.com/guardians/news/rhp-corey-kluber-enters-history-books-wins-2014-american-league-cy-young-award/c-101273650",
+    "years": [
+      2014
+    ],
+    "people": [
+      [
+        446372,
+        "Corey Kluber"
+      ]
+    ],
+    "attributes": {
+      "club": "Cleveland Indians",
+      "league": "AL",
+      "award": "Cy Young",
+      "relation": "award-season affiliation",
+      "identity_reference": "https://www.mlb.com/player/corey-kluber-446372"
+    }
+  },
+  {
+    "id": "award:cy-young:AL:2017",
+    "collection": "history",
+    "title": "2017 AL Cy Young Award",
+    "text": "Corey Kluber won the 2017 AL Cy Young Award as a pitcher for the Cleveland Indians. This is an award-season affiliation, not a current roster statement.",
+    "aliases": [
+      "Cy Young",
+      "赛扬奖",
+      "賽揚獎",
+      "Cleveland Indians",
+      "Corey Kluber"
+    ],
+    "url": "https://www.mlb.com/press-release/rhp-corey-kluber-becomes-first-two-time-cy-young-award-winner-in-club--261981004",
+    "years": [
+      2017
+    ],
+    "people": [
+      [
+        446372,
+        "Corey Kluber"
+      ]
+    ],
+    "attributes": {
+      "club": "Cleveland Indians",
+      "league": "AL",
+      "award": "Cy Young",
+      "relation": "award-season affiliation",
+      "identity_reference": "https://www.mlb.com/player/corey-kluber-446372"
+    }
+  },
+  {
+    "id": "award:cy-young:AL:2018",
+    "collection": "history",
+    "title": "2018 AL Cy Young Award",
+    "text": "Blake Snell won the 2018 AL Cy Young Award as a pitcher for the Tampa Bay Rays. This is an award-season affiliation, not a current roster statement.",
+    "aliases": [
+      "Cy Young",
+      "赛扬奖",
+      "賽揚獎",
+      "Tampa Bay Rays",
+      "Blake Snell"
+    ],
+    "url": "https://www.mlb.com/news/blake-snell-wins-al-cy-young-award-c300735402",
+    "years": [
+      2018
+    ],
+    "people": [
+      [
+        605483,
+        "Blake Snell"
+      ]
+    ],
+    "attributes": {
+      "club": "Tampa Bay Rays",
+      "league": "AL",
+      "award": "Cy Young",
+      "relation": "award-season affiliation",
+      "identity_reference": "https://www.mlb.com/player/blake-snell-605483"
+    }
+  },
+  {
+    "id": "award:cy-young:NL:2021",
+    "collection": "history",
+    "title": "2021 NL Cy Young Award",
+    "text": "Corbin Burnes won the 2021 NL Cy Young Award as a pitcher for the Milwaukee Brewers. This is an award-season affiliation, not a current roster statement.",
+    "aliases": [
+      "Cy Young",
+      "赛扬奖",
+      "賽揚獎",
+      "Milwaukee Brewers",
+      "Corbin Burnes"
+    ],
+    "url": "https://www.mlb.com/news/cy-young-award-winners-2021",
+    "years": [
+      2021
+    ],
+    "people": [
+      [
+        669203,
+        "Corbin Burnes"
+      ]
+    ],
+    "attributes": {
+      "club": "Milwaukee Brewers",
+      "league": "NL",
+      "award": "Cy Young",
+      "relation": "award-season affiliation",
+      "identity_reference": "https://www.mlb.com/player/corbin-burnes-669203"
+    }
+  },
+  {
+    "id": "series:world:2015",
+    "collection": "history",
+    "title": "2015 World Series championship",
+    "text": "The Kansas City Royals defeated the New York Mets 4–1 in the 2015 World Series. Salvador Perez was the Series MVP.",
+    "aliases": [
+      "world series winner",
+      "世界大赛冠军",
+      "Kansas City Royals",
+      "Salvador Perez"
+    ],
+    "url": "https://www.mlb.com/mets/news/salvador-perez-wins-world-series-mvp-award/c-156222712",
+    "years": [
+      2015
+    ],
+    "people": [],
+    "attributes": {
+      "champion": "Kansas City Royals",
+      "opponent": "New York Mets",
+      "mvp": "Salvador Perez",
+      "series_result": "4–1"
+    }
+  },
+  {
+    "id": "series:world:2016",
+    "collection": "history",
+    "title": "2016 World Series championship",
+    "text": "The Chicago Cubs defeated the Cleveland Indians 4–3 in the 2016 World Series. Ben Zobrist was the Series MVP.",
+    "aliases": [
+      "world series winner",
+      "世界大赛冠军",
+      "Chicago Cubs",
+      "Ben Zobrist"
+    ],
+    "url": "https://www.mlb.com/news/ben-zobrist-named-world-series-mvp-c207951690",
+    "years": [
+      2016
+    ],
+    "people": [],
+    "attributes": {
+      "champion": "Chicago Cubs",
+      "opponent": "Cleveland Indians",
+      "mvp": "Ben Zobrist",
+      "series_result": "4–3"
+    }
+  },
+  {
+    "id": "series:world:2019",
+    "collection": "history",
+    "title": "2019 World Series championship",
+    "text": "The Washington Nationals defeated the Houston Astros 4–3 in the 2019 World Series. Stephen Strasburg was the Series MVP.",
+    "aliases": [
+      "world series winner",
+      "世界大赛冠军",
+      "Washington Nationals",
+      "Stephen Strasburg"
+    ],
+    "url": "https://www.mlb.com/postseason/history/2019",
+    "years": [
+      2019
+    ],
+    "people": [
+      [
+        544931,
+        "Stephen Strasburg"
+      ]
+    ],
+    "attributes": {
+      "champion": "Washington Nationals",
+      "opponent": "Houston Astros",
+      "mvp": "Stephen Strasburg",
+      "series_result": "4–3",
+      "identity_reference": "https://www.mlb.com/player/stephen-strasburg-544931"
+    }
+  },
+  {
+    "id": "team:cle:2022",
+    "collection": "team",
+    "title": "Cleveland franchise name change",
+    "text": "The club played the 2021 season as the Cleveland Indians. Its first season as the Cleveland Guardians was 2022. Those names refer to different periods of the same Cleveland franchise.",
+    "aliases": [
+      "guardians",
+      "indians",
+      "克利夫兰"
+    ],
+    "url": "https://www.mlb.com/guardians/news/cleveland-indians-change-name-to-guardians",
+    "years": [
+      2021,
+      2022
+    ],
+    "attributes": {
+      "name_by_season": {
+        "2021": "Cleveland Indians",
+        "2022": "Cleveland Guardians"
+      }
+    }
+  },
+  {
+    "id": "park:cleveland",
+    "collection": "park",
+    "title": "Cleveland ballpark naming chronology",
+    "text": "The Cleveland park opened as Jacobs Field in 1994. In 2008 its name changed to Progressive Field. This is a naming history, not a current sponsorship check.",
+    "aliases": [
+      "Jacobs Field",
+      "Progressive Field",
+      "克利夫兰球场"
+    ],
+    "url": "https://www.mlb.com/guardians/history/ballparks",
+    "years": [
+      1994,
+      2008
+    ],
+    "attributes": {
+      "opened": 1994,
+      "renamed": 2008
+    }
+  },
+  {
+    "id": "league:AL",
+    "collection": "league",
+    "title": "American League",
+    "text": "The American League (AL) is one of MLB’s two leagues. Its pennant winner represents the league in the World Series. League membership is distinct from division membership.",
+    "aliases": [
+      "AL",
+      "美国联盟",
+      "美联"
+    ],
+    "url": "https://www.mlb.com/postseason/history"
+  },
+  {
+    "id": "league:NL",
+    "collection": "league",
+    "title": "National League",
+    "text": "The National League (NL) is one of MLB’s two leagues. Its pennant winner represents the league in the World Series. League membership is distinct from division membership.",
+    "aliases": [
+      "NL",
+      "国家联盟",
+      "国联"
+    ],
+    "url": "https://www.mlb.com/postseason/history"
+  }
+]

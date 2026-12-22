@@ -1,0 +1,122 @@
+"""Operator policy for fresh product invocations, never a client-selected endpoint."""
+from dataclasses import asdict, dataclass
+import math
+import os
+
+from .runtime import Stop
+
+# Effort, generation (including thinking), user projection bytes, visual slots.
+DEFAULTS = {
+    'orchestrator': ('low', 2048, 48000, 0),
+    'planner': ('low', 3072, 64000, 0),
+    'analytics': ('low', 8192, 80000, 1),
+    'web_research': ('low', 3072, 64000, 0),
+    'judge': ('low', 8192, 112000, 1),
+    'composer': ('high', 8192, 112000, 2),
+}
+
+
+@dataclass(frozen=True)
+class RoleSettings:
+    model: str
+    thinking: str
+    effort: str | None
+    output: int
+    context_bytes: int
+    images: int
+    sampling: dict
+    recovery: str
+    adaptive: bool
+
+    def parameters(self):
+        params = {'thinking': {'type': self.thinking}, **self.sampling}
+        if self.effort:
+            params['reasoning_effort'] = self.effort
+        return params
+
+
+def settings(role):
+    if role not in DEFAULTS:
+        raise Stop('unauthorized model role')
+    effort, output, context, images = DEFAULTS[role]
+    local = os.getenv('BASEBALL_PRODUCT_PROFILE','local')=='local'
+    if local:
+        # Complex analysis can include a complete program as well as reasoning.
+        if role=='analytics':output=12288
+        context={'planner':112000,'web_research':96000,'analytics':128000,
+                 'judge':192000,'composer':192000}.get(role,context)
+    def option(key, default):
+        return os.getenv(f'BASEBALL_PRODUCT_{key}_{role.upper()}', str(default))
+    def number(key, default, lo, hi):
+        s = option(key, default)
+        if not s.isascii() or not s.isdecimal() or len(s)>6 or not lo <= int(s) <= hi:
+            raise Stop(f'invalid {role} {key} limit')
+        return int(s)
+    # Local research experiment. A shared operator pin still overrides the
+    # profile; a role-specific pin wins over both. Pro is text only.
+    default_model = 'deepseek-v4-pro' if local and role in ('planner','web_research') else 'deepseek-flash'
+    name = option('MODEL', os.getenv('BASEBALL_PRODUCT_MODEL', default_model))
+    thinking = option('THINKING', 'disabled' if role in ('orchestrator','planner','web_research') else 'enabled')
+    effort = option('EFFORT', effort)
+    if name not in ('deepseek-flash','deepseek-v4-pro') or thinking not in ('enabled','disabled') or effort not in ('low','high','max'):
+        raise Stop(f'invalid {role} model or thinking configuration')
+    capable = bool(images and name=='deepseek-flash')
+    vision = number('VISION', int(capable), 0, int(capable))
+    slots = number('IMAGES', images, 1 if images else 0, 4 if images else 0)
+    sampling = {}
+    # Flash fixes top_p in direct mode; Pro fixes it in thinking mode.
+    top_p_supported = thinking==('enabled' if name=='deepseek-flash' else 'disabled')
+    for key, enabled, lo, hi in [('TEMPERATURE', thinking=='disabled', 0., 2.),
+            ('TOP_P', top_p_supported, .95 if name=='deepseek-flash' else 0., 1.)]:
+        raw = option(key, '')
+        if raw:
+            try:
+                value = float(raw)
+                if not enabled or not math.isfinite(value) or not lo <= value <= hi:raise ValueError
+            except ValueError:raise Stop(f'invalid or ineffective {role} {key}') from None
+            sampling[key.lower()] = value
+    pinned=any(f'BASEBALL_PRODUCT_{k}_{role.upper()}' in os.environ for k in ('THINKING','EFFORT','TOP_P'))
+    adaptive=local and role in ('analytics','judge','composer') and not pinned
+    recovery=option('RECOVERY','direct' if adaptive else 'same')
+    if recovery not in ('direct','same','off'):raise Stop(f'invalid {role} recovery configuration')
+    return RoleSettings(name, thinking, effort if thinking=='enabled' else None,
+                        number('OUTPUT',output,128,32768), number('CONTEXT',context,8192,256000),
+                        slots if vision else 0, sampling, recovery, adaptive)
+
+
+def invocation(config, role, run, data):
+    """Choose effort from the execution state, not words in the question."""
+    params=config.parameters()
+    if run.recovering_role==role:
+        if config.recovery=='direct':return {'thinking':{'type':'disabled'}}
+        return params
+    if not config.adaptive or run.limits.profile!='local':return params
+    if role=='analytics':
+        if data.get('format_errors'):return {'thinking':{'type':'disabled'}}
+        if run.analytical_feedback:
+            # A recovery call was itself direct; resume normal thinking for
+            # one decision before returning to the lightweight feedback loop.
+            prior=next((e for e in reversed(run.events) if e['event']=='model_send' and e['role']==role),None)
+            if not prior or not prior.get('recovery'):return {'thinking':{'type':'disabled'}}
+    # A second table, many rows or a long question do not imply difficult
+    # synthesis. Escalate only on actual review work, not the tool count.
+    if role in ('judge','composer'):
+        direct={'thinking':{'type':'disabled'}}
+        if config.model=='deepseek-flash' and (role=='judge' or data.get('analysis_tables')):
+            direct['temperature']=0.2
+        if data.get('format_errors') or run.finishing():return direct
+        if role=='judge':
+            tables=data.get('analysis_tables',[])
+            if (data.get('inspection_complete') or data.get('visual_refs') or tables and data.get('passages')
+                    or any(v.get('population_checks') or v.get('source')=='python' or v.get('inputs') for v in tables)
+                    or data.get('pick') or len(data.get('passages',[]))>1):return params
+            return direct
+        if data.get('conflicts_not_findings') or len(data.get('visual_refs',[]))>1:return params
+        if data.get('visual_refs') or data.get('inspection_complete'):
+            return {**params,'reasoning_effort':'low'}
+        return direct
+    return params
+
+
+def catalog():
+    return {role: asdict(settings(role)) for role in DEFAULTS}

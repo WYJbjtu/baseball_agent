@@ -1,0 +1,409 @@
+"""Bounded views of registered results. Never treat a page as the population."""
+import base64
+from hashlib import sha256
+import json
+import math
+import re
+import struct
+import statistics
+
+from .sql_tools import ToolError
+
+
+def size(value):
+    return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode())
+
+
+def text_blocks(text):
+    """Lossless within normalized lines, including long tables and unpunctuated prose."""
+    if len(text)<=650:
+        yield text
+        return
+    for sentence in re.split(r'(?<=[.!?])\s+|(?<=[。！？])',text):
+        while len(sentence)>650:
+            boundary=sentence.rfind(' ',0,651)
+            cut=boundary if boundary>320 else 650
+            yield sentence[:cut]
+            sentence=sentence[cut:].lstrip()
+        if sentence:yield sentence
+
+
+def wrapped_lines(content):
+    """Rejoin hard-wrapped prose, not lists, records or independent paragraphs."""
+    pending=''
+    for line in content.splitlines():
+        text=' '.join(line.split())
+        if pending:
+            if text and not re.match(r'(?:[#|*>!]|```|- |`*\(?[\dA-Za-z]{1,3}[.)] |Whereas\b)',text):
+                text=pending+' '+text
+            else:yield pending
+            pending=''
+        if (40<=len(line.strip())<=96 and len(text)<500 and (text[-1:].isalnum() or text.endswith(',')) and
+                not re.match(r'(?:[#|*>!]|```|- )',text) and ' ' in text):
+            pending=text
+        else:yield text
+    if pending:yield pending
+
+
+def document_text(content):
+    """Bounded, inert provider text. Store section locations, not headings as findings.
+
+    Block offsets address the retained representation, not the publisher's DOM.
+    Neither length nor the provider's success flag establishes completeness.
+    """
+    blocks=[];sections=[];total=0;clipped=False;skipped=0
+    if not isinstance(content,str):content=''
+    for text in wrapped_lines(content):
+        if not text:continue
+        if re.match(r'^#{1,6} ',text):
+            if len(sections)<100:sections.append((len(blocks),text.lstrip('# ')[:96]))
+            continue
+        if text.startswith(('![','```')) or not text.isprintable():
+            skipped+=1;continue
+        for piece in text_blocks(text):
+            n=len(piece.encode())
+            if total+n>96000 or len(blocks)>=1000:
+                clipped=True;break
+            blocks.append(piece);total+=n
+        if clipped:break
+    details={'returned_chars':len(content),'returned_bytes':len(content.encode()),'retained_chars':sum(map(len,blocks)),
+             'retained_bytes':total,'blocks':len(blocks),'skipped_lines':skipped,'locally_truncated':clipped,
+             'completeness':'local limit' if clipped else 'unknown' if blocks else 'no usable text'}
+    return blocks,sections,details
+
+
+def find_in_document(doc,start,phrase):
+    """Literal, case-insensitive lookup in retained text. Never a network search."""
+    needle=' '.join(phrase.casefold().split())
+    if not needle:return None
+    for i in range(start,len(doc.blocks)):
+        block=' '.join(doc.blocks[i].casefold().split())
+        if needle in block:return i
+        # A hard block boundary can split a phrase, even an unspaced word.
+        if doc.details and i+1<len(doc.blocks):
+            following=doc.blocks[i+1][:len(needle)].casefold()
+            for separator in (' ',''):
+                pos=(block+separator+following).find(needle)
+                if 0<=pos<len(block):return i
+    return None
+
+
+def document_window(doc,offset):
+    """Yield addressed text from a previously authorized document, not its index row."""
+    size=count=0
+    for i in range(offset,min(offset+22,len(doc.blocks))):
+        text=' '.join(doc.blocks[i].split())
+        for piece in text_blocks(text):
+            if not piece or not piece.isprintable():continue
+            if count==22 or size+len(piece)>5300:return
+            size+=len(piece);count+=1
+            yield i,piece
+
+
+def figure(tab):
+    """Identity of the sanitized raster in the store, not the proposed plot size."""
+    if tab.get('local_only') or not tab.get('png'):return None
+    raw = base64.b64decode(tab['png'],validate=True)
+    width,height = struct.unpack('>II',raw[16:24])
+    return {'format':'png','width':width,'height':height,'sha256':sha256(raw).hexdigest()}
+
+
+def profile(columns, rows, *, distribution=False, budget=4000):
+    """Compute before paging. Extremum row indices are relative to this result, not a source census."""
+    summary = {}
+    for i, name in enumerate(columns):
+        pairs = [(v, j) for j, row in enumerate(rows) if (v := row[i]) is not None]
+        stats = {'measured': len(pairs)}
+        if pairs and all(type(v) in (int, float) and math.isfinite(v) for v, _ in pairs):
+            lo = min(pairs)
+            hi = max(pairs, key=lambda p: p[0])
+            stats.update(min=lo[0], max=hi[0], first_min_row=lo[1], first_max_row=hi[1],
+                         min_ties=sum(x==lo[0] for x,_ in pairs),max_ties=sum(x==hi[0] for x,_ in pairs))
+            if distribution:
+                values = [v for v, _ in pairs]
+                stats.update(mean=statistics.mean(values), median=statistics.median(values))
+        if all(type(v) in (str, int, float, bool) for v, _ in pairs):
+            stats['distinct'] = len({v for v, _ in pairs})
+        if size(summary) + size({name:stats}) > budget:
+            break
+        summary[name] = stats
+    return summary
+
+
+def structured_sample(columns, row, budget, offset):
+    """Exact path/value pairs for a Python row too wide to show atomically.
+
+    Show scalar siblings and small summaries before large vectors, even if the
+    vector was written first. Never replace an original cell in rows with a
+    truncated look-alike. Offsets count values in this traversal, not bytes.
+    """
+    def leaves(value,path):
+        if isinstance(value,dict):
+            for key,child in sorted(value.items(),key=lambda p:size(p[1])):
+                yield from leaves(child,[*path,key])
+        elif isinstance(value,list):
+            for i,child in enumerate(value):yield from leaves(child,[*path,i])
+        else:yield path,value
+    sample={'offset':offset,'path_values':[],'partial':True}
+    for i,pair in enumerate(leaves(dict(zip(columns,row,strict=True)),[])):
+        if i<offset:continue
+        n=size(pair)+1
+        if n>budget:
+            if sample['path_values']:
+                sample['next_value_offset']=i;break
+            sample['oversize_values_skipped']=sample.get('oversize_values_skipped',0)+1
+            continue
+        sample['path_values'].append(pair);budget-=n
+    return sample
+
+
+def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=(), where=None, summarize=False,nested_offset=0):
+    if tab.get('local_only'):
+        return {'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
+                'access':'local-only intermediate; aggregate directly on pitches before returning data'}
+    fields = tab['columns']
+    where = where or {}
+    columns = list(columns or fields)
+    if not (set(columns) | set(where)) <= set(fields):
+        raise ToolError('unknown column; available: ' + ', '.join(fields)[:160])
+    rows = tab['rows']
+    if where or columns != fields:
+        select = [fields.index(k) for k in columns]
+        filters = [(fields.index(k), v) for k,v in where.items()]
+        rows = [[r[i] for i in select] for r in rows if all(r[i] == v for i,v in filters)]
+    sample = []
+    for row in rows[offset:offset+limit]:
+        n=size(row)+1
+        if budget<n or nested_offset:break
+        budget-=n
+        sample.append(row)
+    end = offset + len(sample)
+    out = {'ref':ref, 'columns':columns, 'rows':sample, 'offset':offset, 'total_rows':len(tab['rows']),
+           'complete':offset == 0 and end == len(rows), 'source':tab['source'], 'years':tab['years'], 'inputs':tab['inputs']}
+    if not where and columns==fields and sample and tab.get('version',{}).get('ratio_columns'):
+        out['computed_ratios']={f'{fields[i]} / {fields[j]}':values for i,j,values in ratios(tab,sample)}
+    if where:
+        out.update(where=where, matching_rows=len(rows))
+    if end < len(rows):
+        if sample:out['next_offset']=end
+        elif limit and budget>=256 and any(isinstance(v,(list,dict)) for v in rows[offset]):
+            out['structured_sample']=structured_sample(columns,rows[offset],budget,nested_offset)
+        elif limit:out['row_too_wide']='project columns or compute a smaller result'
+    if summarize:
+        out['all_matching_rows_summary'] = profile(columns, rows, distribution=True)
+    if tab.get('labels'):
+        indices = [columns.index(c) for c in ('pitcher','batter') if c in columns]
+        out['directory_labels'] = {str(r[i]):tab['labels'][str(r[i])] for r in sample for i in indices if str(r[i]) in tab['labels']}
+    if tab.get('png'):
+        out['figure'] = figure(tab)
+    if checks:=tab.get('version',{}).get('population_checks'):out['population_checks']=checks
+    if method:
+        out.update(method=tab['code'], version=tab.get('version',{}))
+        if tab['source'] in ('parquet','postgres'):
+            out['runtime_filter']={'pitches.game_date year IN':tab['years']}
+    return out
+
+
+def quotient(a,b):
+    if type(a) in (int,float) and type(b) in (int,float) and b>0 and math.isfinite(v:=a/b):return v
+    return None
+
+
+def ratios(tab,rows):
+    for i,j in tab.get('version',{}).get('ratio_columns',[]):
+        if i>=len(tab['columns']) or j>=len(tab['columns']):continue
+        yield i,j,[quotient(r[i],r[j]) for r in rows]
+
+
+def comparisons(tables):
+    """Numerical aids, not semantic equivalence. Row positions refer to the full result."""
+    aids=[]
+    def numeric(tab):
+        for i,key in enumerate(tab['columns']):
+            if key in ('pitcher','batter','player_id','year','season','game_pk'):continue
+            values=[(n,r[i]) for n,r in enumerate(tab['rows']) if r[i] is not None]
+            if values and all(type(x) in (int,float) and math.isfinite(x) for _,x in values):yield key,values
+        for i,j,values in ratios(tab,tab['rows']):
+            if all(x is not None and math.isfinite(x) for x in values):
+                yield f"{tab['columns'][i]} / {tab['columns'][j]}",list(enumerate(values))
+    visible={k:t for k,t in tables.items() if not t.get('local_only') and t['rows']}
+    for ref,t in visible.items():
+        if not 2<=len(t['rows'])<=24:continue
+        for name,pairs in numeric(t):
+            if len(pairs)<2:continue
+            groups={}
+            for i,value in sorted(pairs,key=lambda p:-p[1]):groups.setdefault(value,[]).append(i)
+            item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
+            if len(t['rows'])==2:
+                a,b=pairs[0][1],pairs[1][1]
+                if math.isfinite(b-a):item['row1_minus_row0']=b-a
+                if b>=0 and (q:=quotient(b,a)) is not None:item['row1_over_row0']=q
+            aids.append(item)
+            if size(aids)>3200:return aids[:-1]
+    if len(visible)==2 and all(len(t['rows'])==1 for t in visible.values()):
+        (ra,a),(rb,b)=visible.items();left=dict(numeric(a))
+        changes={}
+        for k,p in numeric(b):
+            if k not in left:continue
+            x,y=left[k][0][1],p[0][1]
+            if not math.isfinite(y-x):continue
+            changes[k]={'difference':y-x}
+            if y>=0 and (q:=quotient(y,x)) is not None:changes[k]['ratio']=q
+            if size(changes)>3000:
+                del changes[k];break
+        if changes:aids.append({'minuend':rb,'subtrahend':ra,'same_named_columns_only':changes})
+    return aids
+
+
+def review_views(tables,budget,focus=()):
+    """One inventory, methods once, exact small outputs and bounded samples.
+
+    Prioritize nominated outputs and leaves, never infer relevance from recency
+    alone. All handles remain inspectable, including omitted input methods.
+    """
+    parents={ref for t in tables.values() for ref in t['inputs']}
+    order=sorted(reversed(tables),key=lambda k:(k not in focus,k in parents,len(tables[k]['rows'])))
+    views={k:preview(k,t,limit=0) for k,t in tables.items()}
+    room=budget-size(list(views.values()));seen={}
+    for ref in order:
+        t=tables[ref];view=views[ref]
+        if t.get('local_only'):continue
+        meta={k:v for k,v in t.get('version',{}).items() if k in ('subjects','date_coverage','scope','rounding_purpose','retained_from')}
+        if meta:view['version']=meta
+        code=t['code']
+        if code in seen:view['method_ref']=seen[code]
+        elif size(code)<=min(12000 if ref in focus else 5200,room):
+            view['method']=code;seen[code]=ref;room-=size(code)
+        else:view['method_omitted']=True
+    room=budget-size(list(views.values()))
+    for ref in order:
+        t=tables[ref];old=views[ref]
+        if t.get('local_only'):continue
+        primary=ref in focus or not focus and ref not in parents
+        cap=min(room,3600 if primary else 800)
+        if cap<150:continue
+        page=preview(ref,t,limit=10 if primary else 2,budget=cap)
+        if not page['complete'] and primary:
+            page['full_table_summary']=profile(t['columns'],t['rows'],budget=min(1200,cap))
+        page.update({k:v for k,v in old.items() if k in ('version','method','method_ref','method_omitted')})
+        cost=size(page)-size(old)
+        if cost<=room:views[ref]=page;room-=cost
+    return list(views.values())
+
+
+def evidence_views(tables, budget=24000, *, method=True):
+    """Reserve the inventory first; don't let a large early table crowd out the results.
+
+    Incomplete projections include full-column reductions and actual row bindings.
+    Rows are never sorted by what happens to be in the preview.
+    """
+    views = {ref:preview(ref,t,limit=0) for ref,t in tables.items()}
+    budget -= size(list(views.values()))
+    # Small results first, preferring this turn to retained inputs at the same size.
+    order = sorted(reversed(tables),key=lambda k:('retained_from' in tables[k].get('version',{}), len(tables[k]['rows'])))
+    for ref in order:
+        t = tables[ref]
+        if t.get('local_only'):continue
+        remaining = budget + size(views[ref])
+        # Large populations need coverage and extrema, not hundreds of raw
+        # groups repeated at each review. Keep small comparisons intact. The
+        # native relation, inspection pages and browser store are unchanged.
+        limit=96 if len(t['rows'])<=96 else 24
+        stats=None
+        for amount in (min(48000 if t['source']=='python' else 16000,max(0,remaining//2)), 3000, 0):
+            view = preview(ref,t,limit=limit,method=method,budget=amount)
+            if not view['complete']:
+                if stats is None:stats = profile(t['columns'],t['rows'],distribution=True,budget=3200)
+                view['full_table_summary'] = stats
+                indices = sorted({v[key] for v in stats.values() for key in ('first_min_row','first_max_row') if key in v})
+                extremes = {}
+                for i in indices:
+                    if i < len(view['rows']):continue
+                    row = t['rows'][i]
+                    if size(extremes)+size(row)>3200:break
+                    extremes[i]=row
+                if extremes:view['extrema_rows']=extremes
+                if t.get('labels'):
+                    for col in ('pitcher','batter'):
+                        if col not in t['columns']:continue
+                        j=t['columns'].index(col)
+                        view['directory_labels'].update({str(row[j]):t['labels'][str(row[j])] for row in extremes.values() if str(row[j]) in t['labels']})
+            if size(view)<=remaining:
+                budget=remaining-size(view);views[ref]=view;break
+        else:
+            # A method or full-column profile can exceed the remaining room
+            # even when a compact result would fit. Flag omissions explicitly.
+            compact=preview(ref,t,limit=12,budget=max(0,budget-200))
+            if method:compact['method_omitted']=True
+            if size(compact)<=remaining:
+                views[ref]=compact;budget=remaining-size(compact)
+            else:
+                views[ref]['projection_omitted']=True
+                if method:views[ref]['method_omitted']=True
+    return list(views.values())
+
+
+def methods(tables, refs, budget=14000, *, deduplicate=False):
+    """Expose inclusion criteria even when Judge cites only a derived result."""
+    seen = set();included={}
+    result = []
+    todo = [r for r in refs if r in tables]
+    while todo:
+        ref = todo.pop(0)
+        if ref in seen:
+            continue
+        seen.add(ref)
+        t = tables[ref]
+        if t.get('local_only'):
+            continue
+        item = {k:t[k] for k in ('source','years','inputs')} | {'ref':ref}
+        if deduplicate and t['code'] in included:
+            item['method_ref']=included[t['code']]
+        elif size(t['code']) <= budget:
+            item['code'] = t['code']
+            if deduplicate:included[t['code']]=ref
+            budget -= size(t['code'])
+        else:
+            item['method_omitted'] = True
+        result.append(item)
+        todo.extend(k for k in t['inputs'] if k in tables)
+    return result
+
+
+def display(ref, tab, budget):
+    """Round only in authored prose. Preserve small nonzero numbers in the native appendix."""
+    def cell(v):
+        if isinstance(v, (list,dict)):
+            return json.dumps(v,ensure_ascii=False,separators=(',',':'))
+        return 'NULL' if v is None else str(v)
+    v = preview(ref, tab, limit=48, budget=budget)
+    data = [f"{ref} ({tab['source']}, years {tab['years']}, {v['total_rows']} result rows" +
+            (f", inputs {', '.join(tab['inputs'])}" if tab['inputs'] else '') +
+            (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]
+    def display_row(row):
+        cells = list(map(cell,row))
+        for name in ('pitcher','batter'):
+            if name in tab['columns']:
+                i = tab['columns'].index(name)
+                if label := tab.get('labels',{}).get(cells[i]):cells[i] += f' ({label})'
+        return ' | '.join(cells)
+    data.extend(display_row(row) for row in v['rows'])
+    if v.get('computed_ratios'):
+        data.append('Row arithmetic (shown rows): '+json.dumps(v['computed_ratios'],ensure_ascii=False,separators=(',',':')))
+    if not v['complete']:
+        data.append(f"Preview only: {len(v['rows'])} of {v['total_rows']}. Unshown groups may exist.")
+        if 'structured_sample' in v:
+            data.append('Partial row, exact path/value pairs: '+json.dumps(v['structured_sample']['path_values'],ensure_ascii=False,separators=(',',':')))
+        stats = profile(tab['columns'], tab['rows'], budget=min(3200,budget))
+        # Include actual extremal rows, not just a value to match to the first visible name.
+        extremes = {s[k] for s in stats.values() for k in ('first_min_row','first_max_row') if k in s}
+        data.append('Full result summary (zero-based row indices; first occurrence, not proof of uniqueness): ' +
+                    json.dumps(stats,ensure_ascii=False,separators=(',',':')))
+        left = min(2400,budget)
+        for i in sorted(extremes):
+            line = f"Row {i}: " + display_row(tab['rows'][i])
+            left -= len(line.encode())
+            if left < 0:
+                break
+            data.append(line)
+    return '\n'.join(data)

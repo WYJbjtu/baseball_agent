@@ -1,0 +1,50 @@
+{
+  "400085": {
+    "url":"https://baseballhall.org/hall-of-famers/suzuki-ichiro",
+    "seasons":[["SEA",2001,2012],["NYY",2012,2014],["MIA",2015,2017],["SEA",2018,2019]]
+  },
+  "408234": {
+    "url":"https://www.mlb.com/player/miguel-cabrera-408234",
+    "seasons":[["MIA",2003,2007],["DET",2008,2023]]
+  },
+  "453286": {
+    "url":"https://www.mlb.com/player/max-scherzer-453286",
+    "seasons":[["ARI",2008,2009],["DET",2010,2014],["WSH",2015,2021],["LAD",2021,2021],["NYM",2022,2023],["TEX",2023,2024]]
+  },
+  "456034": {
+    "url":"https://www.mlb.com/player/david-price-456034",
+    "seasons":[["TB",2008,2014],["DET",2014,2015],["TOR",2015,2015],["BOS",2016,2019],["LAD",2021,2022]]
+  },
+  "477132": {
+    "url":"https://www.mlb.com/player/clayton-kershaw-477132",
+    "seasons":[["LAD",2008,2025]]
+  },
+  "518692": {
+    "url":"https://www.mlb.com/player/freddie-freeman-518692",
+    "seasons":[["ATL",2010,2021],["LAD",2022,2025]]
+  },
+  "543037": {
+    "url":"https://www.mlb.com/player/gerrit-cole-543037",
+    "seasons":[["PIT",2013,2017],["HOU",2018,2019],["NYY",2020,2024]]
+  },
+  "547180": {
+    "url":"https://www.mlb.com/player/bryce-harper-547180",
+    "seasons":[["WSH",2012,2018],["PHI",2019,2025]]
+  },
+  "605141": {
+    "url":"https://www.mlb.com/player/mookie-betts-605141",
+    "seasons":[["BOS",2014,2019],["LAD",2020,2025]]
+  },
+  "608369": {
+    "url":"https://www.mlb.com/player/corey-seager-608369",
+    "seasons":[["LAD",2015,2021],["TEX",2022,2025]]
+  },
+  "660271": {
+    "url":"https://www.mlb.com/player/shohei-ohtani-660271",
+    "seasons":[["LAA",2018,2023],["LAD",2024,2025]]
+  },
+  "665742": {
+    "url":"https://www.mlb.com/player/juan-soto-665742",
+    "seasons":[["WSH",2018,2022],["SD",2022,2023],["NYY",2024,2024],["NYM",2025,2025]]
+  }
+}

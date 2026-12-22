@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Launch from the operator's configured WSL shell. Never trace or print the environment.
+set -eu
+umask 077
+cd -- "$(dirname -- "$0")"
+export BASEBALL_ARCHIVE="${BASEBALL_ARCHIVE-$(pwd -P)/../baseball_agent/data_loader/parquet_archive}"
+if [[ -n ${VIRTUAL_ENV:-} ]]; then py="$VIRTUAL_ENV/bin/python"
+elif [[ -x "$HOME/.virtualenvs/baseball_agent/bin/python" ]]; then py="$HOME/.virtualenvs/baseball_agent/bin/python"
+else py=python3; fi
+exec "$py" -m ballagent serve "$@"

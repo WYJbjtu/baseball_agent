@@ -1,0 +1,132 @@
+{
+  "edition": "baseball-research-2026-12-14",
+  "purpose": "Discovery suggestions, never evidence or access grants. Use other credible sources too. Check current channels separately for processing, reading and quotation.",
+  "families": [
+    {
+      "name": "MLB.com and official clubs",
+      "use": "Confirmed announcements, injuries, roster status, schedules, box scores, staff and official records",
+      "terms": "club player press release active roster 40-man injured list IL coaching staff schedule Gameday",
+      "entries": ["https://www.mlb.com/roster", "https://www.mlb.com/schedule", "https://www.mlb.com/teams"],
+      "limits": "Team /roster, /roster/40-man and /roster/coaches differ. A news article citing sources isn't a club announcement.",
+      "freshness": "Use dated releases or game logs for past events; verify current list, season, time zone and latest changes.",
+      "aliases": "team injury affiliation current manager coach pitcher pitchers rotation bullpen 去向 名单 阵容 球队 伤病 教练 先发 牛棚 投手 官网 plantilla lanzadores receptores lesionados ローテ 選手名鑑"
+    },
+    {
+      "name": "MLB Transactions",
+      "use": "Effective player moves, signings, trades, IL, recalls, options, releases, DFA and waivers",
+      "terms": "player team transactions acquired from designated for assignment selected contract reinstated outright claimed",
+      "entries": ["https://www.mlb.com/transactions"],
+      "limits": "Verify both sides, player identity and transaction type. DFA is not a release; a minor league deal does not establish active status.",
+      "freshness": "Check team /roster/transactions and dated monthly logs, later reversals and effective vs announcement date.",
+      "aliases": "transaction traded trade signed signing roster official movement 签约 交易 异动 转会 下放 去向 altas bajas canje traspaso movimientos fichaje 移籍 公示"
+    },
+    {
+      "name": "FanGraphs RosterResource",
+      "use": "Free-agent trackers, depth charts, role and roster construction, payroll and contract context",
+      "terms": "RosterResource team depth chart free agent tracker bullpen rotation options payroll remaining years",
+      "entries": ["https://www.fangraphs.com/roster-resource", "https://www.fangraphs.com/roster-resource/free-agent-tracker"],
+      "limits": "Projected roles and estimates are not active rosters, confirmed availability or guaranteed terms. Check club and transaction records.",
+      "freshness": "Select the correct winter or season; check last update and subsequent options, tenders and deals.",
+      "aliases": "offseason needs sign available availability market roster depth contract starter reliever 先发 补强 補強 自由球员 自由球員 自由市场 自由市場 合约 合約 阵容 陣容 牛棚 自由契約 agentes libres"
+    },
+    {
+      "name": "Baseball Savant",
+      "use": "Statcast profiles, pitch mix, velocity, movement and batted-ball tracking",
+      "terms": "Statcast player page pitch arsenal run value barrels exit velocity expected stats",
+      "entries": ["https://baseballsavant.mlb.com/statcast_search", "https://baseballsavant.mlb.com/leaderboard/statcast"],
+      "limits": "Check MLBAM, qualifiers, tracking coverage and denominators. A tracked pitch or appearance is not a roster record.",
+      "freshness": "Set season, competition and date range; recent games can be revised. Compare measurement eras carefully.",
+      "aliases": "savant pitch spin speed 打球初速 转速 球速 球种 仰角 揮空 球種"
+    },
+    {
+      "name": "MLB Glossary and Statcast CSV docs",
+      "use": "Definitions, metric denominators, units, nulls and field semantics",
+      "terms": "MLB glossary metric definition CSV documentation release_speed launch_speed events description",
+      "entries": ["https://www.mlb.com/glossary", "https://baseballsavant.mlb.com/csv-docs"],
+      "limits": "Published field names need not match the installed schema or a derived metric. Check actual columns.",
+      "freshness": "Verify version, rule changes and tracking methodology for the target year.",
+      "aliases": "definitions formula calculate field semantics statistic statcast 数据 字段 定义 指标 计算 分母"
+    },
+    {
+      "name": "FanGraphs",
+      "use": "Advanced stats, projections and analytical commentary",
+      "terms": "FanGraphs Library wRC+ FIP WAR leaderboard Steamer ZiPS rest of season",
+      "entries": ["https://www.fangraphs.com/leaders/major-league", "https://www.fangraphs.com/projections", "https://library.fangraphs.com/"],
+      "limits": "Predictions are not outcomes. Check fWAR vs bWAR, park adjustment and playing-time assumptions.",
+      "freshness": "State projection system, vintage, preseason vs rest-of-season and data cutoff.",
+      "aliases": "analysis projected forecast analytics value 预测 进阶 数据 分析"
+    },
+    {
+      "name": "Baseball Reference and Retrosheet",
+      "use": "Historical players, seasons, box scores, game logs and play-by-play",
+      "terms": "player register season batting pitching splits box score game log Retrosheet event file doubleheader",
+      "entries": ["https://www.baseball-reference.com/players/", "https://www.retrosheet.org/downloads/csvdownloads.html"],
+      "limits": "Match IDs, competition, franchise era, game number and attribution requirements. Gaps and reconstructed events exist.",
+      "freshness": "Use a named release; check scoring corrections and historical coverage.",
+      "aliases": "history historical records world series postseason opponent career 名人 球史 记录 季后赛 世界大赛 总冠军 生涯 比赛"
+    },
+    {
+      "name": "SABR and National Baseball Hall of Fame",
+      "use": "Biography, historical events, artifacts, research essays, inductees",
+      "terms": "SABR BioProject Games Project Hall of Fame archives biography oral history induction",
+      "entries": ["https://sabr.org/bioproj/", "https://sabr.org/gamesproj/", "https://baseballhall.org/hall-of-famers"],
+      "limits": "Distinguish authored interpretation, recollection and primary documents. Check names and conflicting accounts.",
+      "freshness": "Check revision, election vs induction year and newer scholarship; not a current affiliation feed.",
+      "aliases": "historical history retired museum scandal era 历史 退役 名人堂 事件 球史 传记"
+    },
+    {
+      "name": "AP, ESPN, MLB.com and reputable local beat reporters",
+      "use": "Current news, reporting on team needs, injuries, interviews and investigations",
+      "terms": "club player beat reporter news conference injury update commissioner investigation report discipline statement",
+      "entries": ["https://apnews.com/hub/mlb", "https://www.espn.com/mlb/", "https://www.mlb.com/news"],
+      "limits": "Trace syndication to the byline. Separate reporting, analysis and rumor. For wrongdoing prefer the original findings and responses.",
+      "freshness": "Check updated story, corrections, dateline and later official action. Publication filters do not date events.",
+      "aliases": "current today recent latest sign stealing scandal news needs offseason breaking 今 最新 新闻 近况 目前 报道 补强 作弊 调查 偷暗号 处罚 去向 noticias hoy actualidad"
+    },
+    {
+      "name": "MLB Trade Rumors and The Athletic",
+      "use": "Market context, reported negotiations, trade and contract reporting",
+      "terms": "interest linked to agreement pending physical option buyout trade deadline offseason rumors",
+      "entries": ["https://www.mlbtraderumors.com/", "https://www.nytimes.com/athletic/mlb/"],
+      "limits": "Check original reporting and official completion. Respect subscriptions, licensing, paywalls and excerpts; do not seek mirrors.",
+      "freshness": "Use the latest dated update; negotiations and availability change quickly.",
+      "aliases": "free agent market signing available availability rumor trade transaction 传闻 绯闻 补强 签约 交易 自由市场"
+    },
+    {
+      "name": "MLBPA",
+      "use": "Collective bargaining, service time, eligibility, arbitration and contractual rules",
+      "terms": "Basic Agreement CBA article credited service qualifying offer arbitration free agency",
+      "entries": ["https://www.mlbplayers.com/cba"],
+      "limits": "Read the applicable article, exceptions and side letters. Rules alone do not determine a player's actual status.",
+      "freshness": "Verify effective dates, extensions, amendments and major vs minor league agreement.",
+      "aliases": "labor lockout union contract terms eligibility service 年资 合同 劳资 仲裁 球员工会 工龄 自由球员 convenio colectivo"
+    },
+    {
+      "name": "NPB, KBO and CPBL official league sites",
+      "use": "Japanese, Korean and Taiwanese season records, registrations, transactions and league announcements",
+      "terms": "NPB 出場選手登録 登録抹消 公示 KBO 선수등록 선수이동 CPBL 球員異動 一軍 二軍",
+      "entries": ["https://npb.jp/announcement/", "https://www.koreabaseball.com/", "https://www.cpbl.com.tw/"],
+      "limits": "A translated club nickname may match an MLB club too. Verify league, original-script name and year; domestic registration is not an MLB option, designation or contract.",
+      "freshness": "Use league-local date, effective notice and first team vs reserve level; check posting or international moves separately.",
+      "aliases": "日职 日職 日棒 中職 中职 韓職 韩职 日本プロ野球 パリーグ セリーグ 一軍 支配下 プロ野球 야구 선수등록 선수이동 한화 台灣大賽 Taiwan Japan Korea"
+    },
+    {
+      "name": "Baseball communities and forums",
+      "use": "Fan vocabulary, local nicknames, interpretations, debate and discovery leads",
+      "terms": "original phrase team season fan nickname meme origin game thread plus local-language variants",
+      "entries": ["https://www.reddit.com/r/baseball/", "https://www.ptt.cc/bbs/Baseball/"],
+      "limits": "A joke, allegation or repeated post is not a finding. Verify the underlying event separately. Do not identify private posters.",
+      "freshness": "Check time, region and original use vs later retellings or satire.",
+      "aliases": "slang fans joke colloquial nickname 球迷 绰号 外号 昵称 梗 说法 嘲讽 ネタ あだ名 apodo afición"
+    },
+    {
+      "name": "Public archives and government records",
+      "use": "US history, wartime baseball, photographs, commemoration, resolutions and civic recognition",
+      "terms": "National Archives Prologue Unwritten Record name place newsreel NPS biography Senate resolution congratulating championship",
+      "entries": ["https://prologue.blogs.archives.gov/", "https://unwritten-record.blogs.archives.gov/", "https://www.nps.gov/"],
+      "limits": "Prefer available native archive channels for archival topics. A press release about a resolution is not the measure itself or a league record.",
+      "freshness": "Separate archive posting from artifact date and proposed vs adopted measures. Not a roster or daily news source.",
+      "aliases": "historical history archives camps wartime WWII World Series senators senator resolution announcement tribute recognition induction 历史 档案 纪念 世界大赛 冠军"
+    }
+  ]
+}

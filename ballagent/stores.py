@@ -1,0 +1,276 @@
+"""Bounded process-local working context and conversation memory (single local operator).
+
+Native evidence selected for retention travels with its request-qualified reference. The
+archive is a projection of assessed artifacts, not a transcript or a Composer output.
+"""
+from dataclasses import dataclass, field
+from time import monotonic
+import math
+import re
+
+from .domain import Collection, Observation, Scope, mentioned
+
+
+@dataclass
+class WorkingContext:
+    revisions: list[dict] = field(default_factory=list)
+    direction: str | None = None
+    assistance: list[dict] = field(default_factory=list)  # turn-only proposals, never evidence or memory
+    logical_fields: dict = field(default_factory=dict)
+    analysis_feedback: list[str] = field(default_factory=list)
+    research_gap: str | None = None
+    navigation: set[tuple] = field(default_factory=set,repr=False)  # across assignments, not conversation memory
+    viewed: set[tuple[int,int]] = field(default_factory=set,repr=False)  # document, block
+    search_modes: dict[int,bool] = field(default_factory=dict)  # actual need_content, not requested intent
+    fetch_attempts: set[str] = field(default_factory=set,repr=False)  # includes unsuccessful preflights
+    source_addresses: dict[str,str] = field(default_factory=dict,repr=False)  # exact TLS name, this request only
+    research_feedback: list[dict] = field(default_factory=list)
+    navigation_targets: list[dict] = field(default_factory=list,repr=False)
+    prior: dict | None = None
+    focus_question: str | None = None  # user scope only; not evidence or prior prose
+    focus_goal: str | None = None  # a later user refinement, not a generated summary
+    verify_prior: bool = False
+    previous_discovery: dict | None = None  # strategy feedback for Web Research only
+    # Request-local locators, not copies of source text, measurements or verdicts.
+    acquisitions: dict[str,str] = field(default_factory=dict)
+    corpus_editions: dict[str,str] = field(default_factory=dict)  # acquired revision -> originating corpus, not role input
+    retrieval_fit: dict[str,str] = field(default_factory=dict)  # last retrieval path, not support
+    required_collection: Collection | None = None
+    local_material_excluded: bool = False
+    publisher_scope: tuple[str,...] | None = None  # () = named source, no verified host
+    guidance_refs: dict[tuple,tuple[str,...]] = field(default_factory=dict,repr=False)  # bounded, versioned lookup cache; no source bodies
+
+    def view(self,run):
+        admitted=set(run.assessment.refs) if run.assessment else set()
+        return {ref:('assessed' if ref in admitted else kind) for ref,kind in list(self.acquisitions.items())[-16:]}
+
+    def request_help(self,run,caller,objective):
+        """Yield to the coordinator, not a recursive specialist call or a new user goal."""
+        target={'analytics':'web_research','web_research':'analytics'}[caller]
+        objective=' '.join(objective.split())
+        if not objective:return False
+        refs=[k for k,t in run.tables.items() if not t.get('local_only')][-6:]
+        refs.extend(f'p{i}' for i in range(max(0,len(run.passages)-6),len(run.passages)))
+        request={'from':caller,'to':target,'objective':objective,'available_refs':refs}
+        if any(all(item[k]==v for k,v in request.items()) for item in self.assistance):return False
+        self.assistance.append({**request,'state':'proposed'})
+        run.event('tool_request',caller=caller,target=target,refs=refs)
+        return True
+
+    def delegate(self,run,role):
+        for item in self.assistance:
+            if item['to']==role and item['state']=='proposed':
+                item['state']='delegated, not verified'
+                run.event('assistance_delegated',target=role,refs=item['available_refs'])
+
+    def revise(self, summary):
+        self.revisions.append(summary)
+        del self.revisions[:-3]
+
+
+class MemoryService:
+    @staticmethod
+    def nominate(run, proposals):
+        """Coordinator can nominate existing useful evidence; never manufacture a focus.
+        Reorder only eligible excerpts within an unambiguous cited document, keeping
+        the establishing passage first. Proposals cannot promote or discard rows.
+        """
+        memo=run.memory or {};provenance=memo.get('provenance',{});ps=provenance.get('passages',[])
+        valid={*(f'p{i}' for i in ps),*(f'r{i}' for i in provenance.get('rows',[]))}
+        refs=list(dict.fromkeys(ref for ref in proposals if ref in valid))
+        if refs:
+            memo['nominated_refs']=refs
+            if memo.get('document_count')==1 and ps:
+                order=list(dict.fromkeys(([ps[0]] if memo.get('cited_name') else [])+[int(ref[1:]) for ref in refs if ref[0]=='p']+ps))
+                quotes=dict(zip(ps,memo['citations'],strict=True));memo['citations']=[quotes[i] for i in order];provenance['passages']=order
+        run.event('memory_nominations',accepted=refs,rejected=len(proposals)-len(refs))
+
+    @staticmethod
+    def retain(run,question,results,indices,passages,cited,subject,focus,conditional,operands=(),direction=None):
+        observed=[i for i in indices if isinstance(results[i],Observation)]
+        if run.product_meter is not None:
+            from .source_http import PROVIDERS,document_rights
+            from urllib.parse import urlsplit
+            transient={i for i in cited if passages[i].fetched_from and (passages[i].fetched_from in PROVIDERS or not document_rights(urlsplit(passages[i].fetched_from).hostname,run)['conversation'])}
+            cited=[i for i in cited if i not in transient]
+            observed=[i for i in observed if not transient.intersection(run.origins.get(i,[]))]
+        retained=observed
+        if conditional:
+            retained=[i for i in observed if focus is not None and results[i].player_id==results[focus].player_id]
+        profiles=(len(observed)>1 and all(results[i].breakdown for i in observed) and run.task.status=='supported'
+                  and not run.selection and not operands and not direction and not run.rank_links and not run.origins)
+        if profiles:retained=observed  # retain an admitted comparison, never designate a winner
+        elif len({results[i].player_id for i in retained})!=1:
+            retained=[i for i in observed if results[i].ranking] if not conditional or all(results[i].ranking for i in observed) and not run.selection else []
+        # An independently established original survives a failed statistical sibling.
+        eligible=(subject and subject.passage in cited and mentioned(subject.name,passages[subject.passage].text))
+        if eligible:cited=list(dict.fromkeys([subject.passage,*cited]))
+        # Keep the actual evidence needed for a derived subject, even outside the small citation sample.
+        support=set(retained)
+        if focus is not None and retained:support.update(operands)
+        for i in retained:
+            if i in run.rank_links:support.add(run.rank_links[i])
+        ps=list(dict.fromkeys([*cited[:3],*(p for i in support for p in run.origins.get(i,[]) if p in cited)]))
+        if not retained and not ps:return None
+        archived={*(f'r{i}' for i in support),*(f'p{i}' for i in ps)}
+        latest=run.task.assessments[-1]
+        assessment={'id':latest['id'],'projection':[
+            {'outcome':req.quote,'status_at_retention':req.status,'refs':sorted(archived.intersection(req.refs)),'limitation':req.reason}
+            for req in run.task.requirements if archived.intersection(req.refs)]}
+        memo={'question':question,'observations':[results[i].native() for i in retained],
+              'provenance':{'request':run.id,'assessment':assessment,
+                            'rows':retained,'passages':ps,'basis':{f'r{i}':results[i].native() for i in support-set(retained)},
+                            'origins':{f'r{i}':[f'p{p}' for p in run.origins.get(i,[]) if p in ps] for i in support},
+                            'research_inputs':{f'p{i}':f'r{run.research_links[i]}' for i in ps if i in run.research_links and run.research_links[i] in support},
+                            'rank_inputs':{f'r{i}':f'r{run.rank_links[i]}' for i in retained if i in run.rank_links},
+                            'selection':({'operands':list(operands),'direction':direction,'subject':focus} if operands and retained and focus is not None else None)}}
+        editions={m['ref']:run.context.corpus_editions[m['ref']] for i in ps if (m:=passages[i].knowledge) and m['ref'] in run.context.corpus_editions}
+        if editions:memo['provenance']['corpus_editions']=editions
+        if ps:
+            memo['citations']=[passages[i].native() for i in ps]
+            memo['document_count']=len({(passages[i].knowledge or {}).get('ref',passages[i].url) for i in cited})
+        if eligible:memo['cited_name']=subject.name
+        return memo
+
+    @staticmethod
+    def retrieve(memo):
+        """Validate request-qualified edges against the retained native projection, not the expired Run."""
+        empty={'question':'','observations':[]}
+        if not isinstance(memo,dict) or not memo:return empty
+        if not memo.get('provenance'):
+            return empty if memo.get('observations') or memo.get('citations') or memo.get('cited_name') else memo
+        try:
+            p=memo['provenance'];rows=p['rows'];ps=p['passages']
+            if (not p['request'] or len(set(rows))!=len(memo['observations']) or len(rows)!=len(memo['observations'])
+                    or len(set(ps))!=len(memo.get('citations',[])) or len(ps)!=len(memo.get('citations',[]))):return empty
+            if any(type(i) is not int or i<0 for i in [*rows,*ps]):return empty
+            observed={f'r{i}':row for i,row in zip(rows,memo['observations'],strict=True)}
+            if observed.keys() & p['basis'].keys():return empty
+            observed.update(p['basis']);passages={f'p{i}':body for i,body in zip(ps,memo.get('citations',[]),strict=True)}
+            for ref,row in observed.items():
+                if (not re.fullmatch(r'r\d+',ref) or type(row['player_id']) is not int or row['player_id']<1 or
+                        type(row['samples']) is not int or row['samples']<1 or type(row['value']) not in (float,int) or
+                        not math.isfinite(row['value']) or not isinstance(row['source'],str) or not row['source']):return empty
+                Scope.model_validate(row['scope'])  # resolve a native row, not just a key
+            for body in passages.values():
+                if body.get('knowledge'):
+                    from .knowledge_runtime import intact
+                    if not intact(body,active=True):return empty
+                    continue
+                if (type(body['paragraph']) is not int or body['paragraph']<0 or not isinstance(body['url'],str) or
+                        not body['url'].startswith('https://') or not body['title'] or not body['text']):return empty
+            refs=observed.keys() | passages.keys()
+            if any(k not in observed or not set(links)<=passages.keys() for k,links in p['origins'].items()):return empty
+            if any(k not in observed or v not in observed for k,v in p['rank_inputs'].items()):return empty
+            if any(k not in passages or v not in observed for k,v in p['research_inputs'].items()):return empty
+            if not p['assessment']['id'] or {ref for item in p['assessment']['projection'] for ref in item['refs']}!=refs:return empty
+            for item in p['assessment']['projection']:
+                for ref,(offset,size) in item.get('witnesses',{}).items():
+                    if (ref not in item['refs'] or ref not in passages or type(offset)!=int or type(size)!=int or
+                            offset<0 or size<1 or offset+size>len(passages[ref]['text'])):return empty
+            if (s:=p['selection']):
+                a,b=(observed[f'r{i}'] for i in s['operands']);focus=observed[f"r{s['subject']}"]
+                if (s['subject'] not in s['operands'] or s['subject'] not in rows or s['direction'] not in ('higher','lower')
+                        or a['scope']['metric']!=b['scope']['metric'] or a['value']==b['value']):return empty
+                expected=(max if s['direction']=='higher' else min)((a,b),key=lambda row:row['value'])
+                if focus!=expected or any(row['player_id']!=focus['player_id'] for row in memo['observations']):return empty
+            if not set(memo.get('nominated_refs',[]))<=refs:return empty
+            if memo.get('cited_name') and not mentioned(memo['cited_name'],memo['citations'][0]['text']):return empty
+        except (AttributeError,IndexError,KeyError,OverflowError,TypeError,ValueError):return empty
+        return memo
+
+
+class ConversationStore:
+    """Two independent logical stores under one expiry/ownership index. No disk or client history."""
+    def __init__(self,clock=monotonic):
+        self.clock=clock;self.expiry={};self.context={};self.memory={};self.preferences={};self.pages={}
+
+    def forget(self,k):
+        for store in (self.expiry,self.context,self.memory,self.preferences,self.pages):store.pop(k,None)
+
+    def expire(self,busy=()):
+        for k,until in list(self.expiry.items()):
+            if k not in busy and until<=self.clock():self.forget(k)
+
+    def get(self,k):
+        self.expire()
+        if k not in self.expiry:return None
+        return {**MemoryService.retrieve(self.memory.get(k)), 'conversation_context':self.context[k],
+                'preferences':self.preferences.get(k,[])}
+
+    def artifact(self,k,request,ref):
+        self.expire()
+        return self.pages.get(k,{}).get(request,{}).get(ref)
+
+    def commit(self,k,q,run):
+        self.expire();self.expiry[k]=self.clock()+900
+        # An old browser card remains inspectable, not automatic prompt context.
+        if focus:=(run.memory or {}).get('analytical_focus'):
+            from .artifacts import size
+            pages=self.pages.setdefault(k,{})
+            visible={v['ref'] for v in focus['tables']}
+            pages[run.id]={ref:t for ref,t in run.memory['native_tables'].items() if ref in visible and not t.get('local_only')}
+            while len(pages)>3 or size(pages)>4_000_000:pages.pop(next(iter(pages)))
+        # Fresh turn replaces the factual focus; never resurrect an older ambiguous selection.
+        # A failed follow-up is not a retraction. A successful new focus or
+        # an explicit change of subject supersedes the conversational referent.
+        focus=next((e for e in run.events if e['event']=='conversation_focus'),None)
+        prior=self.context.get(k,{})
+        term=next((e for e in reversed(run.events) if e['event']=='objective_terminal'),{})
+        # Keep a user-supplied anchor separately from the last utterance and
+        # separately from reusable, assessed evidence. A clarification or a
+        # worker interruption must not evict an unfinished investigation.
+        pending=not focus or focus.get('action')=='clarify'
+        continuing=bool(run.product_meter and prior and not (focus or {}).get('changed') and
+                        (pending or focus.get('reuse') or focus.get('resumed')))
+        if not continuing or run.memory or k not in self.memory:self.memory[k]=run.next_turn()
+        originals={**prior.get('originals',{}),run.id:q};due=[];unresolved=[]
+        for item in term.get('requirements',[]):
+            if item['status'] in ('supported','context','measured'):continue
+            src=item['source'] or run.id;a,n=item['anchor'];text=originals.get(src,'')[a:a+n]
+            if not text:continue
+            kinds=set(item['needs'])
+            need=('both' if {'p','r'}<=kinds else 'original' if 'p' in kinds else 'document' if 'd' in kinds else
+                  'measurement' if 'r' in kinds else 'finding')
+            temporal=({'temporal':item['temporal'],'clock_year':run.requested_at.year} if item.get('temporal') else {})
+            if item.get('external_prerequisite'):temporal['external_prerequisite']=True
+            if need=='document' and 'r' in kinds:temporal['also_measure']=True
+            if (reason:=item.get('reason') or '').startswith('unassigned '):
+                # Two mappings used the same operands without identifying the
+                # derived outcome. Retain the unpaid *operation* and original
+                # constraints, not an arbitrary operand list as the user's debt.
+                relation=reason.split()[1];record={'source':src,'anchor':(0,len(originals[src])),'evidence':'measurement','relations':[relation],**temporal}
+                if record not in due:due.append(record);unresolved.append(relation+' not verified')
+            else:
+                due.append({'source':src,'anchor':(a,n),'evidence':need,'relations':item.get('relations',[]),**temporal});unresolved.append(text)
+        self.context[k]={'request':run.id,'question':q,'status':term.get('status','unanswered'),
+                         'unresolved':unresolved,'obligations':due,'originals':{d['source']:originals[d['source']] for d in due}}
+        if due:
+            self.context[k]['source_scope']={'local_material_excluded':run.context.local_material_excluded,
+                                             'collection':run.context.required_collection,'publishers':run.required_publishers,
+                                             'publisher_scope':run.context.publisher_scope,
+                                             **({'verify_online':True} if focus and focus.get('verify_prior') else {})}
+        if run.product_meter:
+            ctx=self.context[k]
+            ctx['subject_question']=prior.get('subject_question',prior.get('question')) if continuing else q
+            # Carry just discovery feedback and canonical vocabulary from the
+            # first public query, never arbitrary model text, hits or bodies.
+            searches=[e for e in run.events if e['event']=='discovery_filter']
+            if searches:
+                from .teams import vocabulary
+                query=next((e['query'] for e in run.events if e['event']=='search_proposal'),'')
+                ctx['previous_discovery']={'hits':sum(e['hits'] for e in searches),'eligible':sum(e['eligible'] for e in searches),
+                    'club_search_hypotheses_not_facts':vocabulary(query).get('possible_MLB_clubs',{})}
+            elif continuing and prior.get('previous_discovery'):ctx['previous_discovery']=prior['previous_discovery']
+            if continuing:
+                # Only one refinement, even after many attempts. The ledger
+                # retains the exact user spans and their original source IDs.
+                if pending or focus.get('resumed'):
+                    if prior.get('refinement'):ctx['refinement']=prior['refinement']
+                else:ctx['refinement']=q
+                if prior.get('obligations') and (pending or not term.get('requirements')):
+                    for field in ('obligations','originals','unresolved','source_scope'):ctx[field]=prior[field]
+        # Only an explicit user-directed preference is retained as such, never a model inference.
+        match=re.match(r'(?i)^(?:my preference is|for future turns[:,])\s*(.{1,240}?)(?:[.!?](?:\s|$)|$)',q)
+        if match:self.preferences[k]=[match[0]]
+        if len(self.expiry)>48:self.forget(min(self.expiry,key=self.expiry.get))

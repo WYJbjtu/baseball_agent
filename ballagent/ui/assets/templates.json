@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "field": {
+    "units": "feet, from home; +x toward right field, +y toward center",
+    "wall": [[-45,330],[-36,347],[-24,373],[-10,393],[0,400],[10,393],[24,373],[36,347],[45,330]],
+    "foul": [[246,200],[167,104],[70,-4],[28,-47],[0,-54],[-28,-47],[-70,-4],[-167,104],[-246,200]],
+    "bases": {"H":[0,0],"1B":[63.64,63.64],"2B":[0,127.28],"3B":[-63.64,63.64]},
+    "positions": {"P":[0,60.5],"C":[0,-22],"1B":[83,89],"2B":[54,141],"SS":[-55,143],"3B":[-84,88],"LF":[-157,229],"CF":[0,311],"RF":[157,229]}
+  },
+  "zone": {"units":"catcher's view, (0,0) lower left, (1,1) upper right of illustrative zone", "left":130,"bottom":331,"width":220,"height":264,"divisions":3},
+  "inks": {"navy":"#132d48","brick":"#ac382a","gold":"#97600b","blue":"#285f89"},
+  "marks": ["marker","point","line","arrow","area","label","cloud","heat"]
+}

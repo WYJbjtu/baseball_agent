@@ -1,0 +1,139 @@
+"""Request-owned objective ledger. Strings proposed by agents must anchor in the user input."""
+from dataclasses import dataclass, field
+import re
+
+
+def request_clauses(question):
+    return [p.strip() for p in re.split(r'(?<=[?!;])\s+|(?<=\.)\s+(?=[A-Z])|(?<=[。！？；])\s*',question) if p.strip()]
+
+
+def key(text):
+    return text.casefold().strip(' ?.!,;').removeprefix('and ').strip()
+
+
+@dataclass
+class Requirement:
+    quote: str
+    origin: str
+    source: str | None = None  # None means current request; otherwise prior user-message ID
+    temporal: set[str] = field(default_factory=set)
+    relations: set[str] = field(default_factory=set)
+    kinds: set[str] = field(default_factory=set)
+    status: str = 'open'
+    refs: tuple[str, ...] = ()
+    assessment: str | None = None
+    reason: str | None = None
+
+
+@dataclass
+class Task:
+    question: str = ''
+    requirements: list[Requirement] = field(default_factory=list)
+    assessments: list[dict] = field(default_factory=list)
+    status: str = 'open'
+    terminal: str | None = None
+    overflow: bool = False
+    originals: dict[str,str] = field(default_factory=dict)
+    periods: dict = field(default_factory=dict)  # immutable UTC navigation windows keyed by verbatim outcome
+    unassigned: dict[str,tuple[str,...]] = field(default_factory=dict)  # unresolved relationship, ambiguous outcome mapping
+
+    @property
+    def labels(self):
+        return [item.quote for item in self.requirements]
+
+    def add(self, quote, origin, evidence='finding',source=None,relation=None,temporal=None):
+        item=next((r for r in self.requirements if key(r.quote)==key(quote)),None)
+        if not quote.strip() or item is None and quote not in self.originals.get(source,self.question):return False
+        if item is None:
+            if len(self.requirements)>=16:
+                self.overflow=True;return False
+            item=Requirement(quote,origin,source);self.requirements.append(item)
+        elif origin in ('coordinator','planner') and item.origin=='request clause':
+            item.origin=origin;item.assessment=None;item.status='open'
+        needed={'measurement':{'r'},'document':{'d'},'original':{'p'},'both':{'p','r'}}.get(evidence,set())
+        if temporal and temporal not in item.temporal:item.temporal.add(temporal);item.status='open'
+        if relation and relation not in item.relations:item.relations.add(relation);item.status='open';needed.add('p' if relation=='citations' else 'r')
+        if needed-item.kinds:item.kinds.update(needed);item.status='open'
+        return True
+
+    def reading_for(self,part):
+        # Judge may split a claim, but may not relax the required kind of read.
+        return {kind for r in self.requirements if key(part) in key(r.quote) or key(r.quote) in key(part)
+                for kind in r.kinds & {'d','p'}}
+
+    def temporal_for(self,part):
+        # A narrower Judge label cannot drop a previously established constraint.
+        return {b for r in self.requirements if key(part) in key(r.quote) or key(r.quote) in key(part) for b in r.temporal}
+
+    def anchored_clause(self,part):
+        req=next((r for r in self.requirements if r.quote==part),None)
+        original=self.originals.get(req.source,self.question) if req else self.question
+        matches=[c for c in request_clauses(original) if part in c]
+        return matches[0] if len(matches)==1 else part
+
+    def offset(self,label):
+        item=next(r for r in self.requirements if r.quote==label)
+        return self.originals.get(item.source,self.question).index(label)
+
+    def view(self, *, diagnostic=False):
+        return [{'id':f'o{i}',**({'anchor':(self.offset(r.quote),len(r.quote)),'source':r.source} if diagnostic else {'quote':r.quote}),
+                 **({'temporal':sorted(r.temporal)} if r.temporal else {}),'origin':r.origin,'relations':sorted(r.relations),'needs':sorted(r.kinds),'status':r.status,'refs':r.refs,'assessment':r.assessment,'reason':r.reason}
+                for i,r in enumerate(self.requirements)]
+
+    def evaluate(self, findings, measured, disputed, partial, context_only, failed, problems=None, source_targets=None,
+                 *, notes=(), repair=None):
+        """Use *admitted* references, never a successful acquisition as a semantic verdict."""
+        for quote in findings:self.add(quote,'judge')
+        aid=f'a{len(self.assessments)}';mapping={}
+        for i,r in enumerate(self.requirements):
+            ptrs={p for label,refs in findings.items() if key(label)==key(r.quote) for p in refs}
+            accepted=sorted(ptrs & measured);r.refs=tuple(accepted);r.assessment=aid;r.reason=None
+            if disputed & ptrs:r.status='disputed';r.reason='conflicting evidence'
+            elif accepted and {'p' if k=='d' else k for k in r.kinds}<={('r' if p[0]=='t' else p[0]) for p in accepted} and not partial.intersection(ptrs):r.status='supported'
+            elif accepted:r.status='partial';r.reason='additional supporting evidence required'
+            elif ptrs & failed:r.status='blocked';r.reason='requested observation unavailable'
+            elif i in context_only and not r.kinds and not r.relations and (r.origin=='request clause' or r.temporal<={'historical','timeless'}):r.status='context';r.reason='assessed as instruction, not independent outcome'
+            else:r.status='open';r.reason='not established by this batch'
+            problem=next((why for label,why in (problems or {}).items() if key(label)==key(r.quote)),None)
+            if problem and r.status!='disputed':r.status='partial' if accepted else 'open';r.reason=problem
+            mapping[f'o{i}']={'status':r.status,'refs':r.refs,'disputed':sorted(ptrs & disputed),'failed':sorted(ptrs & failed)}
+        by_quote={r.quote:r for r in self.requirements}
+        for i,r in enumerate(self.requirements):
+            targets=[by_quote[t] for t in (source_targets or {}).get(r.quote,[]) if by_quote[t].status!='context']
+            if r.status=='supported' and any(t.status!='supported' or not set(r.refs).intersection(t.refs) for t in targets):
+                r.status='partial';r.reason='source not established for every requested outcome'
+                mapping[f'o{i}']['status']=r.status
+        assessment={'id':aid,'requirements':mapping,'admitted':sorted(measured),'conflicts':sorted(disputed)}
+        if notes:
+            # Narrative annotations never establish a reference. Preserve the validated
+            # outcome separately, including when it disagrees with the suggested support.
+            assessment['notes']=[n for n in notes if n['status']!='supported' or
+                (n.get('ref') in mapping[n['outcome']]['refs'] if n.get('ref') else mapping[n['outcome']]['status']=='supported')]
+        if repair:assessment['repair_suggestion']=repair
+        self.assessments.append(assessment)
+        self.progress()
+
+    def inspect_assessment(self, ref):
+        """Latest matching assessment, or an explicitly named revision. No artifact bodies."""
+        for item in reversed(self.assessments):
+            if ref==item['id']:return item
+            notes=[n for n in item.get('notes',()) if ref in (n['outcome'],n.get('ref'))]
+            findings={k:v for k,v in item['requirements'].items() if k==ref or ref in v['refs'] or
+                      ref in v['failed'] or ref in v['disputed'] or any(n['outcome']==k for n in notes)}
+            if findings:return {'id':item['id'],'requirements':findings,'notes':notes,
+                                'repair_suggestion':item.get('repair_suggestion')}
+        return None
+
+    def progress(self):
+        due=[r for r in self.requirements if r.status!='context']
+        useful=any(r.refs for r in due) or bool(self.assessments and self.assessments[-1]['admitted'])
+        self.status=('supported' if due and not self.overflow and all(r.status=='supported' for r in due) else
+                     'partial' if useful else 'blocked' if any(r.status in ('blocked','disputed') for r in due) else 'open')
+        return self.status
+
+    @property
+    def gaps(self):return [r.quote for r in self.requirements if r.status not in ('supported','context','measured')]
+
+    def close(self,reason):
+        self.progress();self.terminal=reason
+        if self.status=='open':self.status='blocked' if reason in ('needs_user_input','dependency_unavailable') else 'unanswered'

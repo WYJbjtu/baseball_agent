@@ -1,0 +1,149 @@
+{
+  "1995": {"world":["ATL","CLE",2,"Tom Glavine"]},
+  "1996": {"world":["NYY","ATL",2,"John Wetteland"]},
+  "1997": {"world":["MIA","CLE",3,"Liván Hernández"]},
+  "1998": {"world":["NYY","SD",0,"Scott Brosius"]},
+  "1999": {"world":["NYY","ATL",0,"Mariano Rivera"]},
+  "2000": {"world":["NYY","NYM",1,"Derek Jeter"]},
+  "2001": {"world":["ARI","NYY",3,"Randy Johnson and Curt Schilling"]},
+  "2002": {"world":["LAA","SF",3,"Troy Glaus"]},
+  "2003": {"world":["MIA","NYY",2,"Josh Beckett"]},
+  "2004": {"world":["BOS","STL",0,"Manny Ramirez"]},
+  "2005": {"world":["CWS","HOU",0,"Jermaine Dye"]},
+  "2006": {"world":["STL","DET",1,"David Eckstein"]},
+  "2007": {"world":["BOS","COL",0,"Mike Lowell"]},
+  "2008": {"world":["PHI","TB",1,"Cole Hamels"]},
+  "2009": {"world":["NYY","PHI",2,"Hideki Matsui"]},
+  "2010": {
+    "world":["SF","TEX",1,"Edgar Rentería"],
+    "mvp":[["TEX","Josh Hamilton","OF"],["CIN","Joey Votto","1B"]],
+    "cy-young":[["SEA",433587,"SP"],["PHI","Roy Halladay","SP"]],
+    "roy":[["TEX","Neftalí Feliz","RP"],["SF","Buster Posey","C"]],
+    "manager":[["MIN","Ron Gardenhire"],["SD","Bud Black"]]
+  },
+  "2011": {
+    "world":["STL","TEX",3,"David Freese"],
+    "mvp":[["DET",434378,"SP"],["MIL","Ryan Braun","OF"]],
+    "cy-young":[["DET",434378,"SP"],["LAD",477132,"SP"]],
+    "roy":[["TB",476451,"SP"],["ATL",518886,"RP"]],
+    "manager":[["TB","Joe Maddon"],["ARI","Kirk Gibson"]]
+  },
+  "2012": {
+    "world":["SF","DET",0,"Pablo Sandoval"],
+    "mvp":[["DET",408234,"3B"],["SF","Buster Posey","C"]],
+    "cy-young":[["TB",456034,"SP"],["NYM",285079,"SP"]],
+    "roy":[["LAA",545361,"OF"],["WSH",547180,"OF"]],
+    "manager":[["ATH","Bob Melvin"],["WSH","Davey Johnson"]]
+  },
+  "2013": {
+    "world":["BOS","STL",2,"David Ortiz"],
+    "mvp":[["DET",408234,"3B"],["PIT","Andrew McCutchen","OF"]],
+    "cy-young":[["DET",453286,"SP"],["LAD",477132,"SP"]],
+    "roy":[["TB","Wil Myers","OF"],["MIA",605228,"SP"]],
+    "manager":[["CLE","Terry Francona"],["PIT","Clint Hurdle"]]
+  },
+  "2014": {
+    "world":["SF","KC",3,518516],
+    "mvp":[["LAA",545361,"CF"],["LAD",477132,"SP"]],
+    "cy-young":[null,["LAD",477132,"SP"]],
+    "roy":[["CWS","José Abreu","1B"],["NYM",594798,"SP"]],
+    "manager":[["BAL","Buck Showalter"],["WSH","Matt Williams"]]
+  },
+  "2015": {
+    "mvp":[["TOR","Josh Donaldson","3B"],["WSH",547180,"RF"]],
+    "cy-young":[["HOU",572971,"SP"],["CHC",453562,"SP"]],
+    "roy":[["HOU","Carlos Correa","SS"],["CHC","Kris Bryant","3B"]],
+    "manager":[["TEX","Jeff Banister"],["CHC","Joe Maddon"]]
+  },
+  "2016": {
+    "mvp":[["LAA",545361,"CF"],["CHC","Kris Bryant","3B"]],
+    "cy-young":[["BOS",519144,"SP"],["WSH",453286,"SP"]],
+    "roy":[["DET",605242,"SP"],["LAD",608369,"SS"]],
+    "manager":[["CLE","Terry Francona"],["LAD","Dave Roberts"]]
+  },
+  "2017": {
+    "world":["HOU","LAD",3,"George Springer"],
+    "mvp":[["HOU",514888,"2B"],["MIA","Giancarlo Stanton","RF"]],
+    "cy-young":[null,["WSH",453286,"SP"]],
+    "roy":[["NYY",592450,"RF"],["LAD","Cody Bellinger","1B"]],
+    "manager":[["MIN","Paul Molitor"],["ARI","Torey Lovullo"]]
+  },
+  "2018": {
+    "world":["BOS","LAD",1,"Steve Pearce"],
+    "mvp":[["BOS",605141,"OF"],["MIL","Christian Yelich","OF"]],
+    "cy-young":[null,["NYM",594798,"SP"]],
+    "roy":[["LAA",660271,"DH"],["ATL",660670,"CF"]],
+    "manager":[["ATH","Bob Melvin"],["ATL","Brian Snitker"]]
+  },
+  "2019": {
+    "mvp":[["LAA",545361,"CF"],["LAD","Cody Bellinger","RF"]],
+    "cy-young":[["HOU",434378,"SP"],["NYM",594798,"SP"]],
+    "roy":[["HOU",670541,"OF"],["NYM","Pete Alonso","1B"]],
+    "manager":[["MIN","Rocco Baldelli"],["STL","Mike Shildt"]]
+  },
+  "2020": {
+    "world":["LAD","TB",2,608369],
+    "mvp":[["CWS","José Abreu","1B"],["ATL",518692,"1B"]],
+    "cy-young":[["CLE",669456,"SP"],["CIN",545333,"SP"]],
+    "roy":[["SEA","Kyle Lewis","OF"],["MIL",642207,"RP"]],
+    "manager":[["TB","Kevin Cash"],["MIA","Don Mattingly"]]
+  },
+  "2021": {
+    "world":["ATL","HOU",2,"Jorge Soler"],
+    "mvp":[["LAA",660271,"DH/SP"],["PHI",547180,"OF"]],
+    "cy-young":[["TOR",592662,"SP"],null],
+    "roy":[["TB","Randy Arozarena","OF"],["CIN","Jonathan India","2B"]],
+    "manager":[["TB","Kevin Cash"],["SF","Gabe Kapler"]]
+  },
+  "2022": {
+    "world":["HOU","PHI",2,"Jeremy Peña"],
+    "mvp":[["NYY",592450,"OF"],["STL","Paul Goldschmidt","1B"]],
+    "cy-young":[["HOU",434378,"SP"],["MIA",645261,"SP"]],
+    "roy":[["SEA",677594,"OF"],["ATL","Michael Harris II","CF"]],
+    "manager":[["CLE","Terry Francona"],["NYM","Buck Showalter"]]
+  },
+  "2023": {
+    "world":["TEX","ARI",1,608369],
+    "mvp":[["LAA",660271,"DH/SP"],["ATL",660670,"OF"]],
+    "cy-young":[["NYY",543037,"SP"],["SD",605483,"SP"]],
+    "roy":[["BAL","Gunnar Henderson","SS"],["ARI","Corbin Carroll","LF"]],
+    "manager":[["BAL","Brandon Hyde"],["MIA","Skip Schumaker"]]
+  },
+  "2024": {
+    "world":["LAD","NYY",1,518692],
+    "mvp":[["NYY",592450,"OF"],["LAD",660271,"DH"]],
+    "cy-young":[["DET",669373,"SP"],["ATL",519242,"SP"]],
+    "roy":[["NYY",661563,"SP"],["PIT",694973,"SP"]],
+    "manager":[["CLE","Stephen Vogt"],["MIL","Pat Murphy"]],
+    "standings":{
+      "AL East":"NYY 94-68 BAL 91-71 BOS 81-81 TB 80-82 TOR 74-88",
+      "AL Central":"CLE 92-69 KC 86-76 DET 86-76 MIN 82-80 CWS 41-121",
+      "AL West":"HOU 88-73 SEA 85-77 TEX 78-84 ATH 69-93 LAA 63-99",
+      "NL East":"PHI 95-67 ATL 89-73 NYM 89-73 WSH 71-91 MIA 62-100",
+      "NL Central":"MIL 93-69 STL 83-79 CHC 83-79 CIN 77-85 PIT 76-86",
+      "NL West":"LAD 98-64 SD 93-69 ARI 89-73 SF 80-82 COL 61-101"
+    }
+  },
+  "2025": {
+    "world":["LAD","TOR",3,808967],
+    "mvp":[["NYY",592450,"OF"],["LAD",660271,"DH/SP"]],
+    "cy-young":[["DET",669373,"SP"],["PIT",694973,"SP"]],
+    "roy":[["ATH","Nick Kurtz","1B"],["ATL","Drake Baldwin","C"]],
+    "manager":[["CLE","Stephen Vogt"],["MIL","Pat Murphy"]],
+    "standings":{
+      "AL East":"TOR 94-68 NYY 94-68 BOS 89-73 TB 77-85 BAL 75-87",
+      "AL Central":"CLE 88-74 DET 87-75 KC 82-80 MIN 70-92 CWS 60-102",
+      "AL West":"SEA 90-72 HOU 87-75 TEX 81-81 ATH 76-86 LAA 72-90",
+      "NL East":"PHI 96-66 NYM 83-79 MIA 79-83 ATL 76-86 WSH 66-96",
+      "NL Central":"MIL 97-65 CHC 92-70 CIN 83-79 STL 78-84 PIT 71-91",
+      "NL West":"LAD 93-69 SD 90-72 SF 81-81 ARI 80-82 COL 43-119"
+    }
+  },
+  "2026": {
+    "world":["MIL","TB",1,"William Contreras"],
+    "mvp":[["HOU",670541,"DH"],["CHC","Pete Crow-Armstrong","CF"]],
+    "cy-young":[["NYY","Cam Schlittler","SP"],["MIL","Jacob Misiorowski","SP"]],
+    "roy":[["DET","Kevin McGonigle","INF"],["CIN","Sal Stewart","1B"]],
+    "manager":[["CWS","Will Venable"],["MIL","Pat Murphy"]]
+  }
+}

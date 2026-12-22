@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "baseball-agent-v2"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27,<1", "pyarrow>=17,<26", "pydantic>=2.9,<3", "beautifulsoup4>=4.12,<5", "protego>=0.5,<1"]
+
+[project.optional-dependencies]
+webui = ["starlette>=0.41,<2", "uvicorn>=0.30,<1"]
+visual = ["Pillow>=11,<13", "requests>=2.32,<3", "playwright>=1.50,<2"]
+test = ["pytest>=8,<10", "Pillow>=11,<13"]
+postgres = ["psycopg2-binary>=2.9,<3"]
+analytics = ["sqlglot==30.18.0", "duckdb==1.5.4", "numpy>=1.24,<3", "scipy>=1.11,<2", "pandas>=2,<4", "matplotlib>=3.8,<4"]
+knowledge = ["numpy>=1.24,<3", "scipy>=1.11,<2", "duckdb>=1.1,<2"]
+
+[project.scripts]
+baseball-v2 = "ballagent.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["ballagent*"]
+
+[tool.setuptools.package-data]
+ballagent = ["ui/*.html", "ui/*.js", "ui/*.css", "ui/assets/*.json", "ui/assets/*.svg", "ui/assets/portraits/*.webp", "ui/assets/fonts/*", "knowledge_assets/*.json", "wiki_assets/*.json", "search_assets/*.json", "retrosheet_data/*.parquet"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 256" fill="none" stroke-linejoin="round">
+<title>Ballpark at the end of the afternoon — an imagined city, from behind home plate</title>
+<defs>
+ <pattern id="rows" width="9" height="6" patternUnits="userSpaceOnUse" patternTransform="skewX(-16)">
+  <rect width="9" height="6" fill="#20384e"/><path stroke="#f7f4eb" d="M0 1H9M1 4h2m2 0h3"/>
+ </pattern>
+ <pattern id="hatch" width="4" height="6" patternUnits="userSpaceOnUse" patternTransform="skewX(-30)"><path d="M0 0v6" stroke="#455d6b" stroke-width="1.6"/></pattern>
+ <pattern id="windows" width="6" height="9" patternUnits="userSpaceOnUse"><path d="M1 1h2v4H1z" fill="#f7f4eb"/></pattern>
+ <pattern id="lights" width="7" height="7" patternUnits="userSpaceOnUse"><circle r="2.1" cx="3" cy="4" fill="#faf5e8"/></pattern>
+ <pattern id="sun" width="3" height="3" patternUnits="userSpaceOnUse"><circle r="1.2" cx="1" cy="2" fill="#cb5440"/></pattern>
+ <g id="tower" stroke="#172f47"><path d="M-13 129-6 20H6l7 109M0 20v109m-9-20 18-21-17-21L7 47-6 24m15 85L-9 88 8 67-7 47 6-23m-15 63h18M-7 47H8M-6 67H8" stroke-width="2"/>
+ <rect x="-25" y="-3" width="50" height="28" fill="#162d46"/><rect x="-25" y="-3" width="50" height="28" fill="url(#lights)"/><path d="M-29 29h58m-58-7v7m58-7v7M-9-5H9" stroke-width="2"/></g>
+ <g id="flag"><path stroke="#162d46" stroke-width="2" d="M0 0v56"/><path d="M1 2q12 6 34 4Q12 17 1 15" fill="#a93e33"/></g>
+ <g id="city" fill="#87969a"><path d="M41 172v-37h22v-18h21v8h19V92h15v-8h10v13h9v45h11v-28h19V97h21v24h11V75h8v-9h11v9h6v47h26v-20h10V87h17v31h13V98h22v35h9V80h21V66h11V51h15v15h9v59h19V87h12V60h21v46h19V91h24v20h26v45z"/><path d="M211 46v34m150-56v36m-4-23v20" stroke="#87969a" stroke-width="2"/></g>
+ <g id="deck" stroke="#162d46" stroke-width="1.7">
+ <path d="M-10 9 185 96v64L-10 186Z" fill="url(#rows)"/>
+ <path d="M16 15 43 152M69 40 89 149m30-86 14 84m30-65 6 60" stroke="#f7f4eb" stroke-width="4"/>
+ <path d="M0 3 186 92v8L0 23zM0 77l185 38v7L0 92zM0 145l185-9v13L0 186z" fill="#162d46"/>
+ <path d="M0 2 186 91M0 72l185 42M0 140l185-6" stroke-width="4"/>
+ <path d="m0 9 186 86M0 82l185 36M0 150l185-10" stroke="#f8f4ea"/>
+ </g>
+</defs>
+<circle cx="294" cy="126" r="100" fill="url(#sun)"/>
+<g stroke="#f7f4eb" stroke-width="4"><path d="M160 70h85m-64 9h98m-87 8h40m121-31h67m-81 7h90m-61 8h36M200 102h190"/></g>
+<g stroke="#71838a"><path d="M88 53h79m-98 6h74m-65 6h102m-129 4h63m-75 4h40m68 7h117m222-15h80m-90 5h55M320 44h45m-61 4h44"/></g>
+<use href="#city"/><path d="M25 176v-24h45v-15h52v11h20V96h27v50h38v-34h26V98h19v27h24v-7h38v-17h18V78h20v54h26v-15h14V94h30v40h32v-13h26v57" fill="#344e62"/>
+<path d="M105 102h28v37h-28zm42-6h20v56h-20zm55-15h12v46h-12zm18 35h20v35h-20zm19-16h8v14h-8zm109-27h21v55h-21zm50 22h21v38h-21zm16-31h13v20h-13z" fill="url(#windows)"/>
+<use href="#tower" transform="translate(146 33) rotate(-6) scale(.94)"/><use href="#tower" transform="translate(461 15) rotate(6) scale(1.08)"/>
+<use href="#flag" transform="translate(297 65) scale(.72)"/>
+<path d="M80 151Q305 124 527 151l-22 78H54z" fill="url(#rows)" stroke="#162d46" stroke-width="5"/>
+<path d="m175 144 9 22m20-23 8 23m23-23 4 23m161-25-9 23m45-18-10 22m-44-26-9 24" stroke="#f7f4eb" stroke-width="4"/>
+<rect x="244" y="111" width="111" height="48" fill="#162d46" stroke="#f8f4ea" stroke-width="2"/>
+<path d="M249 128h100m-100 11h100m-100 11h100m-81-31v35m67-35v35" stroke="#f8f4ea"/>
+<path d="M251 123h14m-14 11h11m-11 11h13m76-22h6m-6 11h6m-6 11h6" stroke="#f8f4ea" stroke-width="3"/>
+<path d="M272 123h60m-60 11h60m-60 11h60" stroke="#f8f4ea" stroke-width="5" stroke-dasharray="3 4"/>
+<path d="M33 180q242-30 538 0v33H33" fill="#162d46" stroke="#f7f4eb" stroke-width="2"/>
+<path d="M26 186q263-29 548-1" stroke="#f7f4eb" stroke-dasharray="31 6" stroke-width="2"/>
+<path d="M0 224Q300 136 600 224v32H0" stroke="#162d46" stroke-width="5" fill="#f7f4eb"/>
+<path d="M0 256v-30q285-72 600 0v30" fill="url(#hatch)"/>
+<path d="m125 200 171 52 180-52-12-1-168 46-156-46z" fill="#f7f4eb"/>
+<path d="m215 223q87-38 163 0l-82 25z" fill="#d5b7a1" stroke="#162d46" stroke-width="1.5"/>
+<path d="m240 227 56-12 56 12-56 15z" fill="url(#hatch)" stroke="#f7f4eb" stroke-width="3"/>
+<ellipse cx="296" cy="228" rx="12" ry="3" fill="#f7f4eb" stroke="#162d46"/>
+<use href="#flag" transform="translate(58 52) scale(.84)"/><use href="#flag" transform="translate(535 34)"/>
+<use href="#deck" transform="translate(601 48) scale(-1 1.12)"/>
+<use href="#deck" transform="translate(25 86) scale(.78 .92)"/>
+<path d="M0 70h25v186H0" fill="#f7f4eb"/>
+<path d="M0 256v-53l210 53m390 0v-57l-221 57" fill="url(#rows)" stroke="#162d46" stroke-width="4"/>
+<path d="M0 215l166 41M600 213l-149 43" stroke="#162d46" stroke-width="7"/>
+<path d="M0 215l166 41M600 213l-149 43" stroke="#f7f4eb" stroke-width="1.4"/>
+<path d="M102 195V110m386 86V94" stroke="#a93e33" stroke-width="3"/>
+</svg>

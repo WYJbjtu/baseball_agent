@@ -1,0 +1,130 @@
+// Exercise the shipped event handlers with a tiny DOM; not a browser/network evaluation.
+const {test} = require('node:test'); const assert = require('node:assert/strict');
+const fs = require('node:fs'); const vm = require('node:vm'); const path = require('node:path');
+test('keeps earlier answers, uses the returned thread, renders untrusted text inertly, resets',async()=>{
+  class Element {
+    children=[]; callbacks={}; textContent=''; value=''; disabled=false;
+    addEventListener(k,v){this.callbacks[k]=v} append(...v){this.children.push(...v)}
+    replaceChildren(){this.children=[]} focus(){} set innerHTML(_){throw Error('unsafe HTML')}
+  }
+  const nodes=new Map(); const get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
+  const calls=[]; const untrusted='<b>source text</b>';
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../ballagent/ui/client.js'),'utf8'),{
+    document:{getElementById:get,createElement:()=>new Element()},AbortSignal,AbortController,
+    fetch:async(url,opts)=>{if(url==='/api/status')return {ok:true,json:async()=>({capabilities:{archive:{},postgres:{}},web_routes:[]})};assert.equal(url,'/api/ask');assert.equal(opts.headers['X-Baseball-Desk'],'1');calls.push(JSON.parse(opts.body));if(calls.length===3)return new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(opts.signal.reason)));
+      return {ok:calls.length===1,
+      status:calls.length===1?200:503,json:async()=>({answer:untrusted,thread:'opaque',observations:[],error:'worker unavailable'})}}});
+  get('question').value='A?';await get('ask').callbacks.submit({preventDefault(){}});
+  assert.equal(get('thread').children[1].children[1].textContent,untrusted);assert.equal(calls[0].thread,null);
+  get('question').value='Follow up?';await get('ask').callbacks.submit({preventDefault(){}});
+  assert.equal(calls[1].thread,'opaque');assert.equal(get('thread').children.length,3);assert.match(get('status').textContent,/No answer received/);
+  const pending=get('ask').callbacks.submit({preventDefault(){}});assert.equal(get('cancel').disabled,false);
+  get('cancel').callbacks.click();await pending;assert.match(get('status').textContent,/Cancelled/);assert.equal(get('cancel').disabled,true);
+  get('new').callbacks.click();assert.equal(get('thread').children.length,0);
+});
+
+test('stream frames are incremental, inert and replaced only by a matching terminal response',async()=>{
+  class Element {
+    children=[]; callbacks={}; textContent=''; value=''; disabled=false;
+    addEventListener(k,v){this.callbacks[k]=v;} append(...v){this.children.push(...v);}
+    replaceChildren(...v){this.children=v;} focus(){} set innerHTML(_){throw Error('unsafe HTML');}
+  }
+  const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
+  const turn={thread:'thread',request:'request'};let stream,finish;
+  const body=new ReadableStream({start(c){stream=c;}});
+  const ctx=vm.createContext({document:{getElementById:get,createElement:()=>new Element()},AbortSignal,AbortController,TextDecoder,
+    fetch:async(url,opts)=>{
+      if(url==='/api/status')return {ok:true,json:async()=>({capabilities:{archive:{},postgres:{}},web_routes:[]})};
+      if(url==='/api/finish'){finish=JSON.parse(opts.body);return {ok:true,json:async()=>({finishing:true})};}
+      assert.equal(opts.headers.Accept,'application/x-ndjson');return {ok:true,headers:new Headers({'content-type':opts.headers.Accept}),body};
+    }});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../ballagent/ui/client.js'),'utf8'),ctx);
+  get('question').value='Compare';const answer=get('ask').callbacks.submit({preventDefault(){}});
+  const send=async packet=>{
+    const bytes=new TextEncoder().encode(JSON.stringify(packet)+'\n\n');
+    for(const b of bytes)stream.enqueue(Uint8Array.of(b));
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  await send({type:'start',...turn});await send({type:'progress',message:'查找记录'});
+  assert.equal(get('stage').textContent,'查找记录');assert.equal(get('finish').disabled,false);
+  await send({type:'sample',source:'postgres',years:[2025],rows:[{n:88}],total:1});
+  assert.match(get('samples').children[0].children[0].textContent,/Provisional/);
+  await get('finish').callbacks.click();assert.deepEqual(finish,turn);assert.equal(get('finish').disabled,true);
+  await send({type:'draft',text:'测量 <script> partial'});
+  assert.equal(get('draft').textContent,'测量 <script> partial');assert.equal(get('thread').children.length,1);
+  await send({type:'terminal',result:{...turn,answer:'Verified.',stop_reason:'finish_now'}});stream.close();await answer;
+  assert.equal(get('live').hidden,true);assert.equal(get('draft').textContent,'');
+  assert.equal(get('thread').children[1].children[1].textContent,'Verified.');
+  const broken=new ReadableStream({start(c){c.close();}});
+  await assert.rejects(ctx.readTurn(broken),/before the final answer/);
+});
+
+test('inert analysis, compact comparison and one session image beside its citation', async()=>{
+  class Element {
+    children=[]; value=''; disabled=false; text='';
+    constructor(name){this.name=name;}
+    get textContent(){return this.text+this.children.map(c=>c.textContent??c).join('');}
+    set textContent(s){this.text=s;}
+    set innerHTML(_){throw Error('unsafe HTML');}
+    addEventListener(){}
+    append(...children){for(const c of children){if(typeof c!=='string')c.parent=this;this.children.push(c);}}
+    after(el){this.parent.children.splice(this.parent.children.indexOf(this)+1,0,el);}
+  }
+  const hits=[]; const root=new Element('thread');
+  const ctx=vm.createContext({document:{getElementById:id=>id==='thread'?root:new Element(id),createElement:name=>new Element(name)},
+    URLSearchParams,URL:{createObjectURL:()=> 'blob:test'},AbortSignal,AbortController,
+    fetch:async(url,opts)=>{
+      if(url==='/api/status')return {ok:true,json:async()=>({capabilities:{archive:{},postgres:{}},web_routes:[]})};
+      hits.push([url,opts]);return {ok:true,blob:async()=>({})};
+    }});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../ballagent/ui/client.js'),'utf8'),ctx);
+  const body='**Measured** <img src=x> [1, 2]\n\n| Team | *n* |\n|---|---:|\n| <script> | 4 |\n\n- `method`\n- next\n\nEvidence:\n[2] real row';
+  const card=ctx.entry('Analysis',body);
+  ctx.analysisTables(card,{thread:'session',request:'turn',analysis_tables:['t2','t3'].map(ref=>({ref,citation:2,figure:{sha256:'same'}}))});
+  assert.deepEqual(card.answerBody.children.map(x=>x.name),['p','img','div','ul']);
+  assert.match(card.answerBody.textContent,/Measured <img src=x>/);
+  assert.equal(card.answerBody.children[2].children[0].name,'table');
+  assert.match(card.answerBody.textContent,/<script>/);
+  assert.equal(card.children[2].name,'details');assert.match(card.children[2].textContent,/real row/);
+  assert.equal(hits.length,1); assert.equal(hits[0][0],'/api/artifact?thread=session&request=turn&ref=t2&format=png');
+  assert.equal(hits[0][1].credentials,'same-origin');assert.equal(hits[0][1].redirect,'error');
+  const summary=ctx.showActivity(card,{completed_model_calls:{analytics:3},acquired_passages:0,assessments:1,
+    searches:1,index_hits:6,eligible_hits:0,provider_selected:0,originals_selected:0,
+    metrics:{latency_ms:241234,replans:1,sql_executions:1,python_executions:1,generation_recoveries:1,estimated_model_nano_usd:3500000,unpriced_sends:1}});
+  assert.match(summary.textContent,/6 index hits \(0 eligible\).*241.2 s.*1 generation recovery attempt.*\$0.00350 \+ 1 unpriced/);
+});
+
+test('local research inspector is collapsed, text only, and exports just this receipt',async()=>{
+  let blob,filename;
+  class Element {
+    children=[]; callbacks={}; text='';
+    constructor(name){this.name=name;}
+    append(...items){this.children.push(...items);}
+    set innerHTML(_){throw Error('unsafe HTML');}
+    set textContent(s){this.text=s;}
+    get textContent(){return this.text+this.children.map(x=>x.textContent).join('');}
+    addEventListener(k,v){this.callbacks[k]=v;}
+    click(){if(this.name==='a')filename=this.download;else this.callbacks.click();}
+  }
+  const ctx=vm.createContext({document:{getElementById:id=>new Element(id),createElement:name=>new Element(name)},
+    Blob,URL:{createObjectURL:b=>{blob=b;return 'blob:demo';},revokeObjectURL:()=>{}},setTimeout:f=>f(),AbortSignal,AbortController,
+    fetch:async url=>{assert.equal(url,'/api/status');return {ok:true,json:async()=>({capabilities:{archive:{},postgres:{}},web_routes:[]})};}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../ballagent/ui/client.js'),'utf8'),ctx);
+  const receipt={searches:[{query:'baseball',hits:1,eligible:0,index:'deepseek',candidates:[{rank:1,title:'<script>untrusted</script>',host:'site.example',exclusion:'no grant'}]}],
+    version:2,clock:'2026-12-14T00:00:00+00:00',periods:{o0:{period:'offseason',from:'2026-10-01',through:'2026-12-14'}},
+    counts:{fetch_selections:1,fetch_requests:0,fetch_bodies:0,publisher_retrievals:0,native_calls:0},
+    documents:[{document:2,representation:'Search page',returned_chars:780,retained_bytes:720,blocks:8,blocks_shown:[3,4]}],
+    decisions:[{model:'research',action:'inspect',documents:[2],window:2,matched_block:4,kept:[0]}],
+    reads:[],skipped:[],evidence:[{ref:'p0',document:2,paragraph:4,block_in_abstract:false,reviewed:true,reason:'document body required'}],
+    stops:[],terminal:{status:'unanswered',reason:'no_progress'}};
+  const card=new Element('article');const box=ctx.showActivity(card,{completed_model_calls:{},research_inspector:receipt,other:'private'});
+  const inspector=box.children.find(el=>el.name==='details');
+  assert.ok(!box.open && !inspector.open);assert.match(inspector.textContent,/Research inspector/);
+  assert.match(inspector.textContent,/<script>untrusted<\/script>/);assert.match(inspector.textContent,/excluded · no grant/);
+  assert.match(inspector.textContent,/1 selected · 0 sent · 0 bodies returned/);
+  assert.match(inspector.textContent,/offseason · 2026-10-01 through 2026-12-14/);
+  assert.match(inspector.textContent,/2\/8 blocks shown/);assert.match(inspector.textContent,/match at 4/);
+  assert.match(inspector.textContent,/full block not in abstract · document body required/);
+  inspector.children.find(el=>el.name==='button').click();
+  assert.equal(filename,'baseball-research.json');assert.deepEqual(JSON.parse(await blob.text()),receipt);
+});

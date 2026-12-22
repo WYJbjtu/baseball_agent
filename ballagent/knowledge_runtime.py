@@ -1,0 +1,354 @@
+"""Request-scoped Retrieval Service access. Knowledge owns ranking and immutable revisions.
+
+Context lookups do not allocate actions or publish evidence. Material retrieval
+uses the same authorized search but registers native passages before assessment.
+"""
+from functools import lru_cache
+from hashlib import sha256
+import json
+import os
+import re
+import sqlite3
+from urllib.parse import urlsplit
+from time import monotonic
+from . import knowledge as kb
+from .runtime import Passage
+
+
+def ready(run):
+    # Historical strict campaigns remain closed. The separate metered local
+    # campaign has no web or PG allocation and cannot select private RAG.
+    return (not run.strict_campaign or (run.rag_campaign is not None and not run.knowledge_local
+            and run.web_left==run.db_left==0)) and kb.available()
+
+def planner_wiki_allowed(run):
+    ctx=run.context
+    return ready(run) and not (ctx.local_material_excluded or ctx.publisher_scope is not None or run.required_publishers or ctx.verify_prior)
+
+
+def sources(run):
+    if run.knowledge_local:return None
+    from . import retrosheet
+    return ('editorial','contract') + (('retrosheet',) if retrosheet.available(run) else ())
+
+
+def constrain_request(run,question):
+    constrain_sources(run,kb.blocked(question),kb.collection_limit(question),kb.publisher_scope(question))
+
+
+def constrain_sources(run,excluded,collection,publisher_scope):
+    """Intersect request-wide local evidence constraints, including on continuation."""
+    ctx=run.context
+    ctx.local_material_excluded |= excluded or (collection is not None and ctx.required_collection not in (None,collection))
+    ctx.required_collection=ctx.required_collection or collection
+    if publisher_scope is not None:
+        ctx.publisher_scope=tuple(h for h in publisher_scope if ctx.publisher_scope is None or h in ctx.publisher_scope)
+
+
+def source_allowed(run,passage):
+    if passage.knowledge:
+        return ((run.knowledge_local or passage.knowledge['source'] in sources(run)) and
+                not run.required_publishers and not run.context.local_material_excluded and
+                run.context.required_collection in (None,passage.knowledge['collection']))
+    if run.context.required_collection:return False
+    selected=run.context.publisher_scope
+    # Preloaded/unattributed material cannot establish a source requirement.
+    if not passage.fetched_from:return selected is None and not run.required_publishers and not run.context.local_material_excluded
+    if passage not in run.prior_originals and run.document_for(passage) is None:return False
+    origin=urlsplit(passage.fetched_from);citation=urlsplit(passage.url)
+    if run.product_meter is not None:
+        from .source_http import PROVIDERS,document_rights
+        from . import retrosheet
+        if passage.fetched_from==retrosheet.SOURCE:
+            return (passage not in run.prior_originals and retrosheet.available(run) and citation.hostname==retrosheet.HOST
+                    and any(d.records and d.fetched_from==retrosheet.SOURCE and d.contains(passage) for d in run.documents.values()))
+        if passage.fetched_from in PROVIDERS:
+            from .web import provider_allowed
+            return passage not in run.prior_originals and provider_allowed(run,passage.url,passage.fetched_from)
+        if origin.hostname in run.web_closed or run.index_leads.get(passage.url,{}).get('restricted'):return False
+        rights=document_rights(origin.hostname,run)
+        if not rights['process'] or passage in run.prior_originals and not rights['conversation']:return False
+    return (origin.scheme==citation.scheme=='https' and origin.netloc==citation.netloc==origin.hostname
+            and (selected is None or origin.hostname in selected)
+            and (not run.required_publishers or origin.hostname in run.required_publishers))
+
+
+def literal_scope(text,meta,*,request_wide=False):
+    """Literal constraints on the user outcome, not a model-generated year or a similarity score."""
+    if kb.blocked(text):return False
+    bound=kb.day_bound(text);years=kb.season_literals(text,bound);dates=kb.date_hints(text);a=meta.get('scope',{})
+    if bound:
+        dates=set()
+        # Check the range on its own outcome, not an independent sibling.
+        if not request_wide and not kb.within_bound(a.get('date'),bound):return False
+    if 'invalid date' in dates:return False
+    if meta['years'] and years and not years.intersection(meta['years']):return False
+    if meta['years'] and dates and years=={int(d[:4]) for d in dates} and a.get('date') not in dates:return False
+    games=kb.literal_ids(kb.GAME_ID,text)
+    if games and a.get('game_pk') is not None and a['game_pk'] not in games:return False
+    ids=kb.literal_ids(kb.PLAYER_ID,text)
+    if ids and not ids.intersection(i for i,_ in meta['people']):return False
+    return True
+
+
+def scope_ok(text,meta):
+    # An explicit game binding needs an actual game key in this finding.
+    # Other outcomes of the request may independently need a general definition.
+    return (literal_scope(text,meta) and (not kb.GAME_ID.search(kb.query_form(text)) or meta.get('scope',{}).get('game_pk') is not None)
+            and kb.collection_limit(text) in (None,meta.get('collection')) and kb.predicate_ok(text,meta.get('scope',{})))
+
+
+def snapshot(row):
+    return Passage(row['title'],row['url'],0,row['text'],{'ref':row['ref'],'source':row['source'],'version':row['version'],
+                  'collection':row['collection'],'years':row['years'],'people':row['people'],
+                  **({'reviewed':row['reviewed']} if row.get('pack') else {}),
+                  'scope':{k:v for k,v in row['attributes'].items() if k in ('award','club','league','date','relation','game_pk','game_type','identity_reference','parents','derivation','champion','opponent','mvp','effective','clubs','position','retro_id','retro_game','round','game_number','played','score','salary')},
+                  'attribution':row['attributes'].get('credit','local record; not a publisher quotation')})
+
+def intact(body,*,active=False):
+    try:
+        if not kb.available():return False
+        ref=body['knowledge']['ref'];row=kb.Knowledge().inspect(ref.partition('@')[0] if active else ref)
+        return bool(row and snapshot(row).native()==body)
+    except (OSError,sqlite3.Error,ValueError,KeyError,TypeError,IndexError):return False
+
+_UNAVAILABLE=(OSError,ValueError,sqlite3.Error,ImportError,TypeError,KeyError,IndexError)
+
+
+def _search(store,run,q,k,**kw):
+    run.remaining()
+    diag={};rows=store.search(q,k=k,diagnostics=diag,allow_sources=sources(run),**kw)
+    return rows,diag
+
+
+@lru_cache(maxsize=1)
+def _research_index():
+    """Versioned project guidance, separate from the immutable evidence DB."""
+    from .knowledge_data import DATA
+    raw=(DATA/'research.json').read_bytes();guide=json.loads(raw)
+    rows=[]
+    for family in guide['families']:
+        # Rank the discovery vocabulary, not caveats like 'not a roster'.
+        words=' '.join(family[k] for k in ('name','use','terms','aliases'))
+        keys={t for t in kb.tokens(kb.query_form(words)) if len(t)>1}
+        # The knowledge tokenizer indexes English and Han bigrams. Preserve
+        # single-character, kana and Hangul aliases in a separate search field.
+        extra={kb.query_form(a) for a in family['aliases'].split() if not a.isascii()}
+        rows.append((keys,extra,{k:v for k,v in family.items() if k!='aliases'}))
+    return guide['edition']+':'+sha256(raw).hexdigest()[:12],guide['purpose'],rows
+
+
+def source_guide(text,run):
+    """Bounded search-side hints. No registration as pN, grant or site filter."""
+    if not run.product_meter or run.strict_campaign or run.rag_campaign or os.getenv('BASEBALL_KNOWLEDGE_ENABLED')=='0':return {}
+    version,purpose,rows=_research_index()
+    q=kb.query_form(text);terms={t for t in kb.tokens(q) if len(t)>1}
+    ranked=sorted(((len(keys & terms)+sum(a in q for a in extra)+4*(kb.query_form(family['name']) in q),family)
+                   for keys,extra,family in rows),key=lambda pair:-pair[0])
+    matches=[row for score,row in ranked if score][:3]
+    run.event('research_guidance',edition=version,families=[m['name'] for m in matches])
+    return {'edition':version,'purpose':purpose,'matches':matches,'other_families':[row['name'] for _,row in ranked if row not in matches]}
+
+
+def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=None):
+    """Non-material context. Product review/synthesis may consult methods, never new factual evidence."""
+    method_only=caller in ('judge','composer') and run.product_meter is not None and collection in ('metric','schema','domain')
+    if not method_only and caller not in ('planner','analytics','web_research','orchestrator'):raise ValueError('role needs registered evidence references')
+    if not ready(run):return []
+    start=monotonic();result=[];cached=False;reads=0;status='no_match';diag={}
+    try:
+        store=kb.Knowledge();st=store.path.stat();run.remaining()
+        key=(q,caller,collection,tuple(sorted((filters or {}).items())),sources(run),st.st_dev,st.st_ino,st.st_mtime_ns)
+        cache=run.context.guidance_refs
+        if key in cache:
+            cached=True;rows=[store.inspect(ref) for ref in cache[key]];reads=len(rows)
+            if any(r is None or sources(run) is not None and r['source'] not in sources(run) for r in rows):raise ValueError('context revision unavailable')
+        elif len(cache)>=16:
+            rows=[];status='context lookup limit'
+        else:
+            rows=[]
+            # Metrics and schema semantics help compile a query even when the
+            # objective also names a player. Other roles need task-related context.
+            groups=(collection,) if collection else ('metric','schema') if caller=='analytics' else (None,)
+            for group in groups:
+                mode='structured' if method_only or len(groups)>1 else 'hybrid'
+                terms=q
+                if group in ('metric','schema') and (method_only or caller=='analytics'):
+                    # An entity-bound measurement may use an entity-independent definition.
+                    terms=kb.GAME_ID.sub(' ',kb.PLAYER_ID.sub(' ',kb.query_form(q)))
+                found,diag=_search(store,run,terms,1 if len(groups)>1 else 2,collection=group,mode=mode,**(filters or {}));reads+=1
+                if method_only:found=[r for r in found if r['source'] in ('editorial','contract') and
+                                      (group!='domain' or r['id'].startswith('strategy:')) and
+                                      (not r['years'] or group=='schema' and kb.season_literals(q,None).intersection(r['years']))]
+                rows.extend(found);status=diag.get('status','no_match')
+            cache[key]=tuple(r['ref'] for r in rows)
+        for r in rows:
+            a=r['attributes'];result.append({'ref':r['ref'],'title':r['title'],'guidance':r['text'][:600],
+                'seasons':r['years'], **{k:a[k] for k in ('fields','formula','grain','population','denominator','limitation','calculable','credit') if k in a},
+                **({'source':r['source'],'people':r['people'][:6],'excerpt':len(r['text'])>600} if filters is not None else {})})
+        if result:status='context_candidates'
+    except _UNAVAILABLE:status='access_limited';result=[]
+    if diagnostics is not None:
+        diagnostics['status']=status
+        if not result and diag.get('reason'):diagnostics['reason']=diag['reason']
+    run.event('context_retrieval',caller=caller,purpose='context',refs=[v['ref'] for v in result],status=status,
+              reads=reads,cached=cached,ms_local=round((monotonic()-start)*1000))
+    return result
+
+
+def inspect_task(run,ref,caller,*,visual=False,offset=0):
+    """Resolve a request artifact, never an arbitrary corpus read at composition."""
+    if caller not in ('orchestrator','planner','analytics','web_research','judge','composer') or not re.fullmatch(r'[ptr]\d{1,3}',ref):return None
+    if caller=='composer' and (not run.assessment or ref not in run.assessment.refs and ref not in run.assessment.unreviewed):return None
+    if visual:
+        from . import artifacts, sandbox
+        from .role_settings import settings
+        t=run.tables.get(ref)
+        if (not run.product_meter or run.knowledge_local or not settings(caller).images or not t or
+                t.get('source')!='python' or t.get('local_only') or not t.get('png') or not t.get('inputs')):return None
+        # The only byte source is a sandbox raster on this request's native table.
+        # Recheck on import, not just when accepting the original sandbox result.
+        if any(k.startswith('t') and (k not in run.tables or run.tables[k].get('local_only')) for k in t['inputs']):return None
+        from .sql_tools import ToolError
+        try:png=sandbox.raster(t['png'])
+        except ToolError:return None
+        if png!=t['png']:return None
+        meta={'ref':ref,'inputs':t['inputs'],'artifact_digest':t['digest'],**artifacts.figure(t)}
+        run.event('reference_inspect',caller=caller,purpose='visual',**meta)
+        return meta,png
+    if ref.startswith('t'):
+        from .artifacts import preview
+        if ref not in run.tables:return None
+        run.event('reference_inspect',caller=caller,purpose='context',ref=ref,offset=offset)
+        tab=run.tables[ref];budget=3200 if caller=='planner' else 16000
+        if offset and not tab.get('local_only') and len(tab['rows'])==1 and any(isinstance(v,(list,dict)) for v in tab['rows'][0]):
+            return preview(ref,tab,nested_offset=offset,limit=1,method=True,budget=budget)
+        return preview(ref,tab,offset=offset,limit=12 if caller=='planner' else 64,method=True,budget=budget)
+    i=int(ref[1:]);store=run.passages if ref[0]=='p' else run.results
+    if i>=len(store):return None
+    row=store[i]
+    if ref[0]=='p':
+        from .source_http import PROVIDERS
+        if row.knowledge and (not ready(run) or sources(run) is not None and row.knowledge['source'] not in sources(run)):return None
+        if (caller=='planner' or row.fetched_from in PROVIDERS) and not source_allowed(run,row):return None
+    run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
+    return row.native()
+
+
+def planner_context(request, work, initial):
+    """Independent, request-local reads. Never register evidence or execute an analysis."""
+    from . import lab, sql_tools
+    run=work.run;ctx=run.context;reply={}
+    run.acquisition_time()
+    if spec:=request.wiki:
+        if not planner_wiki_allowed(run):
+            reply['wiki']='unavailable under current configuration or user source constraint'
+        else:
+            filters=spec.model_dump(exclude={'query','collection_quote','collection'},exclude_none=True)
+            if spec.collection and not ctx.required_collection:filters['prefer_collection']=spec.collection
+            diag={}
+            hits=hints(spec.query,run,'planner',collection=ctx.required_collection,filters=filters,diagnostics=diag)
+            reply['wiki']={'candidates_not_evidence':hits,**diag}
+    if source:=request.dataset:
+        years=request.years
+        if source=='parquet' and not years:
+            # As in the catalog, an unspecified year is only a sample. Don't
+            # assume all partitions expose the same logical columns.
+            years=((run.source_catalog or {}).get('archive',{}).get('listed_partition_years') or [])[-1:]
+        if source=='postgres' and (run.pg_inventory or {}).get('state')!='reader verified':
+            reply['dataset']='no verified PostgreSQL inventory'
+        else:
+            try:
+                columns=lab.logical_schema(source,years if source=='parquet' else [],work)
+                reply['dataset']={'source':source,'pitches':columns}
+                if source=='parquet':reply['dataset']['partition_intersection' if request.years else 'sample_only']=years
+                else:reply['dataset']['date_coverage']=run.pg_inventory.get('date_coverage')
+            except sql_tools.ToolError as exc:reply['dataset']=str(exc)
+            except _UNAVAILABLE:reply['dataset']='unable to read selected logical metadata'
+    if request.fields:
+        reply['definitions_not_availability']={k:sql_tools.CLUB_FIELDS.get(k) or sql_tools.FIELDS.get(k,['no project definition'])[0] for k in request.fields}
+    if request.artifacts:
+        reply['artifacts_untrusted']={ref:inspect_task(run,ref,'planner',offset=offset) or 'unknown or unavailable'
+                                      for ref,offset in request.artifacts.items()}
+    if request.assessments:
+        reply['assessments_not_evidence']={ref:run.task.inspect_assessment(ref) or 'unknown' for ref in request.assessments}
+    if request.conversation:
+        earlier=initial.get('earlier_turn',{}) if ctx.focus_question else {}
+        # Only the selected, validated projection; never a transcript, other thread,
+        # discovery hypothesis or an old web body. Tables/passages have current IDs.
+        reply['selected_conversation']={k:earlier[k] for k in ('question','retained_subject','cited_subject','observations') if k in earlier}
+    run.event('planner_retrieval',kinds=list(reply),refs=list(request.artifacts),assessments=request.assessments)
+    return reply
+
+
+def visual_selection(run,caller,refs):
+    """Auto-preview only new, relevant plots. Explicit inspection may revisit one."""
+    from .role_settings import settings
+    if not run.product_meter or not (slots:=settings(caller).images):return []
+    seen={item['ref'] for e in run.events if e['event']=='model_send' and e['role']==caller for item in e.get('images',[])}
+    return [ref for ref in reversed(run.tables) if ref in refs and ref not in seen and
+            run.tables[ref].get('png') and not run.tables[ref].get('local_only') and
+            'retained_from' not in run.tables[ref].get('version',{})][:slots]
+
+
+def inspection(run,caller,requests):
+    """One additional bounded page/visual view; cannot acquire or admit evidence."""
+    pages=[];visuals=[]
+    for ref,offset in requests.items():
+        page=inspect_task(run,ref,caller,offset=offset)
+        if not page or page.get('access'):continue
+        pages.append(page)
+        if page.get('figure'):visuals.append(ref)
+    return {'requested_pages':pages,'visual_refs':visuals,'inspection_complete':True}
+
+
+def gather(spec,run,question,subject=None,*,caller='planner',refs_out=None):
+    if not ready(run):return 'local knowledge not configured'
+    constrain_request(run,question)
+    if run.required_publishers or run.context.local_material_excluded:return 'local material cannot satisfy requested source scope'
+    obligations=[r.quote for r in run.task.requirements if not r.kinds or 'p' in r.kinds] or [question]
+    if all(run.task.temporal_for(part) & {'current_state','unresolved'} for part in obligations):
+        return 'local material cannot establish the requested time scope'
+    if subject is not None and spec.entity not in (None,subject['player_id']):return 'requested entity conflicts with measured branch'
+    if caller not in ('planner','web_research','orchestrator'):raise ValueError('material acquisition requires an assigned investigation')
+    # The quote may name a preference. Only a positive directive in the full
+    # user request (above), not a substring supplied by the role, installs a lock.
+    if spec.collection_quote and (not spec.collection or spec.collection_quote not in question or kb.named_collection(spec.collection_quote)!=spec.collection):
+        return 'unanchored collection restriction'
+    run.acquire();start=monotonic();diag={};kw=spec.model_dump(exclude={'query','collection','collection_quote'},exclude_none=True)
+    if run.context.required_collection:kw['collection']=run.context.required_collection
+    elif spec.collection:kw['prefer_collection']=spec.collection
+    if subject is not None:kw['entity']=subject['player_id']
+    try:
+        years=kb.season_literals(spec.query,kb.day_bound(spec.query))
+        store=kb.Knowledge();rows,diag=_search(store,run,spec.query,min(8,max(3,2*len(years))),**kw)
+        # Lexical fit is not an entailment test. The existing Judge may inspect
+        # a bounded lead's *actual* text, including for a novel paraphrase.
+        for lead in diag.get('leads',[]):
+            if len(rows)>=3:break
+            if lead['reason'].startswith('matched identifiers only') or (not rows and lead['reason'].startswith('undated record')):
+                row=store.inspect(lead['ref'])
+                if row and (sources(run) is None or row['source'] in sources(run)):rows.append(row|{'match':'related_lead'})
+    except _UNAVAILABLE:rows=[];diag.update(status='access_limited',reason='knowledge lookup unavailable or invalid scope')
+    # Cross-season comparisons can use more of the existing turn allowance.
+    budget=8-sum(p.knowledge is not None for p in run.passages)
+    candidates=[snapshot(r) for r in rows]
+    from .awareness import eligible
+    qualified=[p for p in candidates if source_allowed(run,p) and literal_scope(question,p.knowledge,request_wide=True) and any(scope_ok(part,p.knowledge) and (not run.task.temporal_for(part) or eligible(run,part,p)) for part in obligations) and scope_ok(spec.query,p.knowledge)]
+    if candidates and not qualified:diag['reason']='record outside requested evidence scope'
+    added=[];match={r['ref']:r['match'] for r in rows}
+    for p in qualified:
+        if p not in run.passages:
+            if budget<=0:continue
+            budget-=1
+        run.retain([p]);added.append(p)
+    selected={f'p{run.passages.index(p)}':match[p.knowledge['ref']] for p in added}
+    if refs_out is not None:refs_out.extend(selected)
+    run.context.retrieval_fit.update(selected)
+    for p in added:run.context.corpus_editions.setdefault(p.knowledge['ref'],diag['corpus_fingerprint'])
+    if qualified and not added:diag['reason']='knowledge passage capacity reached'
+    run.event('knowledge_retrieval',caller=caller,purpose='evidence',corpus_fingerprint=diag.get('corpus_fingerprint'),status=diag.get('status','no_match'),matches=selected,
+              refs=[p.knowledge['ref'] for p in added],passages=list(selected),subject=(subject or {}).get('player_id'),
+              query_hash=sha256(spec.query.encode()).hexdigest(),filters=kw,
+              leads=[v['ref'] for v in diag.get('leads',[])],paths=diag.get('paths',{}),ms_local=round((monotonic()-start)*1000),reason=diag['reason'])
+    return None if added else diag['reason']

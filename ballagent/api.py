@@ -1,0 +1,373 @@
+"""Operator-only, single-process loopback API. No client-supplied evidence or history."""
+import asyncio
+import json
+import sys
+import re
+from collections import deque
+from contextlib import asynccontextmanager, suppress
+from importlib.resources import files
+import os
+import secrets
+from time import monotonic
+from threading import Event
+from urllib.parse import urlsplit
+
+from pydantic import Field, ValidationError
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from . import archive, awareness, delivery, pg, product, telemetry
+from .domain import Ranking, Scope, Strict
+from .runtime import Run, Stop
+from .stores import ConversationStore
+
+HOST = '127.0.0.1:8765'
+SECURITY = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+            'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}
+
+
+class Message(Strict):
+    question: str = Field(min_length=1,max_length=2400)
+    thread: str | None = Field(default=None,min_length=32,max_length=32,pattern=r'^[A-Za-z0-9_-]+$')
+
+
+class FinishRequest(Strict):
+    thread: str = Field(min_length=32,max_length=32,pattern=r'^[A-Za-z0-9_-]+$')
+    request: str = Field(min_length=32,max_length=32,pattern=r'^[0-9a-f]+$')
+
+
+def local(request):
+    origins=request.headers.getlist('origin')
+    return (request.client and request.client.host=='127.0.0.1' and request.headers.getlist('host')==[HOST]
+            and (origins==['http://'+HOST] or not origins and request.method in ('GET','HEAD'))
+            and request.headers.getlist('sec-fetch-site') in ([],['same-origin'],['none']))
+
+
+def response(data, status=200):
+    return JSONResponse(data,status_code=status,headers=SECURITY)
+
+
+def activity(run):
+    """Summarize completed work only. Never expose private prompts or a worker trace."""
+    roles={}
+    for event in run.events:
+        if event['event']=='model_usage':
+            role=event['role']; roles[role]=roles.get(role,0)+1
+    wire=[{'host':e['provider'],'stage':e['stage'],'status':e['status']} for e in run.events if e['event']=='web_status']
+    rounds=sum(e['event']=='research_round' for e in run.events)
+    tables=[{k:e[k] for k in ('ref','source','rows','inputs','figure','local_only') if k in e} for e in run.events if e['event']=='analysis_result']
+    provider=sum(e.get('artifact_type')=='provider excerpt' for e in run.events)
+    # Fixed fields only: no diagnostics, private methods, queries or model messages.
+    trace=[]
+    for e in run.events:
+        if e['event'] not in ('analytics_tool','analysis_result','model_send','model_usage','model_completion','generation_recovery',
+                              'model_end','web_end','research_tool','tool_request','assistance_delegated','phase_deadline',
+                              'acquisition_stop','assessment','composition'):continue
+        item={k:e[k] for k in ('ms','event','role','tool','ref','operation','stage','latency_ms','model','input_tokens','output_tokens',
+                               'reasoning_tokens','cache_hit_tokens','finish_reason','reasoning_only','mode','caller','target') if k in e}
+        if e['event']=='model_send' and e.get('images'):item['figures']=[v['ref'] for v in e['images']]
+        trace.append(item)
+    metrics={}
+    if run.limits and run.limits.profile=='local' and trace:
+        metrics=telemetry.summary(run)
+        metrics.pop('model_sends')  # details in the private ledger; public trace below
+    from .research_inspector import project
+    inspector=project(run)
+    return {'completed_model_calls':roles,**({'research_inspector':inspector} if inspector else {}),**({'metrics':metrics} if metrics else {}),**({'trace':trace} if trace and run.product_meter else {}), **({'research_rounds':rounds} if rounds else {}),
+            **({'analytical_results':tables,'figures_generated':sum(bool(t.get('figure')) for t in tables),
+                'tables_delivered':len((run.memory or {}).get('analytical_focus',{}).get('tables',[]))} if tables else {}),
+            **({'provider_excerpts':provider} if provider else {}),
+            'observed_rows':sum(e['event']=='result' for e in run.events),
+            'acquired_passages':sum(e['event']=='artifact' and e.get('ref','').startswith('p') for e in run.events),
+            'assessments':sum(e['event']=='assessment' for e in run.events),
+            **({'searches':sum(e['event']=='candidates' for e in run.events),
+                'originals_selected':sum(e['event']=='document_selected' and not e['cached'] for e in run.events),
+                'provider_selected':sum(e['event']=='provider_selected' for e in run.events),
+                'fetch_requests':sum(e['event']=='web_send' and e['stage']=='provider_fetch' for e in run.events),
+                'provider_bodies':sum(e['event']=='document_available' and e['representation'] in ('DeepSeek Search content','DeepSeek Search page content','DeepSeek Fetch Markdown') for e in run.events),
+                'index_hits':sum(e['hits'] for e in run.events if e['event']=='discovery_filter'),
+                'eligible_hits':sum(e['eligible'] for e in run.events if e['event']=='discovery_filter'),
+                'source_http':wire} if wire or any(e['event']=='native_search' for e in run.events) else {})}
+
+
+def citations(run, text):
+    # Native printed evidence; conversation retention need not keep every cited document.
+    links = []
+    for p in run.answer_links or (run.memory or {}).get('citations',[]):
+        url = p['url']
+        parsed = urlsplit(url)
+        if parsed.scheme=='https' and parsed.netloc==parsed.hostname and url in text:
+            link = {'title':p['title'],'url':url,'local_record':p.get('local_record',bool(p.get('knowledge')))}
+            if p.get('provider'):link['provider']=p['provider']
+            if link not in links: links.append(link)
+    return links
+
+
+def desk_request(req):
+    # This marker is public, not a secret. A foreign browser origin cannot send it
+    # without a successful CORS preflight. We implement no CORS grants.
+    return local(req) and req.headers.getlist('x-baseball-desk')==['1']
+
+
+def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_addresses=False, preview=False):
+    # All access below is on one event loop; only isolated delivery is sent to a thread.
+    threads = ConversationStore(); busy = set(); launches = deque()
+    active = {}  # (HttpOnly owner, thread, request) -> finish signal, never a history API
+
+    limits = limits or product.Limits.configured()
+
+    def configured():
+        return not preview and not archive_only and bool(os.getenv('DEEPSEEK_API_KEY'))
+
+    def client_usage(accounting):
+        if not accounting or limits.profile=='local':return accounting
+        # Anonymous demo visitors need their turn's usage, not a shared ledger
+        # or the timing/disposition of someone else's model request.
+        if not accounting.get('turn'):return {'turn':None}
+        return {k:accounting[k] for k in ('turn','tool_calls','research_tools') if k in accounting}
+
+    async def product_status(req):
+        if not desk_request(req):return response({'error':'same-origin loopback desk required'},403)
+        try:
+            accounting = await asyncio.to_thread(product.status,limits) if configured() else None
+            run=limits.run() if configured() else Run()
+            run.web_closed.update(delivery._refused_sources.copy());run.last_pg=delivery._last_pg
+            catalog=await asyncio.to_thread(awareness.catalog,run,archive.archive_root(),accounting=accounting,operator_pg=pg_inventory if limits.profile=='local' else None)
+            if 'shared_knowledge' not in catalog:catalog['shared_knowledge']=await asyncio.to_thread(awareness.processor_coverage)
+            routes=catalog.get('web',{}).get('routes',[])
+            if limits.profile=='cloud':
+                catalog.pop('llm',None)
+                catalog['postgres']={'state':'available' if (pg_inventory or {}).get('state')=='reader verified' else 'not verified'}
+                if 'web' in catalog:catalog['web']={k:catalog['web'][k] for k in ('index','publisher_origins','wiki','crossref')}
+            return response({'model_configured':configured(), 'accounting':client_usage(accounting), 'web_routes':routes,'capabilities':catalog,
+                             'knowledge':catalog.get('shared_knowledge',{}).get('state')=='readable',
+                             **({'active_requests':len(busy)} if limits.profile=='local' else {})})
+        except (OSError,Stop):
+            return response({'error':'product accounting unavailable'},503)
+
+    async def artifact(req):
+        if not desk_request(req):return response({'error':'same-origin loopback desk required'},403)
+        params=req.query_params;key=(req.cookies.get('desk_session',''),params.get('thread',''))
+        ref=params.get('ref','')
+        t=threads.artifact(key,params.get('request'),ref);off=params.get('offset','0')
+        if not t or t.get('local_only'):return response({'error':'artifact unavailable'},404)
+        if not re.fullmatch(r'[0-9]{1,4}',off):return response({'error':'invalid offset'},422)
+        if params.get('format')=='png':
+            if not t.get('png'):return response({'error':'no figure in artifact'},404)
+            import base64
+            return Response(base64.b64decode(t['png']),media_type='image/png',headers=SECURITY)
+        start=int(off)
+        from .artifacts import figure
+        return response({k:t[k] for k in ('columns','source','years','inputs','code','version','digest')}|
+                        ({'figure':figure(t)} if t.get('png') else {})|
+                        {'ref':ref,'offset':start,'total_rows':len(t['rows']),'rows':t['rows'][start:start+100]}|
+                        ({'executed':t['executed']} if limits.profile=='local' else {}))
+
+    async def command(req: Request):
+        if not desk_request(req):return response({'error':'same-origin loopback desk required'},403)
+        if req.headers.get('content-type','').split(';')[0].lower()!='application/json':
+            return response({'error':'JSON required'},415)
+        length=req.headers.get('content-length','')
+        if not length.isascii() or not length.isdecimal() or len(length)>4 or not 1<=int(length)<=4096:
+            return response({'error':'expected 1 to 4096 bytes'},413)
+        try:
+            async with asyncio.timeout(3):
+                raw=bytearray()
+                async for part in req.stream():
+                    if len(raw)+len(part)>int(length):
+                        return response({'error':'body too large'},413)
+                    raw.extend(part)
+            if len(raw)!=int(length):
+                return response({'error':'incomplete body'},400)
+            if req.url.path=='/api/finish':
+                target=FinishRequest.model_validate_json(raw)
+                signal=active.get((req.cookies.get('desk_session',''),target.thread,target.request))
+                if signal is None:return response({'error':'active turn not found'},404)
+                signal.set()
+                return response({'finishing':True},202)
+            if req.url.path=='/api/ask':
+                message=Message.model_validate_json(raw); question=message.question; thread=message.thread
+                if not question.strip() or not question.isprintable() or len(question.encode())>2400:
+                    raise ValueError
+            else:
+                question=(Ranking if req.url.path=='/api/rank' else Scope).model_validate_json(raw); thread=None
+        except (ValidationError,ValueError,TimeoutError):
+            return response({'error':'invalid or incomplete request'},422)
+        if isinstance(question,str) and not configured():
+            return response({'error':'Live model unavailable on this desk. Use an exact lookup or view recorded sessions.'},503)
+        now=monotonic()
+        threads.expire(busy)
+        cookie=req.cookies.get('desk_session','')
+        owner=cookie if re.fullmatch('[A-Za-z0-9_-]{43}',cookie) else secrets.token_urlsafe(32)
+        if (owner,thread) in busy:
+            return response({'error':'another turn is running in this thread'},409)
+        if thread and (owner,thread) not in threads.expiry:
+            return response({'error':'thread expired; start a new conversation'},404)
+        while launches and launches[0] <= now-3600:
+            launches.popleft()
+        if len(busy)>=limits.concurrency or (limits.starts_per_hour and len(launches)>=limits.starts_per_hour):
+            return response({'error':'local request limit reached; try later'},429)
+        previous=threads.get((owner,thread)) if thread else None
+        thread=thread or secrets.token_urlsafe(24);key=(owner,thread)
+        if limits.starts_per_hour:launches.append(now)
+        busy.add(key)
+        run=limits.run() if isinstance(question,str) else Run()
+        cancel=Event();options={}
+        streaming=isinstance(question,str) and req.headers.get('accept')=='application/x-ndjson'
+        if streaming:
+            loop=asyncio.get_running_loop();updates=asyncio.Queue(maxsize=32)
+            def enqueue(value):
+                # Drafts are replaceable snapshots. A slow reader cannot stall
+                # the killable worker or build an unbounded buffer of tokens.
+                if updates.full():updates.get_nowait()
+                updates.put_nowait(value)
+            signal=active[(*key,run.id)]=Event()
+            options={'finish_now':signal,'progress':lambda value:loop.call_soon_threadsafe(enqueue,value)}
+        job=asyncio.create_task(asyncio.to_thread(delivery.deliver,question,run,previous=previous,cancel=cancel,**options))
+
+        def cleanup():
+            active.pop((*key,run.id),None)
+            if job.done():busy.discard(key)
+            else:
+                cancel.set()
+                job.add_done_callback(lambda _:busy.discard(key))
+
+        def identify(result):
+            if isinstance(question,str) and owner!=cookie:
+                result.set_cookie('desk_session',owner,httponly=True,samesite='strict',path='/api')
+            return result
+
+        async def terminal_response():
+            try:
+                text=job.result()
+                usage=await asyncio.to_thread(product.status,limits,run.id) if isinstance(question,str) else None
+            except Stop:
+                return response({'error':'product accounting unavailable'},503)
+            except (OSError,RuntimeError):
+                return response({'error':'request worker unavailable'},503)
+            if run.diagnostics:
+                # Operator-only stream, no API for logs, prompts, cookies or threads.
+                for event in run.events:print(json.dumps(event,ensure_ascii=False),file=sys.stderr)
+            if isinstance(question,str):
+                usage['tool_calls'] = sum(e['event']=='tool_charge' for e in run.events)
+                threads.commit(key,question,run)
+            terminal=next((e for e in reversed(run.events) if e['event']=='objective_terminal'),{})
+            focus=(run.memory or {}).get('analytical_focus',{})
+            handles=[{k:v[k] for k in ('ref','total_rows','source','figure','citation') if k in v} for v in focus.get('tables',[]) if v['ref'] in run.memory['native_tables']]
+            result=response({'answer':text,'analysis_tables':handles,'citations':citations(run,text),'observations':run.published,'thread':thread if isinstance(question,str) else None,'request':run.id,
+                             'activity':activity(run),'usage':client_usage(usage),'disposition':terminal.get('status'),'stop_reason':terminal.get('reason')})
+            return result
+
+        if streaming:
+            job.add_done_callback(lambda _:enqueue(None))
+            async def stream():
+                yield json.dumps({'type':'start','thread':thread,'request':run.id})+'\n'
+                while True:
+                    try:item=await asyncio.wait_for(updates.get(),5)
+                    except TimeoutError:
+                        yield '\n'  # keepalive, not a progress claim
+                        continue
+                    if item is None:break
+                    yield json.dumps(item,ensure_ascii=False,separators=(',',':'))+'\n'
+                active.pop((*key,run.id),None)
+                result=await terminal_response()
+                yield b'{"type":"terminal","result":'+result.body+b'}\n'
+
+            class LiveResponse(StreamingResponse):
+                async def __call__(self,scope,receive,send):
+                    try:await super().__call__(scope,receive,send)
+                    finally:cleanup()  # even on disconnect while sending headers
+
+            return identify(LiveResponse(stream(),media_type='application/x-ndjson',headers=SECURITY))
+
+        try:
+            while not job.done():
+                await asyncio.wait({job},timeout=.25)
+                if not job.done() and await req.is_disconnected():return response({'error':'request cancelled'},499)
+            return identify(await terminal_response())
+        finally:cleanup()
+
+    # Explicit public resources only; never mount the project or the local data root.
+    assets={'/':('index.html','text/html'),'/gallery':('index.html','text/html'),
+            '/examples':('examples.html','text/html'),'/style.css':('style.css','text/css'),
+            '/assets/affiliations.json':('wiki_assets/affiliations.json','application/json'),
+            '/assets/identities.json':('wiki_assets/players.json','application/json')}
+    for name in ('client','visuals','boards','gallery','desk'):
+        assets['/'+name+'.js']=(name+'.js','text/javascript')
+    for name in ('players.json','parks.json','season-clubs.json','fixtures.json','templates.json','park.svg','ball.svg'):
+        assets['/assets/'+name]=('assets/'+name,'image/svg+xml' if name.endswith('.svg') else 'application/json')
+    for name in ('newsreader-latin-standard-normal','newsreader-latin-standard-italic',
+                 'source-sans-3-latin-wght-normal','barlow-condensed-latin-600-normal'):
+        font='assets/fonts/'+name+'.woff2'
+        assets['/'+font]=(font,'font/woff2')
+
+    async def asset(req):
+        if not local(req):
+            return response({'error':'loopback only'},403)
+        if 'portrait' in req.path_params:
+            portrait=req.path_params['portrait']
+            if not re.fullmatch(r'[0-9a-f]{64}\.webp',portrait):return response({'error':'missing portrait'},404)
+            name,mime='assets/portraits/'+portrait,'image/webp'
+        else:
+            name,mime=assets[req.url.path]
+        root=files('ballagent')
+        resource=(root if name.startswith('wiki_assets/') else root.joinpath('ui')).joinpath(name)
+        try:content=resource.read_bytes()
+        except FileNotFoundError:return response({'error':'missing asset'},404)
+        if name=='index.html':
+            gallery=preview or req.url.path=='/gallery'
+            content=content.replace(b'{{page}}',b'gallery' if gallery else b'desk').replace(b'{{home}}',b'/gallery' if preview else b'/')
+            if gallery:content=content.replace(b'<script defer src="/desk.js">',b'<script defer src="/gallery.js">')
+            content=content.replace(b'{{ask_state}}', b'' if configured() else b'disabled').replace(b'{{model_status}}',
+                b'Live model configured (DeepSeek). Ready for your question.' if configured() else
+                b'Live questions unavailable on this desk. Exact archive measurements remain available.')
+        return Response(content,media_type=mime,headers=SECURITY)
+    @asynccontextmanager
+    async def lifespan(app):
+        async def renew():
+            from .addresses import prepare
+            while True:
+                await asyncio.sleep(300)
+                await asyncio.to_thread(prepare,delivery._refused_sources)
+        task=asyncio.create_task(renew()) if maintain_addresses else None
+        try:yield
+        finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):await task
+
+    routes=[*(Route(path,asset) for path in assets),Route('/assets/portraits/{portrait}',asset)]
+    if not preview:
+        routes.extend([Route('/api/status',product_status),Route('/api/artifact',artifact), Route('/api/ask',command,methods=['POST']),Route('/api/finish',command,methods=['POST']),Route('/api/lookup',command,methods=['POST']),Route('/api/rank',command,methods=['POST'])])
+    app = Starlette(lifespan=lifespan,routes=routes)
+    app.router.redirect_slashes = False
+    return app
+
+
+def serve(*, archive_only=False, gallery=False):
+    import uvicorn
+    import sqlite3
+    if gallery:
+        # Pure, offline fixture server: no provider, policy, ledger or DB startup.
+        uvicorn.run(create_app(preview=True,limits=product.Limits()),host='127.0.0.1',port=8765,
+                    workers=1,access_log=False,proxy_headers=False)
+        return
+    try:
+        product.credentials(archive_only=archive_only)
+        limits = product.Limits.configured()
+        product.configure_sources(archive_only=archive_only)
+        pg_inventory=pg.inventory()
+        print('PostgreSQL:',pg_inventory['state'],flush=True)
+        delivery._last_pg={'state':pg_inventory['state'],'utc':pg_inventory['observed_at']}
+        if archive_only and awareness.archive_inventory(archive.archive_root())['state'] != 'listed':
+            raise Stop('set BASEBALL_ARCHIVE to the absolute trusted directory of season partitions')
+        if not archive_only:
+            product.status(limits)  # verify accounting before opening the listener; no provider probe
+    except Stop as exc:
+        raise SystemExit(str(exc)) from None
+    except (OSError,ValueError,sqlite3.Error,KeyError,TypeError):
+        raise SystemExit('Cannot open private product configuration or read the local knowledge edition. See README.') from None
+    uvicorn.run(create_app(limits=limits,archive_only=archive_only,pg_inventory=pg_inventory,maintain_addresses=not archive_only),host='127.0.0.1',port=8765,workers=1,access_log=False,proxy_headers=False,
+                limit_concurrency=12,timeout_keep_alive=3,h11_max_incomplete_event_size=8192)

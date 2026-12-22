@@ -1,0 +1,301 @@
+from dataclasses import dataclass
+from datetime import date
+from typing import Annotated, Literal, get_args
+import unicodedata
+import re
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, frozen=True, allow_inf_nan=False)
+
+
+def normal(name: str) -> str:
+    return ' '.join(''.join(c for c in unicodedata.normalize('NFKD', name.casefold())
+                            if not unicodedata.combining(c)).split())
+
+
+def mentioned(name,text):
+    target=normal(name);haystack=normal(text)
+    if re.search('[a-z]',target) and not re.search(r'[\u3400-\u9fff]',target):
+        haystack=re.sub(r'[\u3400-\u9fff]', ' ',haystack)  # script boundary, not part of an adjacent Latin name
+    return re.search(r'(?<!\w)' + re.escape(target) + r'(?!\w)',haystack) is not None
+
+
+class SeasonFilters(Strict):
+    year: int = Field(ge=1876, le=2100)
+    competition: Literal['regular', 'postseason']
+    batter_side: Literal['L','R'] | None = None
+    pitcher_hand: Literal['L','R'] | None = None
+    start: str | None = None
+    end: str | None = None
+    pitch: Literal['FF','FT','SI','FC','SL','ST','SV','CU','KC','CS','CH','FS','FO','SC','KN','EP','FA'] | None = None
+
+    @model_validator(mode='after')
+    def check_dates(self):
+        for raw in (self.start, self.end):
+            if raw is not None:
+                d = date.fromisoformat(raw)
+                if d.year != self.year or raw != d.isoformat():
+                    raise ValueError('dates must be YYYY-MM-DD within season')
+        if self.start and self.end and self.end < self.start:
+            raise ValueError('end before start')
+        return self
+
+
+class Lookup(SeasonFilters):
+    player: str | None = Field(min_length=2, max_length=70)
+    role: Literal['pitcher','batter'] = 'pitcher'
+    metric: Literal['pitch_rows','pitch_speed','pitch_spin','exit_velocity','singles','doubles','triples','home_runs','walks','strikeouts','hits']
+
+    @field_validator('player')
+    @classmethod
+    def name_only(cls, v):
+        if v is None:return None
+        if len(v.strip()) < 2 or not all(c.isalpha() or c in " .-'’" for c in v) or not any(c.isalpha() for c in v):
+            raise ValueError('expected a player name')
+        return v.strip()
+
+
+class Scope(Lookup):
+    player: str = Field(min_length=2, max_length=70)
+
+
+# Source column, human label, units. A measurement's denominator is non-null records.
+MEASURES = {'pitch_speed': ('release_speed', 'mean pitch speed', 'mph'),
+            'pitch_spin': ('release_spin_rate', 'mean spin rate', 'rpm'),
+            'exit_velocity': ('launch_speed', 'mean measured exit velocity', 'mph')}
+EVENTS = {'singles': ('single',), 'doubles': ('double',), 'triples': ('triple',),
+          'home_runs': ('home_run',), 'walks': ('walk','intent_walk'),
+          'strikeouts': ('strikeout','strikeout_double_play'), 'hits': ('single','double','triple','home_run')}
+
+
+def filters(s: Scope) -> dict:
+    return {key: val for key, val in [('pitch_type',s.pitch),('stand',s.batter_side),('p_throws',s.pitcher_hand)] if val is not None}
+
+COMPETITIONS = {'regular': ('R',), 'postseason': ('F','D','L','W')}
+
+
+@dataclass(frozen=True)
+class Observation:
+    scope: Scope
+    player_id: int
+    source: str
+    value: float | int
+    samples: int
+    ranking: dict | None = None  # archive population, threshold and tie semantics on this row
+
+    breakdown: tuple[dict,...] = ()  # measured cells within this player's exact scope
+
+    def native(self) -> dict:
+        return {'scope': self.scope.model_dump(), 'player_id': self.player_id, 'source': self.source,
+                'value': self.value, 'samples': self.samples, **({'ranking':self.ranking} if self.ranking else {}),
+                **({'breakdown':list(self.breakdown)} if self.breakdown else {})}
+
+
+@dataclass(frozen=True)
+class Missing:
+    scope: Scope
+    reason: str
+
+    def native(self) -> dict:
+        return {'scope': self.scope.model_dump(), 'missing': self.reason}
+
+
+Result = Observation | Missing
+
+
+Handle = Annotated[str, Field(pattern=r'^[a-z][a-z0-9_]{0,19}$')]
+Part = Annotated[str, Field(min_length=1, max_length=2400)]  # may quote the full bounded request
+
+
+class Job(Lookup):
+    key: Handle | None = None
+
+
+class Pick(Strict):
+    # Integers refer ONLY to existing rN. Strings refer to immutable named jobs.
+    operands: tuple[int | Handle, int | Handle]
+    direction: Literal['higher','lower']
+
+
+class BranchCheck(Strict):
+    direction: Literal['higher','lower'] | None  # null if the pair doesn't support this branch
+
+
+class Ranking(Strict):
+    scope: Lookup
+    minimum: int = Field(ge=1,le=1500000)
+    direction: Literal['highest','lowest']
+    limit: int = Field(ge=1,le=5)
+
+    @model_validator(mode='after')
+    def pitcher_population(self):
+        if self.scope.role!='pitcher' or self.scope.player is not None or self.scope.metric not in MEASURES:
+            raise ValueError('archive pitcher measurement population required')
+        return self
+
+
+TemporalBasis = Literal['historical','timeless','current_state','current_utc_year','previous_year','latest_archive','latest_entity_season','unresolved']
+
+
+class Need(Strict):
+    temporal: TemporalBasis | None = None
+    quote: Part  # verbatim user-facing outcome, not an action description
+    evidence: Literal['finding','measurement','document','original','both'] = 'finding'
+    relation: Literal['difference','selection','citations'] | None = None  # derived outcome, not the independent evidence/operand list
+
+
+Collection = Literal['metric','schema','history','player','domain','team','league','park','source','membership']
+
+
+class KnowledgeQuery(Strict):
+    query: Annotated[str,Field(min_length=1,max_length=320)]
+    collection: Collection | None = None
+    collection_quote: Annotated[str,Field(min_length=1,max_length=320)] | None = None  # verbatim explicit request-wide restriction; otherwise collection is a preference
+    year: Annotated[int,Field(ge=1800,le=2100)] | None = None
+    as_of: str | None = Field(default=None,pattern=r'^\d{4}-\d{2}-\d{2}$')
+    entity: Annotated[int,Field(gt=0)] | None = None
+    club: Annotated[str,Field(pattern=r'^[A-Z]{2,3}$')] | None = None  # tagged Wiki club, not an inferred roster
+
+
+class Acquisitions(Strict):
+    research_first: bool = False  # the statistical objective depends on a discovered fact
+    strategy: Literal['read','page_content','official_record','new_source','new_entity','change_scope','structured'] | None = None
+    knowledge: KnowledgeQuery | None = None  # acquired local evidence, distinct from planning hints
+    no_alternative: bool = False  # proposal only; runtime still checks ready work
+    analysis: Part | Literal[True] | None = None
+    research: Part | Literal[True] | None = None  # true delegates original request, not raw search terms
+    publishers: list[Annotated[str,Field(max_length=200)]] = Field(default_factory=list,max_length=12)
+    after_pick: bool = False  # bind the local investigation to the actual selected row
+    rank: Ranking | None = None
+    lookups: list[Job] = Field(default_factory=list,max_length=4)
+    pick: Pick | None = None
+    search: str | None = Field(default=None,max_length=160)
+    source: Literal['web','wiki','crossref','nps'] | None = None
+    read: int | None = Field(default=None,ge=0,lt=144)
+    focus: str | None = Field(default=None,max_length=2400)  # optional local passage selection
+    revisit: bool = False
+
+    @field_validator('analysis','research',mode='before')
+    @classmethod
+    def internal_assignment(cls,value):
+        # Overlong internal prose is unnecessary: use the authoritative request.
+        # Do not truncate scope or relax the separate actual tool parameters.
+        if value is False:return None  # explicit non-delegation is the same as omission
+        return True if isinstance(value,str) and len(value)>2400 else value
+
+    @field_validator('lookups',mode='before')
+    @classmethod
+    def typed_lookups(cls,items):
+        if isinstance(items,list):return [v.model_dump() if isinstance(v,Lookup) else v for v in items]
+        return items
+
+
+def optional_collection(value):
+    # Coverage labels aren't necessarily collection enums. A bad search preference
+    # needn't discard a valid assignment. Never relax an anchored source lock.
+    if isinstance(value,dict) and not value.get('collection_quote') and isinstance(value.get('collection'),str) and value['collection'] not in get_args(Collection):
+        return {k:v for k,v in value.items() if k!='collection'}
+    return value
+
+
+class PlanningContext(Strict):
+    """A focused, read-only request. No tool programs, URLs or cross-request IDs."""
+    wiki: KnowledgeQuery | None = None
+    dataset: Literal['parquet','postgres'] | None = None
+    years: list[Annotated[int,Field(ge=1876,le=2100)]] = Field(default_factory=list,max_length=12)
+    fields: list[Annotated[str,Field(pattern=r'^[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)
+    artifacts: dict[Annotated[str,Field(pattern=r'^[ptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
+    assessments: list[Annotated[str,Field(pattern=r'^[aoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
+    conversation: bool = False
+    _preference=field_validator('wiki',mode='before')(optional_collection)
+
+
+class Assignment(Acquisitions):
+    # Current assignment only; these are never user requirements or evidence.
+    approach: str | None = Field(default=None,max_length=320)
+    _preference=field_validator('knowledge',mode='before')(optional_collection)
+
+    @field_validator('approach',mode='before')
+    @classmethod
+    def short_label(cls,value):
+        # Internal plan label only. Never shorten a user's objective or an acquisition.
+        return value[:319]+'…' if isinstance(value,str) and len(value)>320 else value
+
+
+class Strategy(Assignment):
+    retrieve: PlanningContext | None = None
+
+
+class Plan(Acquisitions):
+    requirements: list[Need] = Field(default_factory=list,max_length=8)
+    outcome_ids: list[Annotated[int,Field(ge=0,lt=12)]] = Field(default_factory=list,max_length=8)
+    outcomes: list[Part] = Field(default_factory=list,max_length=8)
+
+
+class CitedSubject(Strict):
+    name: Annotated[str,Field(min_length=2,max_length=70)]
+    passage: Annotated[int,Field(ge=0,lt=100)]
+
+
+FindingLabel = Annotated[str,Field(min_length=1,max_length=600)]
+OutcomeRef = Annotated[str,Field(pattern=r'^o(?:[0-9]|1[0-5])$')]
+
+
+Inspection = dict[Annotated[str,Field(pattern=r'^t[0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
+
+
+class AssessmentNote(Strict):
+    outcome: OutcomeRef
+    ref: Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')] | None = None
+    status: Literal['supported','incomplete','incorrect','irrelevant','provisional']
+    summary: Annotated[str,Field(min_length=1,max_length=300)]
+
+
+class TableReview(Strict):
+    notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
+    inspect: Inspection = Field(default_factory=dict,max_length=2)
+    repair: str | None = Field(default=None,max_length=480)  # concrete missing computation, not a new user requirement
+    temporal: dict[OutcomeRef,TemporalBasis] = Field(default_factory=dict,max_length=16)
+    referent: CitedSubject | None = None
+    disputed: list[int] = Field(default_factory=list,max_length=4)
+    findings: dict[OutcomeRef,Annotated[list[Annotated[str,Field(pattern=r'^[pt]\d{1,3}$')]],Field(max_length=128)]] = Field(max_length=16)
+    partial: list[OutcomeRef] = Field(default_factory=list,max_length=16)
+    withdraw: list[OutcomeRef] = Field(default_factory=list,max_length=16)
+    context_only: list[Annotated[int,Field(ge=0,lt=16)]] = Field(default_factory=list,max_length=16)
+
+
+class Verdict(Strict):
+    partial: list[OutcomeRef] = Field(default_factory=list,max_length=16)
+    temporal: dict[Part,TemporalBasis] = Field(default_factory=dict,max_length=16)
+    context_only: list[Annotated[int,Field(ge=0,lt=16)]] = Field(default_factory=list,max_length=16)  # proposed labels that are instructions/context, not due facts
+    referent: CitedSubject | None = None  # only a unique passage-established subject of this request
+    # One assessment per requested part. Empty pointers mean that part is missing.
+    withdraw: list[OutcomeRef] = Field(default_factory=list,max_length=16)  # deliberately revise prior support, not an omitted finding
+    findings: dict[FindingLabel,Annotated[list[Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')]],Field(max_length=128)]] = Field(max_length=16)
+    source_coverage: dict[OutcomeRef,Annotated[list[OutcomeRef],Field(min_length=1,max_length=16)]] = Field(default_factory=dict,max_length=16)
+    group_only: list[OutcomeRef] = Field(default_factory=list,max_length=16)  # breakdown, not an extreme
+    relation_outcome: Annotated[int,Field(ge=0,lt=16)] | None = None  # oN requiring the reported difference/selection
+    difference: list[int] | None = Field(default_factory=list, max_length=2)
+    select: Literal['higher','lower'] | None = None
+    verified_pick: bool = False
+    independent_extras: list[int] = Field(default_factory=list,max_length=4)
+    disputed: list[int] = Field(default_factory=list,max_length=4)
+
+    @field_validator('difference',mode='wrap')
+    @classmethod
+    def independent_operands(cls,value,validate):
+        # Invalid comparison pointers cannot license arithmetic or invalidate independent rows.
+        if value is None:
+            return []
+        try:
+            return validate(value)
+        except ValidationError:
+            return None
+
+
+class ProductVerdict(Verdict):
+    notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
+    repair: str | None = Field(default=None,max_length=480)

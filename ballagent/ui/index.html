@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baseball Agent · Research desk</title>
+<link rel="icon" href="/assets/ball.svg"><link rel="stylesheet" href="/style.css">
+<script defer src="/boards.js"></script><script defer src="/visuals.js"></script>
+<script defer src="/client.js"></script><script defer src="/desk.js"></script>
+</head>
+<body data-page="{{page}}">
+<header class="mast"><div class="wrap">
+ <a class="brand" href="{{home}}"><img src="/assets/ball.svg" width="37" height="37" alt="">Baseball Agent</a>
+ <nav aria-label="Main">
+  <a href="{{home}}" id="home">Research desk</a>
+  <a href="/gallery#parks" id="atlas">Ballpark atlas</a>
+  <a href="/gallery#players" id="library">Visual library</a>
+ </nav>
+ <button type="button" id="new" class="outline desk-only"><span aria-hidden="true">＋</span> New conversation</button>
+ <span class="gallery-only kicker">Local preview</span>
+</div></header>
+<main class="wrap" id="desk">
+ <aside id="notebook"><div class="kicker">In this conversation</div>
+  <nav id="turns" aria-label="Jump to a question"></nav><button type="button" class="subtle" id="latest">↓ Latest answer</button>
+ </aside>
+ <div class="column">
+  <section id="welcome">
+   <div><div class="kicker rule">Research desk</div>
+    <h1>Ask about <em>baseball.</em></h1>
+    <p>Compare players, break down a pitch, or revisit a season. Ask a follow-up to dig deeper.</p></div>
+   <img src="/assets/park.svg" width="600" height="256" alt="">
+  </section>
+  <section id="thread" aria-label="Conversation" aria-live="polite"></section>
+  <section id="live" hidden aria-label="Work in progress">
+   <div class="running kicker"><img src="/assets/ball.svg" alt="" width="21" height="21"> Research in progress</div>
+   <h2 id="stage" role="status"></h2><details id="steps"><summary>Earlier steps</summary><ol id="trail"></ol></details>
+   <div id="samples"></div><p id="draft" dir="auto"></p>
+  </section>
+  <div id="dock">
+   <form id="ask">
+    <div id="editor">
+     <label for="question" class="sr">Your question or follow-up</label>
+     <textarea id="question" dir="auto" rows="2" maxlength="2400" required placeholder="What would you like to know?"></textarea>
+     <div class="actions">
+      <button id="open-lookup" type="button" class="subtle"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M3 4h18v16H3zM3 9h18M9 4v16M3 14h18m-6-5v11"/></svg>Exact lookup</button>
+      <span class="shortcut" id="hint">Ctrl + Enter</span>
+      <button id="send" {{ask_state}} type="submit">Send question <span aria-hidden="true">↑</span></button>
+     </div>
+    </div>
+    <div id="controls"><span id="working">Preparing your answer…</span>
+     <button id="cancel" type="button" class="subtle" disabled>Cancel</button>
+     <button id="finish" type="button" disabled title="Stop new work, check completed results and write the answer">Finish now</button>
+    </div>
+   </form>
+   <div class="meta"><p id="status" role="status" aria-live="polite"></p>
+    <button type="button" class="subtle" id="sources"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/></svg>Sources &amp; usage</button>
+   </div>
+  </div>
+  <section id="ideas" aria-label="Question ideas">
+   <div class="kicker rule">From the notebook</div>
+   <button type="button"><span>Pitching</span><strong>How did Max Fried and Blake Snell use their fastballs in 2022?</strong></button>
+   <button type="button"><span>Strategy</span><strong>Why play the infield in with a runner on third?</strong></button>
+   <button type="button"><span>History</span><strong>Who started the deciding game of the 2023 World Series for Texas?</strong></button>
+  </section>
+  <footer>Archive counts aren’t official totals. Linked records aren’t live visits. <a href="/examples" rel="noopener" target="_blank">Research examples ↗</a></footer>
+ </div>
+</main>
+<main class="wrap" id="gallery" hidden>
+ <div class="section-head"><div class="kicker rule">Visual library &nbsp; / &nbsp; no model calls</div>
+ <h1 id="section-title"></h1><p id="section-caption"></p></div>
+ <nav id="sections" aria-label="Gallery sections"><a href="#players">Players</a><a href="#parks">Ballparks</a><a href="#boards">Tactics &amp; pitches</a><a href="#report">Research answer</a><a href="#states">Live states</a></nav>
+ <div id="exhibit" aria-live="polite"></div>
+</main>
+<dialog id="inventory"><form method="dialog"><button class="close" aria-label="Close">×</button></form><div class="kicker">Research desk</div><h2>Sources &amp; usage</h2>
+ <p id="connection">{{model_status}}</p><small id="resources"></small><p id="capabilities"></p>
+ <button id="connect" type="button">Refresh source status</button>
+</dialog>
+<dialog id="exact"><form method="dialog"><button class="close" aria-label="Close">×</button></form><div class="kicker">Local archive &nbsp; / &nbsp; no model calls</div><h2>Exact lookup</h2><p>Measure a pitch in the regular season. This won’t change conversation memory.</p>
+ <form id="lookup"><div class="fields"><label>Pitcher<input id="player" value="Logan Webb" maxlength="70" required></label><label>Season<input id="year" type="number" min="1876" max="2100" value="2022" required></label>
+ <label>Metric<select id="metric"><option value="pitch_speed">Mean speed (mph)</option><option value="pitch_spin">Mean spin (rpm)</option></select></label><label>Pitch code<input id="pitch" value="SI" maxlength="2" placeholder="All pitches"></label></div><button id="measure">Measure</button></form>
+</dialog>
+</body></html>

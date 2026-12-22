@@ -1,0 +1,11 @@
+{
+  "asOf": "2026-12-22",
+  "description": "Supplementary editorial affiliations for examples, not roster rights or a club filter. Check Wiki first.",
+  "players": {
+    "605483": {"seasons":[["SD",2022,2022]],"url":"https://www.mlb.com/player/blake-snell-605483"},
+    "608331": {"seasons":[["ATL",2022,2022]],"url":"https://www.mlb.com/player/max-fried-608331"},
+    "657277": {"seasons":[["SF",2022,2022]],"url":"https://www.mlb.com/player/logan-webb-657277"},
+    "668881": {"seasons":[["CIN",2022,2022]],"url":"https://www.mlb.com/player/hunter-greene-668881"},
+    "675911": {"seasons":[["ATL",2022,2022]],"url":"https://www.mlb.com/player/spencer-strider-675911"}
+  }
+}
