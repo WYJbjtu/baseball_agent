@@ -174,8 +174,25 @@ globalThis.Scorebook=(()=>{
     const viewport=el('div','trend-scroll');viewport.append(plot);
     fig.append(viewport,el('div','attribution',`${first.period} · ${[...new Set(data.map(d=>d.source))].join(', ')}`));return fig;
   }
-  function locations(data,display){
-    const heat=display==='heat',zone=data[0].zone;
+  function axes(art,heat,personal){
+    // Label the reference box, not the outer edges of the density window.
+    const {left,bottom,width,height}=catalog.templates.zone;
+    const x0=heat?left:left-width/2,y0=heat?bottom:bottom+height/3;
+    art.setAttribute('viewBox',heat?'48 27 355 364':'-61 5 557 480');
+    const ticks=Boards.svg('g',{'font-size':heat?15:19,'font-weight':650,fill:'#142d47'});
+    const tick=(x,y,text,anchor)=>ticks.append(Boards.svg('text',{x,y,'text-anchor':anchor},text));
+    for(let i=0;i<3;i++){
+      const x=left+i*width/2,y=bottom-i*height/2;
+      ticks.append(Boards.svg('path',{d:`M${x} ${y0}v6M${x0} ${y}h-6`,stroke:'#142d47','stroke-width':2}));
+      tick(x,y0+25,['−8.5','0','+8.5'][i],'middle');
+      tick(x0-10,y+6,personal?`${50*i}%`:String(1.5+i),'end');
+    }
+    tick(left+width/2,y0+49,'plate_x (in) →','middle');
+    tick(x0-10,bottom-height-18,personal?'↑ z (%)':'↑ z (ft)','end');
+    art.append(ticks);
+  }
+  function locations(data,spec){
+    const display=spec.display,heat=display==='heat',zone=data[0].zone;
     requireValue(data.length<=6 && ['heat','density','scatter'].includes(display) && ['fixed','personal'].includes(zone));
     const cells=d=>heat?d.cells:d.density, sum=a=>a.reduce((s,n)=>s+n,0);
     for(const d of data){
@@ -183,15 +200,19 @@ globalThis.Scorebook=(()=>{
         d.inside===sum(d.cells) && d.window===sum(d.density) && short(d.label,640));
     }
     // Normalize to ALL located pitches per group, never to its nine cells.
-    const max=Math.max(...data.flatMap(d=>cells(d).map(n=>n/d.located)));
+    const peak=Math.max(...data.flatMap(d=>cells(d).map(n=>n/d.located)));
+    const max=spec.sharedMax??peak;
+    requireValue(Number.isFinite(max) && max>=peak && max<=1);
     const fig=el('figure','locations'),pair=el('div','pair');
     const name={heat:'Zone grid',density:'Location density',scatter:'Binned scatter'}[display];
     const frame=zone==='fixed'?'Fixed reference · 1.5–3.5 ft high':'Personalized · each pitch’s recorded bottom to top';
-    fig.append(el('div','kicker',`${name}  /  Measured centers · catcher’s view`),el('h3','',frame));
+    const page=spec.pages?` · ${spec.page}/${spec.pages}`:'';
+    fig.append(el('div','kicker',`${name}${page}  /  Measured centers · catcher’s view`),el('h3','',frame));
     for(const d of data){
       const panel=el('section'), title=el('h4','',d.label);
       const spec={v:1,view:'zone',mode:'measured',title:d.label};
       const art=Boards.draw(spec,catalog.templates,null,[{type:'heat',layout:display,ink:'brick',cells:cells(d),total:d.located,max}]);
+      axes(art,heat,zone==='personal');
       const stats=el('div','zone-stats');
       stats.append(el('b','',number(100*d.inside/d.located,1)+'% in zone'),` · ${number(d.inside)} of ${number(d.located)} located`);
       const details=el('details'), summary=el('summary','',`${number(d.n)} pitches · ${d.source}`);
@@ -203,9 +224,12 @@ globalThis.Scorebook=(()=>{
         (heat?'':` · ${number(d.located-d.window)} beyond plot`)),details);pair.append(panel);
     }
     const symbol=display==='scatter'?'Circle area':'Shading';
+    const planes=new Set(data.map(d=>d.plane));
+    const plane=planes.has('mixed') || planes.size>1?'Mixed crossing planes: front through 2025, middle since 2026. ':
+      planes.has('middle')?'Middle of plate. ':planes.has('front')?'Front of plate. ':'';
     const caption=el('figcaption','attribution',`${symbol} · ${heat?'cell':'bin'} share of each group’s located pitches, common scale 0–${number(100*max,2)}%. `+
       (heat?'Counts and shares. ':'12 × 9 bins, one sixth of zone width and height. Not individual dots. ')+
-      'Plate crossing, x increases right, z up · 17 in across, left and bottom edges included, right and top excluded. Not calls or flight paths.');
+      plane+'x increases right, z up · 17 in across, left and bottom edges included, right and top excluded. Not calls or flight paths.');
     fig.append(pair,caption);return fig;
   }
   function board(spec,artifacts){
@@ -220,6 +244,15 @@ globalThis.Scorebook=(()=>{
     const status={illustrative:'Illustration · not tracking data',measured:'Measured locations · schematic base',schematic:'Schematic · not surveyed'};
     caption.append(el('div','kicker',status[spec.mode]),el('h3','',spec.title));
     if(spec.text)caption.append(el('p','',spec.text));
+    if(spec.view==='field' && spec.mode==='illustrative' && spec.focus){
+      const key=[];
+      if(spec.marks.some(m=>m.type==='runner'))key.push('□ Runner');
+      if(spec.marks.some(m=>m.type==='marker'))key.push('● Fielder');
+      if(spec.marks.some(m=>m.action==='run'))key.push('Dashed → run');
+      if(spec.marks.some(m=>m.action==='move'))key.push('Dotted › move');
+      if(spec.marks.some(m=>m.action==='throw'))key.push('Solid → throw');
+      if(key.length)caption.append(el('small','',key.join(' · ')));
+    }
     if(spec.legend){
       requireValue(Array.isArray(spec.legend) && spec.legend.length<=10);
       const key=el('ul','legend');
@@ -255,7 +288,7 @@ globalThis.Scorebook=(()=>{
       if(spec.kind==='park')return profile(spec);
       requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=10);
       const data=spec.refs.map(ref=>{requireValue(typeof ref==='string' && Object.hasOwn(artifacts,ref));return artifacts[ref];});
-      if(spec.kind==='locations')return locations(data,spec.display);
+      if(spec.kind==='locations')return locations(data,spec);
       if(spec.kind==='mix')return mix(data[0]);
       if(spec.kind==='trend')return trend(data,spec.metric);
       requireValue(spec.kind==='players');
@@ -269,32 +302,54 @@ globalThis.Scorebook=(()=>{
     await load();
     const data=observations.map(observation),refs=Object.keys(data);
     const players=render({v:1,kind:'players',refs,compact:refs.length>2},data);
-    if(players.className!=='unavailable')slot.append(players);
+    if(players.className!=='unavailable'){
+      slot.append(players);card.onVisual?.('players',refs.length);portraits(card,players);
+    }else card.onVisual?.('players',0,'renderer rejected observations');
     for(const ref of refs){
       if(data[ref].breakdown?.length>1){
         const chart=render({v:1,kind:'mix',refs:[ref]},data);
-        if(chart.className!=='unavailable')slot.append(chart);
+        if(chart.className!=='unavailable'){slot.append(chart);card.onVisual?.('mix',1);}
       }
+    }
+  }
+  function portraits(card,view){
+    if(!card.onVisual)return;
+    for(const box of view.querySelectorAll('.portrait')){
+      const img=box.querySelector('img');
+      if(!img)card.onVisual('portrait',0,'no matched photo · silhouette');
+      else img.addEventListener('error',()=>card.onVisual('portrait',0,'image failed · silhouette'));
     }
   }
   async function place(card,data){
     const plan=data.presentation;
-    if(plan?.v!==1 || plan.request!==data.request || !Array.isArray(plan.items))return;
+    if(plan?.v!==1 || plan.request!==data.request || !Array.isArray(plan.items)){
+      card.onVisual?.('plan',0,'stale or invalid presentation');return;
+    }
     const body=card.answerBody,blocks=body.classList.contains('analysis')?[...body.children]:[body];
     if(!blocks.length || !plan.items.length)return;
     await load();
     const slots=new Map();
     for(const item of plan.items.slice(0,6)){
+      let kind='component';
       try{
+        const spec=item.spec;
+        kind=spec.kind==='board'?spec.view:spec.kind==='locations'?spec.display:spec.kind;
+        if((spec.kind==='board' || spec.kind==='locations' || spec.kind==='park') && !catalog.templates?.zone ||
+           (spec.kind==='park' || spec.venue!=null) && !catalog.parks?.parks){
+          card.onVisual?.(kind,0,'drawing catalog unavailable');continue;
+        }
         const records=Object.fromEntries(Object.entries(item.records).map(([k,r])=>[k,r.observation?observation(r.observation):r]));
         const view=render(item.spec,records);
-        if(view.className==='unavailable')continue;
+        if(view.className==='unavailable'){card.onVisual?.(kind,0,'renderer rejected component');continue;}
         const anchor=blocks[item.after-1] || blocks.at(-1);
         if(!slots.has(anchor)){
           const slot=el('div','native');anchor.after(slot);slots.set(anchor,slot);
         }
         slots.get(anchor).append(view);
-      }catch{ /* independent, optional enhancements */ }
+        const refs=['players','locations'].includes(spec.kind)?spec.refs:null;
+        card.onVisual?.(kind,refs?.length??1,null,refs);
+        if(spec.kind==='players')portraits(card,view);
+      }catch{card.onVisual?.(kind,0,'invalid binding or placement');}
     }
   }
   return {render,attach,place,load,el,read,observation,resolvePortrait};

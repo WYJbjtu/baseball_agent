@@ -256,6 +256,38 @@ def comparisons(tables):
     return aids
 
 
+def location_view(tab, view, budget):
+    """Fit named groups rather than paging across 108-element positional arrays."""
+    if not view.get('spatial'):
+        return view
+    from .spatial import summaries
+    named = summaries(tab)
+    if not named:
+        return view
+    result = {k:v for k,v in view.items() if k not in ('rows','structured_sample','next_offset',
+              'full_table_summary','extrema_rows','projection_omitted','row_too_wide')}
+    result['location_summary'] = []
+    room = budget-size(result)-32
+    for group in named[:36]:
+        room -= size(group)+1
+        if room < 0:
+            break
+        result['location_summary'].append(group)
+    visible = len(result['location_summary'])
+    result['complete'] = visible == len(named)
+    if not result['complete']:
+        result['next_offset'] = visible
+    elif visible == 2 and all(g['located'] for g in named):
+        # Keep the operands attached to their own populations even if the
+        # question names the two groups in reverse database order.
+        a,b = sorted(named, key=lambda g: g['inside_pct_of_located'], reverse=True)
+        gap = a['inside_pct_of_located'] - b['inside_pct_of_located']
+        check = dict(higher=a['label'] if gap else None, lower=b['label'] if gap else None, gap_pp=gap)
+        if size(result)+size(check)+32 <= budget:
+            result['inside_share_comparison'] = check
+    return result if size(result) <= budget else view
+
+
 def review_views(tables,budget,focus=()):
     """One inventory, methods once, exact small outputs and bounded samples.
 
@@ -281,6 +313,10 @@ def review_views(tables,budget,focus=()):
         t=tables[ref];old=views[ref]
         if t.get('local_only'):continue
         primary=ref in focus or not focus and ref not in parents
+        if old.get('spatial'):
+            page=location_view(t,old,size(old)+min(room,18000 if primary else 4000))
+            views[ref]=page;room-=size(page)-size(old)
+            continue
         cap=min(room,3600 if primary else 800)
         if cap<150:continue
         page=preview(ref,t,limit=10 if primary else 2,budget=cap)

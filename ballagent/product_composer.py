@@ -35,20 +35,16 @@ def context(question, run, grounded):
     selected={k:t for k,t in run.tables.items() if k in citations and (k in material.refs or k in material.unreviewed) and not t.get('local_only')}
     budget=settings('composer').context_bytes
     tables=artifacts.evidence_views(selected,budget*55//100,method=False)
-    for v in tables:
+    remaining=budget*55//100-artifacts.size(tables)
+    for i,v in enumerate(tables):
         v['citation']=citations[v['ref']]
         tab=selected[v['ref']]
         if 'retained_from' in tab.get('version',{}):v['prior_turn']=True
         if samples:=tab.get('version',{}).get('samples'):
             v['verified_counts_by_measure']=samples
-        if tab.get('version',{}).get('spatial'):
-            from .spatial import summaries
-            # Positional 108-bin arrays obscure the denominator in prose. Keep
-            # them in the inspectable native result, not the synthesis preview.
-            if named:=summaries(tab):
-                v['location_summary']=named[:len(v['rows'])]
-                for key in ('rows','extrema_rows','full_table_summary'):
-                    v.pop(key,None)
+        if v.get('spatial'):
+            tables[i]=artifacts.location_view(tab,v,remaining+artifacts.size(v))
+            remaining+=artifacts.size(v)-artifacts.size(tables[i])
     data={'question':question,'prior_user_scope':run.context.focus_question,'resumed_user_requests':run.task.originals,
           'utc':run.requested_at.isoformat(),'assessment':[(r.quote,r.status,r.refs,r.reason) for r in run.task.requirements],
           'unresolved':material.gaps,'basis_lines':[i+1 for i in material.basis_lines] if grounded else [],
@@ -143,7 +139,7 @@ Use numeric_checks for signed differences and ranks (zero-based row groups, ties
     provisional=bool(material.unreviewed and run.task.terminal!='native_measurement')
     if material.unreviewed:
         prompt+=' Native numbers are real execution outputs, not independent approval of scope or method. Check the code against the question. State exactly what was counted; omit unreliable or off-scope conclusions and never claim review. Do not treat literal annotations or conclusions as observations.'
-        if provisional:prompt+=' Explicitly label each native_not_semantically_reviewed result provisional. Report only defensible descriptive values for those refs; not a verified conclusion, eligibility or winner. Preserve any separately assessed findings.'
+        if provisional:prompt+=' Provisional references cannot be selected for visual components. Explicitly label each native_not_semantically_reviewed result provisional. Report only defensible descriptive values for those refs; not a verified conclusion, eligibility or winner. Preserve any separately assessed findings.'
         else:prompt+=' For a simple lookup prefer one sentence with the requested value, sample size, units and scope. No extra table, min/max, or speculative interpretation.'
     if run.discoveries or run.context.focus_question:
         prompt+=' Use resolved_time_windows and the UTC request date, never an older season as current. Only describe dates the text supports. A native search snippet is not a page read; Search page content and Fetch Markdown may be incomplete and neither is an independent visit. Treat selected_user_scope as context, not evidence. Keep verified historical facts, current facts, plausible interpretations and unverified fan allegations distinct. Do not assign personal culpability from a team association.'
@@ -167,11 +163,19 @@ If the latest question asks what slang means, give the likely referent (name the
             guide,catalog=presentation.suggestions(run)
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             guide,catalog='',{}
+            run.event('visual_skipped',reason='presentation catalog unavailable')
+        options=[s['ref']+' '+s['kind'] for s in catalog.get('compatible_selectors',[])]
+        options.extend(ref+' players' for ref in catalog.get('published',{}))
+        options.extend(v['ref']+' PNG' for v in (run.memory or {}).get('analytical_focus',{}).get('tables',[])
+                       if v.get('figure') and v['ref'] in run.memory.get('native_tables',{}))
+        if catalog.get('park_editions'):options.append('park')
+        if guide and not material.private_lines:options.append('board')
+        run.event('visual_options', options=options)
         prompt+=guide
         if data.get('analysis_tables'):
             prompt+=' For AVG and other measurements with verified_counts_by_measure, n must be one of its listed count columns; empty means omit measured n. Overall row counts can exceed measured n.'
         if any('location_summary' in v for v in data.get('analysis_tables',[])):
-            prompt+=' Use location_summary as authoritative. If a locations graphic helps, place it directly after the main takeaway with after:1. Use inside, outside and their supplied percentages of located; check direction and modal_zone_cells by group. Do not restate the grid in another table or confuse density window with zone. Cite the native result.'
+            prompt+=' Bind every number to its exact location_summary label, not question order. Follow inside_share_comparison for direction and gap_pp. stand = batter side; p_throws = pitcher hand. If a filter narrows the requested scope, identify that limitation. Statcast MLB crossing plane: front through 2025, middle from 2026; note breaks in comparability. For a requested comparison use kind locations after the relevant insight. Use inside, outside and their supplied percentages of located; check direction and modal_zone_cells by group. A heat grid shows ONLY the nine in-zone cells; only density and binned scatter show the wider window. Do not duplicate grids with tables. Cite the native result.'
         # Don't crowd evidence out of a small configured context.
         if artifacts.size(data)+artifacts.size(catalog)+2048<settings('composer').context_bytes:
             data['presentation_options_not_evidence']=catalog
@@ -209,9 +213,11 @@ If the latest question asks what slang means, give the likely referent (name the
             if suffix and not run.finishing():
                 try:
                     run.presentation=presentation.compile_views(run,suffix,question,offset=int(provisional))
-                except Exception as exc:
+                except Exception:
                     # No control payload, error text or source excerpts go on the wire.
-                    run.event('visual_skipped',reason=type(exc).__name__)
+                    run.event('visual_skipped',reason='visual compiler unavailable')
+            elif run.finishing():
+                run.event('visual_skipped',reason='visual editing disabled by Finish Now')
             run.event('composition',characters=len(text),answer_sha256=sha256(text.encode()).hexdigest(),
                       changed=text!=body,citations=data['basis_lines'],
                       inline_citations=sorted({int(n) for group in re.findall(r'\[([0-9, ]+)\]',text)

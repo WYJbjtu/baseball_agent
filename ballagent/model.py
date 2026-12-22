@@ -286,7 +286,13 @@ async def complete(role, instructions, data, schema, run: Run):
                     from .presentation import split
                     # A cut-off optional graphic must not cost a complete article.
                     body,suffix=split(content)
-                    if body.strip() and body!=content:content,reason=body,'stop'
+                    if body.strip() and body!=content:
+                        # Keep preceding complete selectors; never parse a cut line as prose.
+                        complete=suffix.rstrip()
+                        if not complete.endswith('}'):complete=complete.rpartition('\n')[0].rstrip()
+                        content=body+('\n:::visuals\n'+complete if complete else '')
+                        reason='stop'
+                        run.event('visual_skipped',reason='visual suffix reached output limit')
                 if product and (reason=='length' or reasoning_only):
                     blank=content is None or isinstance(content,str) and not content.strip()
                     structured=isinstance(content,str) and re.match(r'\s*(?:```json\s*)?[{\[]',content) and not re.search(r'"(?:refusal|denied|error)"\s*:',content)

@@ -411,7 +411,7 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     if source!='artifacts':
         if notes:=method_notes(tree):scope_info['population_checks']=notes
         if pairs:=ratio_columns(tree):scope_info['ratio_columns']=pairs
-        if not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
+        if not spatial_meta and not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
     # Carry a prepared directory identity only for an unambiguous, single-relation
     # positive filter. Don't infer the subject of joins, ORs, subqueries or awards.
     if (isinstance(tree,exp.Select) and len(list(tree.find_all(exp.Select)))==1
@@ -427,6 +427,10 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             if isinstance(term,exp.EQ) and isinstance(term.this,exp.Column) and term.this.name in ('pitcher','batter') and term.expression.is_int:
                 pid=int(term.expression.this);names={v['name'] for group in run.entity_candidates.values() for v in group if v['mlbam']==pid} or {k for k,v in work.prior_ids.items() if v==pid}
                 if len(names)==1:scope_info.setdefault('subjects',[]).append({'role':term.this.name,'name':next(iter(names)),'mlbam':pid})
+                elif pid in known_ids and pid > 0:
+                    # An explicit scoped ID can label a card, but is not a
+                    # resolved identity for the next conversational turn.
+                    scope_info.setdefault('display_ids',{})[term.this.name]=pid
     for n in tree.walk():
         if isinstance(n,(exp.EQ,exp.In,exp.Like,exp.ILike)) and isinstance(n.this,exp.Column) and n.this.name.lower()=='player_name' and any(isinstance(v,exp.Literal) for v in [n.expression,*n.expressions]):
             raise ToolError('resolve_entity first, then filter on the stable pitcher or batter MLBAM ID; player_name is only a label')

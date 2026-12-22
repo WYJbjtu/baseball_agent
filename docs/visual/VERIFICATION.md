@@ -2,6 +2,8 @@
 
 **2026-12-22 UTC.** This is a capability check, not a new model benchmark or a claim that every phrasing yields a diagram. [How selections work](PRESENTATION.md) · [Chart definitions](SPATIAL.md) · [Portrait census](PORTRAITS.md) · [Credits](../../ATTRIBUTION.md).
 
+This page describes the earlier release at `5f94ba6`. See the [follow-up review](DELIVERY.md) for guarded **live PostgreSQL** checks, comparison pagination, tactical framing, inspector changes and current limitations. The older images and offline test counts below are historical, not new runs.
+
 ## What ran
 
 Chromium 153 drove the real loopback desk at **1,340 and 390 CSS pixels**. Ordinary natural-language questions went through the normal Send control, NDJSON stream, configured model roles and terminal renderer, **not** the gallery, exact lookup, a mocked worker or preselected layouts. The local seasonal Wiki and operator-held 2015–23 Parquet archive were available. PostgreSQL, live web acquisition and chat-native research were disabled for this check. Planner and Web Research retained the local Pro allocation; Orchestrator, Analytics, Judge and Composer retained Flash. No new provider or role. Model calls use the normal accounting policy.

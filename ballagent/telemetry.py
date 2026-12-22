@@ -77,7 +77,10 @@ def summary(run):
             for k in ('input_tokens','output_tokens','reasoning_tokens','cache_hit_tokens','latency_ms',
                       'finish_reason','final_characters','reasoning_only'):
                 if k in e:sends[-1][k]=e[k]
-        elif kind=='objective_terminal':status,reason=e['status'],e['reason']
+        elif kind=='objective_terminal':
+            from .visual_delivery import terminal
+            result=terminal(run)
+            status,reason=result['status'],result['reason']
         elif kind=='final' and e.get('reason') in ('cancelled','deadline','worker_error','worker_unavailable'):
             reason=e['reason']
     for send in sends:

@@ -61,6 +61,14 @@ class Prompts:
     def build(self,role,data,schema):
         # No accumulated agent messages. Reject over-cap inputs rather than truncating
         # a required filter, body passage or attribution silently at a token boundary.
+        if self.run.product_meter and role in ('orchestrator','planner'):
+            data={**data,'presentation_capabilities_not_evidence':{
+                'composer_only':'Built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup or analysis needed to illustrate. Not evidence for factual claims.',
+                'native_tables':'Player cards, season trends, pitch usage bars, plate grids/density/binned scatter (execute_sql zone). Custom plots: Analytics Python.'}}
+        if self.run.product_meter and role in ('planner','analytics','judge','composer'):
+            from .visual_delivery import requested
+            if needs:=requested(self.run):
+                data={**data,'requested_visuals_minimum':needs}
         if role=='planner' and self.run.product_meter:
             # The strategy brief already contains the clock, effective constraints,
             # current capability inventory and any *requested* retrieval response.
@@ -154,24 +162,29 @@ class Prompts:
             # An inspection, many passages, or mandatory scope can change the
             # available space. Re-page the same handles, never trim scope or a
             # passage, add an unadmitted table, or substitute a partial row.
-            from .artifacts import evidence_views
+            from .artifacts import evidence_views, location_view, size
             views={v['ref']:v for v in data['analysis_tables']}
             room=config.context_bytes-len(encode({**data,'analysis_tables':[]}))-256
             smaller=evidence_views({k:self.run.tables[k] for k in views},max(0,room),method=role!='composer')
-            for view in smaller:
+            for i,view in enumerate(smaller):
                 old=views[view['ref']]
                 view.update({k:old[k] for k in ('citation','prior_turn') if k in old})
+                if view.get('spatial'):
+                    smaller[i]=location_view(self.run.tables[view['ref']],view,size(view)+room-size(smaller))
             data={**data,'analysis_tables':smaller};raw=encode(data)
         if len(raw)>(config.context_bytes if config else 48000):
             self.run.finalizing_for_capacity=True
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
             raise FinalizationReserve('context_capacity')
         r=self.run
+        if config and role in ('judge','composer'):
+            r.event('visual_context', role=role, tables=[v['ref'] for v in data.get('analysis_tables',[])
+                    if 'ref' in v and not v.get('access')], catalog='presentation_options_not_evidence' in data)
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),
                 rows=[v.get('index',v.get('ref')) for v in data.get('results',data.get('rows',[]))],
                 passages=list(range(len(data.get('passages',data.get('originals',[]))))),
                 **({'projection':{k:data[k] for k in ('requirements','objective_status','phase','prior_ids','steps_left','source_catalog_not_evidence','basis_lines','admitted_refs') if k in data},
-                    'table_views':[{k:v.get(k) for k in ('ref','total_rows','complete','method_omitted')}|{'visible_rows':len(v['rows']) if isinstance(v.get('rows'),list) else 0} for v in data.get('analysis_tables',data.get('artifacts',[]))]} if r.diagnostics else {}),
+                    'table_views':[{k:v.get(k) for k in ('ref','total_rows','complete','method_omitted')}|{'visible_rows':len(v.get('location_summary',v.get('rows') or []))} for v in data.get('analysis_tables',data.get('artifacts',[]))]} if r.diagnostics else {}),
                 knowledge_guidance=[v['ref'] for v in data.get('knowledge_guidance_not_evidence',[])],
                 assessment=r.task.assessments[-1]['id'] if r.task.assessments else None,
                 prior_request=(r.context.prior or {}).get('request') if role=='orchestrator' or role=='planner' and r.context.focus_question else None)

@@ -74,7 +74,7 @@
     intro('The tactical board','Coaching illustrations show possible decisions, not observed plays. The heatmap uses a separate, measured archive result.');
     const diagram=spec=>widgets('board',[],{mode:'illustrative',view:'field',...spec});
     const marker=(at,label,ink='navy')=>({type:'marker',at,label,ink});
-    const arrow=(points,ink='brick')=>({type:'arrow',points,ink});
+    const arrow=(points,ink='brick',action='move')=>({type:'arrow',points,ink,action});
     const region=points=>({type:'area',points,ink:'gold'});
     const legend=(ink,label)=>({ink,label});
     const field=catalog.templates.field;
@@ -88,7 +88,8 @@
     const running=diagram({title:'First to third',text:'Read the right fielder. Round second only if the third-base coach sends the runner; otherwise hold the bag.',
       marks:[{type:'cloud',ink:'brick',points:[[169,242],[158,237],[136,228],[165,256],[171,239],[152,248],[134,235]]},
         {type:'label',at:[110,290],ink:'navy',label:'Possible hits'},
-        arrow([[58,73],[14,128],[0,130],[-14,128],[-61,71]]),marker([69,60],'R','brick'),marker([149,207],'RF'),marker([-95,94],'3B'),
+        arrow(['1B','2B','3B'].map(k=>field.bases[k]),'brick','run'),
+        {type:'runner',at:field.bases['1B'],ink:'brick',label:'R1'},marker([149,207],'RF'),marker([-95,94],'3B'),
         {type:'label',at:[-124,31],ink:'navy',label:'3B coach'}],
       legend:[legend('brick','Runner & route'),legend('navy','Defense')]});
     const sequence=diagram({title:'Change the eye level',view:'zone',

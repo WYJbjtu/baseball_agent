@@ -8,6 +8,10 @@ The implementation commit is `e53fffce3d02553c6914030608e571aea120ad8d`. The pub
 
 The next reviewed sync is based on public `953dc902a7a89245c31ba1dbdd2e9e719622c310`. Use the new public commit’s `Development-Revision:` trailer for the exact source revision, not a private Git parent. In addition to changes to existing shareable files, the reviewed additions are `ballagent/{presentation,portraits,spatial}.py`, `tools/{portrait_population,prepare_affiliations}.py`, `tests/test_{presentation,spatial}.py`, `docs/visual/{SPATIAL,VERIFICATION}.md`, 13 cropped `docs/screenshots/live-*.png` component captures and 775 hash-named WebP derivatives with attribution. The supplementary affiliations contain selected club/year facts and public revision links, not article text. Roster responses, source thumbnails, review workspaces, private overlays, inference records and full browser turns are not export inputs. See [verification](visual/VERIFICATION.md) and [attribution](../ATTRIBUTION.md).
 
+## Visual delivery follow-up
+
+The follow-up starts from public `5f94ba651ad97c245bac3321321b6c9e393d0303`. New shareable files: `ballagent/visual_delivery.py`, `tests/test_visual_delivery.py` and [the delivery review](visual/DELIVERY.md). Other changes are to existing runtime, UI, test, verification tool and documentation files. No new captures, datasets, catalog assets, logs, local scripts or receipts. As before, the public commit identifies the reviewed source by trailer only.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

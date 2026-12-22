@@ -150,7 +150,9 @@ def project(run):
         elif kind=='composition_limited':composition='limited'
         elif kind=='research_stop':stops.append(take('reason','new_passages'))
         elif kind=='objective_terminal':
-            terminal=take('reason','status')
+            from . import visual_delivery
+            result=visual_delivery.terminal(run)
+            terminal={k:result[k] for k in ('reason','status') if k in result}
             requirements=[{'prior':bool(r.get('source')),**{k:r[k] for k in ('id','anchor','temporal','needs','status','refs') if k in r}}
                           for r in e.get('requirements',[])]
     if not (searches or reads or decisions or stops or any(p.get('research') for p in plans) or

@@ -17,10 +17,32 @@ import uvicorn
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-from ballagent import api, artifacts, awareness, delivery, product
+from ballagent import api, artifacts, awareness, delivery, presentation, product, spatial
+from ballagent.answer import Assessed
 
 URL = 'http://' + api.HOST
 FIXTURES = Path(__file__).resolve().parents[1] / 'ballagent/ui/assets/fixtures.json'
+
+
+def visual_packet():
+    """Compile synthetic comparisons and a possible ground-ball turn, not a live result."""
+    run=product.Limits().run()
+    run.assessment=Assessed(['fixture'],[],['t0'],[],basis_lines=(0,),table_lines=(('t0',1),))
+    grid=dict(source='postgres',years=[2025],columns=['inning',*spatial.COLUMNS],
+              version={'spatial':dict(schema='plate-grid-1',zone='personal',groups=['inning'],filters={})},
+              rows=[[i,*spatial.counts(24,20,[0]*15+[i]+[0]*92)] for i in range(1,9)])
+    run.memory={'native_tables':{'t0':grid},'analytical_focus':{'tables':[dict(ref='t0',citation=1)]}}
+    run.event('visual_request',required={'field':1,'density':8})
+    board=dict(kind='board',view='field',focus='infield',title='One possible 6–4–3',occupied=['1B'],after=1,
+               text='Force at second. Turn only if the relay can beat the batter-runner.',
+               marks=[dict(type='marker',at=at,label=name) for at,name in [('SS','SS'),('F4','4'),('F3','3')]]+[
+                   dict(type='arrow',action='move',ink='blue',points=[start,end]) for start,end in [('F4','2B'),('F3','1B')]]+[
+                   dict(type='arrow',action='throw',ink='brick',points=[start,end]) for start,end in [('SS','F4'),('F4','F3')]]+[
+                   dict(type='route',points=['1B','2B']),dict(type='route',points=['H','1B']),
+                   dict(type='label',at='2B',label='Force at second')])
+    suffix='\n'.join(map(json.dumps,[board,dict(kind='locations',ref='t0',display='density',after=2)]))
+    run.presentation=presentation.compile_views(run,suffix,'Illustrate')
+    return dict(request=run.id,presentation=run.presentation,activity=api.activity(run),observations=[])
 
 
 def smoke(browser, out, cancelled, prior):
@@ -60,6 +82,8 @@ def smoke(browser, out, cancelled, prior):
     assert '草稿' in page.inner_text('#draft') and page.is_disabled('#finish')
     page.wait_for_selector('.native .player')
     wait('document.querySelector(".analysis img")?.naturalWidth===180')
+    wait('document.querySelector(".visual-receipt")?.textContent.split("Browser: ")[1]?.includes("python")')
+    assert 'Partial visual delivery' not in page.locator('#thread').text_content()
     assert page.is_hidden('#live') and not page.locator('#thread details[open]').count()
     assert 'Finished early' in page.inner_text('#status') and '94.01' in page.inner_text('.native')
     assert page.locator('.mix .pitch').count()==6 and page.locator('.comparison table').count()==1
@@ -110,6 +134,48 @@ def smoke(browser, out, cancelled, prior):
             wait('document.querySelector("#draft").textContent.endsWith("sizes.")')
             capture('stream-narrow')
         assert page.evaluate('document.body.scrollWidth<=innerWidth')
+    # Exercise the terminal renderer and its own browser receipt. No visual
+    # plan is accepted by an endpoint. The same packet tests partial failure.
+    page.goto(URL+'/')
+    packet=visual_packet()
+    receipt=page.evaluate('''async data=>{
+      const card=entry('Baseball Agent','First paragraph.\\n\\nSecond paragraph.');
+      present(card,data);await Scorebook.load();await new Promise(requestAnimationFrame);
+      return card.querySelector('.visual-receipt').textContent;
+    }''',packet)
+    assert 'Browser: field, density × 8' in receipt,receipt
+    assert page.locator('.analysis>p+.native .diagram').count()==1
+    assert page.locator('.analysis>p:nth-of-type(2)+.native .locations').count()==2
+    assert page.locator('.locations section').count()==8 and page.locator('.locations .board').count()==8
+    assert all('40.00%' in caption for caption in page.locator('.locations figcaption').all_text_contents())
+    assert '↑ z (%)' in page.locator('.locations .board').first.text_content()
+    assert page.locator('.diagram svg rect[rx]').count()==2
+    assert page.locator('.diagram svg polyline[stroke-dasharray]').count()>=4
+    assert page.locator('.diagram svg').evaluate('el=>el.viewBox.baseVal.width<320')
+    for width in (320,390,1400):
+        page.set_viewport_size({'width':width,'height':920})
+        assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        assert page.locator('.diagram svg').evaluate('''el=>{
+          const box=el.getBoundingClientRect();const labels=[...el.querySelectorAll('text')].map(t=>t.getBoundingClientRect());
+          return labels.every((r,i)=>r.left>=box.left && r.right<=box.right && r.top>=box.top && r.bottom<=box.bottom &&
+            labels.slice(i+1).every(q=>r.right<=q.left || q.right<=r.left || r.bottom<=q.top || q.bottom<=r.top));
+        }''')
+    assert page.evaluate('''async data=>{
+      const card=entry('Baseball Agent','Keep this prose.');
+      data.presentation.items[0].spec.marks[0].ink='invalid';
+      present(card,data);await Scorebook.load();await new Promise(requestAnimationFrame);
+      return card.textContent.includes('Keep this prose.') && card.textContent.includes('Partial visual delivery') &&
+         card.querySelector('.visual-receipt').textContent.includes('renderer rejected') && card.querySelectorAll('.locations section').length===8;
+    }''',packet)
+    assert page.evaluate('''async data=>{
+      const card=entry('Baseball Agent','Extra component unavailable.');
+      const bad=structuredClone(data.presentation.items[0]);bad.spec.marks[0].ink='unknown';
+      data.presentation.items.push(bad);
+      present(card,data);await Scorebook.load();await new Promise(requestAnimationFrame);
+      return !card.textContent.includes('Partial visual delivery') && card.textContent.includes('renderer rejected') &&
+        card.querySelector('.visual-receipt').textContent.includes('Browser: field, density × 8');
+    }''',packet)
+    print('Compiled infield labels, distinct arrows, split scale, placement, browser receipt and partial delivery passed')
     # Club, capture date and identity must be independently checked. A
     # transfer year without a narrower sample is not a one-uniform decision.
     assert page.evaluate('''async()=>{
@@ -140,6 +206,14 @@ def smoke(browser, out, cancelled, prior):
     page.goto(URL+'/gallery#report');page.wait_for_selector('.analysis .portrait svg')
     wait('document.querySelectorAll(".analysis .portrait img").length===0')
     assert page.locator('.analysis .portrait svg').count()==2
+    page.route('**/assets/templates.json',lambda r:r.abort())
+    page.goto(URL+'/')
+    assert page.evaluate('''async data=>{
+      const card=entry('Baseball Agent','Explanation survives.');
+      present(card,data);await Scorebook.load();await new Promise(requestAnimationFrame);
+      return card.textContent.includes('drawing catalog unavailable') && card.textContent.includes('Partial visual delivery') &&
+        card.textContent.includes('Explanation survives.') && !card.querySelector('.native');
+    }''',packet)
     assert not errors,errors
     print('All 30 venues at 320/390/768/1400, gallery navigation, fallback, CJK, measured & schematic validation passed')
 
@@ -163,6 +237,7 @@ def run(args):
                source='python',version={},years=[2022],inputs=[],digest='fixture',executed='fixture')
         handle=dict(ref='t0',source='python',total_rows=1,citation=1,figure=artifacts.figure(t))
         run.memory={'analytical_focus':{'tables':[handle]},'native_tables':{'t0':t}}
+        run.event('visual_request',required={'python':1})
         run.event('objective_terminal',reason='finish_now',status='partial')
         scope=dict(player='Max Fried',role='pitcher',competition='regular',year=2022)
         run.published=[dict(player_id=608331,scope=dict(scope,pitch='FF',metric='pitch_speed'),source='fixture',value=94.01,samples=885),

@@ -50,11 +50,12 @@ def test_fixed_half_open_edges_missing_measurements_and_orientation(tmp_path):
     assert sum(g['density']) == 10 and len(g['density']) == 108
     assert not {'plate_x', 'plate_z', 'sz_bot', 'sz_top'}.intersection(tab['columns'])
     assert 'COUNT(*) FILTER' in tab['executed'] and not tab['local_only']
+    assert not tab['version'].get('plain_aggregate')
     assert artifacts.preview('t0', tab)['spatial']['zone'] == 'fixed'
     assert 'plate_z' in artifacts.display('t0', tab, 4000)
     assert artifacts.methods(w.run.tables, ['t0'])[0]['spatial']['zone'] == 'fixed'
     s, = spatial.summaries(tab)
-    assert s == dict(row=0, label=g['label'], zone='fixed', observed=15, located=12, excluded=3,
+    assert s == dict(row=0, label=g['label'], zone='fixed', plane='front', observed=15, located=12, excluded=3,
                      inside=8, outside=4, inside_pct_of_located=800/12, outside_pct_of_located=400/12,
                      cells_top_first=[[1,1,1],[0,1,0],[1,1,2]], modal_zone_cells=['bottom right'],
                      modal_cell_count=2, modal_cell_pct_of_located=200/12,
@@ -87,6 +88,18 @@ def test_tied_zone_modes_use_all_located_not_inside_or_plotted_denominators(tmp_
     assert s['modal_zone_cells'] == ['top left', 'middle center']
     assert s['modal_cell_count'] == 1 and s['modal_cell_pct_of_located'] == 25
     assert s['outside'] == 2 and s['outside_density_window'] == 1 and s['outside_pct_of_located'] == 50
+
+
+def test_batter_splits_compare_shares_not_volume_or_pitcher_hand(tmp_path):
+    w = work(tmp_path, [dict(stand='R', p_throws='L'), {}, {}, dict(plate_x=2), dict(plate_x=1)])
+    table = measure(w, 'SELECT stand FROM pitches')
+    page, = artifacts.review_views({'t0':table}, 10000)
+    a,b = page['location_summary']
+    assert a['inside'] == 2 and b['inside'] == 1
+    assert 'vs Left-handed batters' in a['label'] and 'vs Right-handed batters' in b['label']
+    assert page['inside_share_comparison'] == dict(higher=b['label'], lower=a['label'], gap_pp=50.)
+    table = measure(w, "SELECT stand FROM pitches WHERE p_throws='L'")
+    assert 'Left-handed pitchers · vs Right-handed batters' in spatial.groups(table)[0]['label']
 
 
 def test_actual_splits_and_no_local_projection(tmp_path):
@@ -164,6 +177,30 @@ def test_postgres_projection_is_bounded_and_parses_in_target_dialect():
     parsed = sqlglot.parse_one(query, dialect='postgres')
     assert parsed.named_selects == ['season', 'stand', 'n', 'located', 'density']
     assert len(parsed.find(sqlglot.exp.Array).expressions) == 108
+
+
+@pytest.mark.parametrize('zone',['fixed','personal'])
+@pytest.mark.parametrize('projection',['COUNT(*)','EXTRACT(YEAR FROM game_date) AS season, stand'])
+def test_pg_histogram_preaggregation_preserves_empty_null_and_off_plot_bins(tmp_path,zone,projection):
+    # The generated PG aggregate uses portable expressions. Run both SQL shapes
+    # over identical synthetic rows without a database, driver or credentials.
+    import duckdb
+    sql=f"SELECT {projection} FROM pitches WHERE game_type='R'"
+    points=[{},dict(plate_x=2.),dict(stand='R',plate_z=None),dict(sz_bot=4.),
+            dict(plate_z=1.7),dict(year=2026,plate_x=-.1,sz_top=3.)]
+    w=work(tmp_path,points)
+    reference=measure(w,sql,zone)
+    assert [g['plane'] for g in spatial.groups(reference)] == (['mixed'] if projection=='COUNT(*)' else ['front','front','middle'])
+    tree=sql_tools.compile_query(sql,'postgres',{'pitches'})[2]
+    normalized,meta=spatial.prepare(tree,zone,'postgres')
+    aggregate=sql_tools.compile_query(normalized,'postgres',{'pitches'})[2]
+    query,_=spatial.statement(aggregate,meta,'postgres',sql_tools.COLUMNS)
+    assert query.count('AS tile') == 1 and 'GROUP BY' in query and 'MAX(freq)' in query
+    with duckdb.connect(':memory:') as db:
+        db.register('pitches',pa.concat_tables([pq.read_table(p) for p in tmp_path.glob('*.parquet')]))
+        assert sql_tools.result_table(db.execute(query),spatial_meta=meta)['rows']==reference['rows']
+        empty=sql_tools.result_table(db.execute(query.replace("'R'","'X'")),spatial_meta=meta)
+        assert empty['rows']==([spatial.counts(0,0,[0]*108)] if projection=='COUNT(*)' else [])
 
 
 def test_only_guaranteed_scope_literals_on_direct_native_select(tmp_path):

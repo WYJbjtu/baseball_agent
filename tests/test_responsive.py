@@ -216,6 +216,19 @@ def test_stream_cut_off_during_visual_preserves_article_and_settles(desk,monkeyp
     assert product.status(run.limits,run.id)['turn']['unsettled']==0
 
 
+def test_cutoff_retains_completed_selector_but_not_partial_sibling(desk,monkeypatch):
+    from ballagent.presentation import compile_views, split
+    monkeypatch.setenv('DEEPSEEK_API_KEY','fixture')
+    wire(monkeypatch,lambda req:streamed('Answer.\n:::visuals\n', '{"kind":"park","park":"BOS@2025"}\n',
+                                        '{"kind":"board","title":"private', reason='length'))
+    run=product.Limits().run();drafts=[];run.live=drafts.append
+    response=asyncio.run(model.complete('composer','Write.',{},Article,run))
+    body,suffix=split(response.answer)
+    assert body=='Answer.' and 'private' not in suffix and 'visuals' not in str(drafts)
+    assert compile_views(run,suffix,'')['items'][0]['spec']['kind']=='park'
+    assert any(e['event']=='visual_skipped' and 'output limit' in e['reason'] for e in run.events)
+
+
 @pytest.mark.parametrize('case',['missing_usage','missing_done','refusal','hidden','inspect','length'])
 def test_stream_control_frames_do_not_become_findings(case,desk,monkeypatch):
     monkeypatch.setenv('DEEPSEEK_API_KEY','fixture');r=product.Limits().run();public=[];r.live=public.append

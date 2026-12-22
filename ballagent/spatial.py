@@ -120,9 +120,17 @@ def statement(tree, meta, source, columns):
     counts = ', '.join(f'COUNT(*) FILTER (WHERE tile = {i})' for i in range(108))
     order = ' ORDER BY ' + ', '.join(str(i+1) for i in range(len(meta['groups']))) if names else ''
     # NULL tile = invalid observation; −1 = valid but outside the display.
-    sql = (f'SELECT {names}COUNT(*) AS n, COUNT(tile) AS located, ARRAY[{counts}] AS density FROM '
-           f'(SELECT {names}CASE WHEN valid THEN CASE WHEN xi<0 OR yi<0 THEN -1 ELSE yi*12+xi END END AS tile FROM '
-           f'(SELECT {keys}({valid}) AS valid, {x} AS xi, {y} AS yi FROM pitches {where}) cells) bins {grouped}{order}')
+    bins = (f'(SELECT {names}CASE WHEN valid THEN CASE WHEN xi<0 OR yi<0 THEN -1 ELSE yi*12+xi END END AS tile FROM '
+            f'(SELECT {keys}({valid}) AS valid, {x} AS xi, {y} AS yi FROM pitches {where}) cells) bins')
+    population = 'COUNT(*) AS n, COUNT(tile) AS located'
+    if source == 'postgres':
+        # PG inlines the CASE into every FILTER. Count once per tile first;
+        # only the bounded histogram (incl. NULL and -1) needs 108 filters.
+        bins = f'(SELECT {names}tile, COUNT(*) AS freq FROM {bins} GROUP BY {names}tile) histogram'
+        population = ('COALESCE(SUM(freq),0)::bigint AS n, '
+                      'COALESCE(SUM(freq) FILTER (WHERE tile IS NOT NULL),0)::bigint AS located')
+        counts = ', '.join(f'COALESCE(MAX(freq) FILTER (WHERE tile = {i}),0)' for i in range(108))
+    sql = f'SELECT {names}{population}, ARRAY[{counts}] AS density FROM {bins} {grouped}{order}'
     return sql, needed
 
 
@@ -153,7 +161,11 @@ def _label(tab, meta, row):
             name = next(iter(candidates)) if len(candidates) == 1 else tab.get('labels', {}).get(text)
             if name and re.fullmatch(r"[\w '’.,-]{1,80}", name):
                 text = name
-        prefix = {'pitch_type': '', 'stand': 'vs ', 'p_throws': 'Throws '}.get(key, key.replace('_', ' ').capitalize() + ' ')
+        if key in ('stand', 'p_throws') and text in ('L', 'R'):
+            side = 'Left' if text == 'L' else 'Right'
+            parts.append(f'vs {side}-handed batters' if key == 'stand' else f'{side}-handed pitchers')
+            continue
+        prefix = {'pitch_type': '', 'stand': 'Batter side ', 'p_throws': 'Throws '}.get(key, key.replace('_', ' ').capitalize() + ' ')
         parts.append(prefix + text)
     return ' · '.join(parts)
 
@@ -180,8 +192,14 @@ def groups(tab):
         label = _label(tab, meta, row)
         if not label.isprintable() or re.search(r'[<>]|://|www\.', label, re.I):
             return []
+        years = [row[meta['groups'].index('season')]] if 'season' in meta['groups'] else tab['years']
+        if not years or any(type(y) is not int or y not in tab['years'] for y in years):
+            return []
+        # MLB Statcast changed the measurement plane in 2026. Never imply
+        # that personal normalization moves a crossing to the other plane.
+        plane = 'front' if max(years) < 2026 else 'middle' if min(years) >= 2026 else 'mixed'
         output.append(dict(label=label, n=body[0], located=body[1], inside=body[2],
-                           cells=body[3:12], zone=meta['zone'], window=body[12], density=body[13]))
+                           cells=body[3:12], zone=meta['zone'], plane=plane, window=body[12], density=body[13]))
     return output
 
 
@@ -198,7 +216,7 @@ def summaries(tab):
         def pct(count):
             return 100 * count / located if located else None
 
-        rows.append(dict(row=index, label=group['label'], zone=group['zone'],
+        rows.append(dict(row=index, label=group['label'], zone=group['zone'], plane=group['plane'],
                          observed=group['n'], located=located, excluded=group['n']-located,
                          inside=inside, outside=outside, inside_pct_of_located=pct(inside),
                          outside_pct_of_located=pct(outside),

@@ -74,8 +74,10 @@ def activity(run):
         metrics=telemetry.summary(run)
         metrics.pop('model_sends')  # details in the private ledger; public trace below
     from .research_inspector import project
+    from .visual_delivery import report
     inspector=project(run)
-    return {'completed_model_calls':roles,**({'research_inspector':inspector} if inspector else {}),**({'metrics':metrics} if metrics else {}),**({'trace':trace} if trace and run.product_meter else {}), **({'research_rounds':rounds} if rounds else {}),
+    visuals=report(run) if run.product_meter else None
+    return {'completed_model_calls':roles,**({'visuals':visuals} if visuals else {}),**({'research_inspector':inspector} if inspector else {}),**({'metrics':metrics} if metrics else {}),**({'trace':trace} if trace and run.product_meter else {}), **({'research_rounds':rounds} if rounds else {}),
             **({'analytical_results':tables,'figures_generated':sum(bool(t.get('figure')) for t in tables),
                 'tables_delivered':len((run.memory or {}).get('analytical_focus',{}).get('tables',[]))} if tables else {}),
             **({'provider_excerpts':provider} if provider else {}),
@@ -253,7 +255,8 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             if isinstance(question,str):
                 usage['tool_calls'] = sum(e['event']=='tool_charge' for e in run.events)
                 threads.commit(key,question,run)
-            terminal=next((e for e in reversed(run.events) if e['event']=='objective_terminal'),{})
+            from . import visual_delivery
+            terminal=visual_delivery.terminal(run)
             focus=(run.memory or {}).get('analytical_focus',{})
             handles=[{k:v[k] for k in ('ref','total_rows','source','figure','citation') if k in v} for v in focus.get('tables',[]) if v['ref'] in run.memory['native_tables']]
             result=response({'answer':text,'analysis_tables':handles,'citations':citations(run,text),'observations':run.published,'thread':thread if isinstance(question,str) else None,'request':run.id,

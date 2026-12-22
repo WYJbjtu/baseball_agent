@@ -91,9 +91,15 @@ function sources(card, links) {
 function present(card,data){
   sources(card,data.citations);
   evidence(card,data.observations);
-  if(data.presentation)globalThis.Scorebook?.place(card,data).catch(()=>{});
-  else if(data.observations?.length)globalThis.Scorebook?.attach(card,data.observations).catch(()=>{});
+  if(data.activity?.visuals)visualInspector(card,data.activity.visuals,data.disposition);
+  let placing;
+  const unavailable=()=>card.onVisual?.('plan',0,'renderer unavailable');
+  if(data.presentation?.items?.length || !data.presentation && data.observations?.length){
+    if(!globalThis.Scorebook)unavailable();
+    else placing=(data.presentation?Scorebook.place(card,data):Scorebook.attach(card,data.observations)).catch(unavailable);
+  }
   analysisTables(card,data);
+  if(card.checkVisuals)Promise.resolve(placing).then(()=>card.checkVisuals());
   return showActivity(card,data.activity) || card;
 }
 function analysisTables(card, data) {
@@ -115,14 +121,16 @@ function analysisTables(card, data) {
     const identity=t.figure?.sha256 || t.ref;
     if(t.figure && !figures.has(identity)){
       figures.add(identity);
+      card.pendingFigures=figures.size;
       const img=document.createElement('img'); img.alt=`Generated analytical figure · ${t.ref}`;
       const body=card.answerBody;
       const near=Array.from(body.children).find(el=>Array.from(el.textContent.matchAll(/\[([\d, ]+)\]/g)).some(m=>m[1].split(',').map(Number).includes(t.citation)));
       if(near)near.after(img);else if(body.className==='analysis')body.append(img);else body.after(img);
       get({format:'png'}).then(r=>r.blob()).then(blob=>{
         const url=URL.createObjectURL(blob);
-        img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;
-      }).catch(()=>{img.alt='Figure unavailable in this conversation.';});
+        img.onload=()=>{URL.revokeObjectURL(url);card.onVisual?.('python',1);};
+        img.onerror=()=>{URL.revokeObjectURL(url);card.onVisual?.('python',0,'PNG decode failed');};img.src=url;
+      }).catch(()=>{img.alt='Figure unavailable in this conversation.';card.onVisual?.('python',0,'PNG unavailable or expired');});
       const download=document.createElement('button'); download.textContent='Download PNG';download.addEventListener('click',async()=>{try{
       const url=URL.createObjectURL(await (await get({format:'png'})).blob()), a=document.createElement('a');a.href=url;a.download=t.ref+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(e){view.textContent=e.message;}});box.append(download);}card.append(box);
@@ -184,6 +192,55 @@ function researchInspector(record) {
   if(record.terminal)line(box,`Turn: ${record.terminal.status} · ${record.terminal.reason}`);
   return box;
 }
+// Browser delivery is local and asynchronous. Never send DOM, answer or asset data back.
+function visualInspector(card,receipt,disposition){
+  const counts=values=>Object.entries(values).map(([k,n])=>n===1?k:`${k} × ${n}`).join(', ') || 'none';
+  const box=document.createElement('details'),title=document.createElement('summary');
+  title.textContent='Visual delivery';box.className='visual-receipt';box.append(title);card.visualReceipt=box;
+  function line(key,value){
+    const row=document.createElement('small');row.textContent=key+': '+(value || 'none');box.append(row);return row;
+  }
+  line('Requested',counts(receipt.requested));
+  if(receipt.acquired.length)line('Acquired',receipt.acquired.join(' · '));
+  if(receipt.judge.length || receipt.composer.length){
+    line('Table handles',`Judge ${receipt.judge.join(', ') || '—'} · admitted ${receipt.admitted.join(', ') || '—'} · Composer ${receipt.composer.join(', ') || '—'}`);
+  }
+  line(receipt.catalog?'Available':'Available (catalog not sent)',receipt.available.join(' · '));
+  line('Composer',receipt.selected.join(' · '));line('Compiled',receipt.compiled.join(', '));
+  if(receipt.rejected.length)line('Rejected',receipt.rejected.join(' · '));
+  line('Terminal',counts(receipt.delivered));
+  const rendered=new Map(),issues=new Map(),browser=line('Browser','pending'),failure=document.createElement('small');
+  box.append(failure);
+  const notice=document.createElement('small');notice.hidden=true;card.answerBody.after(notice);
+  function incomplete(reason){
+    card.visualFailure=true;notice.hidden=false;notice.textContent=`Partial visual delivery · ${reason}.`;
+    if(card.disposition && ['supported','explained','measured'].includes(disposition))card.disposition.textContent='partial · visual delivery incomplete';
+  }
+  if(Object.keys(receipt.missing).length)incomplete('missing '+counts(receipt.missing));
+  // Settle against actual, distinct records. A failed optional sibling (or
+  // a missing portrait) need not invalidate a complete comparison.
+  const seen=new Set();let placed=false;
+  card.checkVisuals=()=>{
+    placed=true;
+    if(card.pendingFigures)return;
+    browser.textContent='Browser: '+counts(Object.fromEntries(rendered));
+    if(card.visualFailure)return;
+    for(const [kind,n] of Object.entries(receipt.requested)){
+      const got=receipt.accepts[kind].reduce((sum,k)=>sum+(rendered.get(k)||0),0);
+      if(got<n){incomplete(`could not display ${kind} · see Visual delivery`);break;}
+    }
+  };
+  card.onVisual=(kind,n,reason,refs)=>{
+    if(refs)n=refs.filter(ref=>{const k=kind+':'+ref;if(seen.has(k))return false;seen.add(k);return true;}).length;
+    if(n)rendered.set(kind,(rendered.get(kind)||0)+n);
+    if(reason){
+      const key=kind+': '+reason;issues.set(key,(issues.get(key)||0)+1);
+      failure.textContent=counts(Object.fromEntries(issues));
+    }
+    if(kind==='python')card.pendingFigures--;
+    if(placed)card.checkVisuals();
+  };
+}
 function showActivity(card, activity) {
   if (!activity) return;
   const line=document.createElement('small');
@@ -203,6 +260,7 @@ function showActivity(card, activity) {
   }
   const box=document.createElement('details'),label=document.createElement('summary');
   label.textContent='Execution and resources';box.append(label,line);
+  if(card.visualReceipt)box.append(card.visualReceipt);
   if(activity.research_inspector)box.append(researchInspector(activity.research_inspector));
   for(const item of activity.source_http || []){
     const http=document.createElement('small');http.textContent=`${item.host} · ${item.stage} · HTTP ${item.status}`;box.append(http);
@@ -357,7 +415,9 @@ node('ask').addEventListener('submit', async event => {
         info.textContent=`DeepSeek ${tool.operation}: ${tool.state} · ${tool.latency_ms ?? '?'} ms · ${tool.estimated_micro_usd==null?'cost unknown':'estimated $'+(tool.estimated_micro_usd/1e6).toFixed(5)}`;resources.append(info);}}
     node('status').textContent=(data.stop_reason==='finish_now'?'Finished early. ':'')+'Ask a follow-up or start a new conversation.';
     if(data.disposition || data.stop_reason){
-      const note=document.createElement('small');note.textContent=[data.disposition,data.stop_reason].filter(Boolean).join(' · ');resources.append(note);
+      const note=document.createElement('small');card.disposition=note;
+      note.textContent=card.visualFailure && ['supported','explained','measured'].includes(data.disposition)?
+        'partial · visual delivery incomplete':[data.disposition,data.stop_reason].filter(Boolean).join(' · ');resources.append(note);
     }
   } catch (error) {
     node('status').textContent=problem(error);

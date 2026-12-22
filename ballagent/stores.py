@@ -216,7 +216,8 @@ class ConversationStore:
         # an explicit change of subject supersedes the conversational referent.
         focus=next((e for e in run.events if e['event']=='conversation_focus'),None)
         prior=self.context.get(k,{})
-        term=next((e for e in reversed(run.events) if e['event']=='objective_terminal'),{})
+        from .visual_delivery import terminal
+        term=terminal(run)
         # Keep a user-supplied anchor separately from the last utterance and
         # separately from reusable, assessed evidence. A clarification or a
         # worker interruption must not evict an unfinished investigation.

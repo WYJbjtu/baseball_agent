@@ -8,7 +8,7 @@ A local, conversational baseball research desk. Ask a history question, compare 
 
 ## Visual answers in real conversations
 
-The Composer can place a card, comparison, trend, repertoire, park profile or newly drawn teaching diagram beside the analysis, or answer with just prose. Measured zone grids, density plots and binned scatter use checked pitch-center aggregates, **not generated points or trajectories**. The [browser verification report](docs/visual/VERIFICATION.md) includes misses and corrections as well as examples. The gallery below is a separate offline demonstration.
+The Composer can place a card, comparison, trend, repertoire, park profile or newly drawn teaching diagram beside the analysis, or answer with just prose. Measured zone grids, density plots and binned scatter use checked pitch-center aggregates, **not generated points or trajectories**. Open **Execution and resources → Visual delivery** to compare requested graphics with the available evidence, Composer choices, rejected components, terminal packet and browser result. Missing a recognized explicit request means incomplete delivery, even when the measurements are sound. [Diagnosis and live checks](docs/visual/DELIVERY.md) · [Earlier browser examples](docs/visual/VERIFICATION.md). The gallery below is a separate offline demonstration.
 
 ![Measured four-seam and slider locations against right-handed hitters](docs/screenshots/live-heat.png)
 
