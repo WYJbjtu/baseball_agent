@@ -52,7 +52,7 @@ def capabilities(run,work):
         'wiki':{'assignment':'knowledge','permitted':allowed,'state':wiki.get('state'),'scope':wiki.get('scope'),
                 'seasons_with_some_records':{labels.get(k,k):season_ranges(v) for k,v in wiki.get('seasons_present',{}).items()} if allowed else {}},
         'analytics':{'parquet':{'state':archive['state'],'listed':years},'postgres':pg,'workbench':cat.get('workbench'),
-                     'scope':'Observed pitches, not a census. player_name is pitcher. Both clubs share game and inning. Check actual categories and coverage. Reuse tables by key.'},
+                     'scope':'Observed decisions, not a census. player_name is pitcher. Both clubs share game and inning. Use available relations at their own grain. Check coverage and reuse tables by key.'},
         'web_research':{'assignment':'research','routes':web.available(run),'channels':list(channels),'retrosheet':channels.get('retrosheet'),
                         'stopped':run.research_stop(),'held_or_unavailable':cat.get('web',{}).get('origin_limitations',{})}}
     if fields:

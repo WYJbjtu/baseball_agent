@@ -69,16 +69,17 @@ Writers lock, stage and atomically replace the target. Check `audit`, `status` (
 
 ## 3. Supply trusted pitch data (optional)
 
-**Parquet.** Prepare authorized data outside the repo; there is no downloader. Set `BASEBALL_ARCHIVE` to an absolute, non-symlink directory with one regular `mlb_statcast_YYYY.parquet` per year. To match the archive described by `knowledge_data.py`, keep one row per pitch with both plate coordinates present, enrich `game_type` from schedule `game_pk`, and verify dates, joins and duplicate pitch keys before export. These samples are not official totals.
+**Parquet.** Prepare authorized data outside the repo; there is no downloader. Set `BASEBALL_ARCHIVE` to an absolute, non-symlink directory with one regular `mlb_statcast_YYYY.parquet` per year. Prefer a [sealed offline edition](engineering/DATA_FOUNDATION_UPGRADE.md) for ordered and situational analysis. It retains missing tracking, automatic awards and source game types; **do not require plate coordinates at ingestion**. The legacy coordinate-retained, schedule-enriched format still works. Verify dates, joins and duplicate keys before export. These samples are not official totals.
 
 - Use date/timestamp `game_date`, integer `game_pk`, positive integer MLBAM `pitcher` and `batter`, Arrow **string** `player_name` (pitcher, `Family, Given`), string `game_type` (`R` regular; `F/D/L/W` postseason), `pitch_type`, `stand`, `p_throws`, and terminal `events`.
 - Preserve numeric `plate_x`, `plate_z`, `release_speed` and `launch_speed` (speeds in mph), `release_spin_rate` (rpm); encode missing measurements as null, not zero or NaN. See `knowledge_assets/fields.json` for further dimensions. `archive.season_file` caps files at 192,000,000 bytes, 1,500,000 rows, 120 row groups and 128,000,000 uncompressed bytes per group.
-- Keep a private preparation manifest: source edition/rights, filters and schedule version, schema, row and non-null counts, date ranges by competition, file hashes. No sidecar is consumed. The runtime listing checks metadata, not contents.
+- Keep a private preparation manifest: source edition/rights, filters and schedule version, schema, row and non-null counts, date ranges by competition, file hashes. Legacy archives need no sidecar. Sealed editions require their own `catalog.json` and `READY`; run offline `verify` before activation. The runtime listing checks metadata, not contents.
 
 To index private projections on your **staged** edition:
 
 ```bash
 export BASEBALL_ARCHIVE=/absolute/private/statcast
+export BASEBALL_KNOWLEDGE_DB=/absolute/private/staged-knowledge.sqlite3
 python -m ballagent lookup 'Logan Webb' 2022 pitch_speed --pitch SI  # choose a covered pitcher/year
 python -m ballagent knowledge update --archive "$BASEBALL_ARCHIVE"
 python -m ballagent knowledge audit
@@ -87,7 +88,7 @@ python -m ballagent knowledge status  # partitions: filename → sha256, rows, y
 
 The archive reader does not require this index. `--daily-cache` additionally needs matching archive partitions and reviewed sample days; `--legacy-players` accepts only a pinned seed. Neither is needed for a public build.
 
-**PostgreSQL.** Provision separately on `127.0.0.1:5433`, database `baseball_analytics`. Use a separate owner/loader for ordinary tables `public.player_dictionary` and `public.statcast_pitches`. [pg_catalog.json](../ballagent/knowledge_assets/pg_catalog.json) lists `[column, type, table]`, not data or a migration. Dictionary keys are `player_id`/`player_name`; pitch IDs are `pitcher_id`/`batter_id`. Exact archive batter lookup needs this dictionary; missing partitions can fall back to PG for lookup, not rank.
+**PostgreSQL.** Provision separately on `127.0.0.1:5433`, database `baseball_analytics`. Use a separate owner/loader for ordinary tables `public.player_dictionary` and `public.statcast_pitches`. [pg_catalog.json](../ballagent/knowledge_assets/pg_catalog.json) lists `[column, type, table]`, not data or a migration. Dictionary keys are `player_id`/`player_name`; pitch IDs are `pitcher_id`/`batter_id`. Exact archive batter lookup uses this dictionary unless an enabled sealed local name directory resolves the batter uniquely; missing partitions can fall back to PG for lookup, not rank.
 
 Give login `baseball_readonly` only CONNECT, schema USAGE and SELECT on those tables. Check inherited PUBLIC grants: no database/schema CREATE, table/column writes, ownership, role memberships or elevated role flags. `pg.py` verifies the role, read-only defaults/transaction and `pg_catalog` search path on connection.
 
@@ -95,7 +96,7 @@ Use a clean shell without **any** `PG*` variables; inject only the reader's `POS
 
 ## 4. Analytics and live startup
 
-`analytics` pins SQLGlot 30.18.0 and DuckDB 1.5.4 for checked SELECTs over logical `pitches`, PG `players` and request tables (`t0`, …). Generated Python additionally needs x86-64 Linux, `/usr` system Python, `/usr/bin/bwrap` (bubblewrap), `/usr/bin/prlimit` (util-linux), user namespaces and `/usr/lib/x86_64-linux-gnu/libseccomp.so.2`. Check `python -c 'from ballagent.sandbox import health; print(health())'` for `verified isolated interpreter`. If unsupported set `BASEBALL_PRODUCT_PYTHON=0`; never run generated code in-process. See [workbench security](engineering/WORKBENCH_SECURITY.md).
+`analytics` pins SQLGlot 30.18.0 and DuckDB 1.5.4 for checked SELECTs over logical `pitches`, inspected edition relations, PG `players` and request tables (`t0`, …). Generated Python additionally needs x86-64 Linux, `/usr` system Python, `/usr/bin/bwrap` (bubblewrap), `/usr/bin/prlimit` (util-linux), user namespaces and `/usr/lib/x86_64-linux-gnu/libseccomp.so.2`. Check `python -c 'from ballagent.sandbox import health; print(health())'` for `verified isolated interpreter`. If unsupported set `BASEBALL_PRODUCT_PYTHON=0`; never run generated code in-process. See [workbench security](engineering/WORKBENCH_SECURITY.md).
 
 Configure the **server shell** before launch; `.env` files are not loaded automatically. Keep `~/.baseball-agent-product/` operator-owned (0700), files private (0600, regular, single link). Inject `DEEPSEEK_API_KEY` from a secret manager or use `deepseek.key` there as fallback. Never commit credentials, ledgers, databases, traces or private data. The local profile records usage in `usage.sqlite3` but has **no daily spending cap**.
 

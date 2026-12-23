@@ -210,7 +210,12 @@ def smoke(browser, out, cancelled, prior):
       const rate=Scorebook.render({v:1,kind:'players',refs:['a']},{a:rateRow});
       const line=Scorebook.render({v:1,kind:'trend',metric:'m0',refs:['a','b']},
         {a:rateRow,b:{...rateRow,year:2022}});
-      return identity.querySelectorAll('.identity-tag').length===2 && !identity.querySelector('.measure') &&
+      const population={...rateRow,player:null,role:null,name:'Observed population'};
+      const panel=Scorebook.render({v:1,kind:'trend',metric:'m0',refs:['a','b']},
+        {a:population,b:{...population,year:2025}});
+      return panel.textContent.includes('Observed population') && panel.textContent.includes('intervening seasons not shown') &&
+        !!panel.querySelector('svg polyline[stroke-dasharray]') && !line.querySelector('svg polyline[stroke-dasharray]') &&
+        identity.querySelectorAll('.identity-tag').length===2 && !identity.querySelector('.measure') &&
         identity.querySelector('.monogram')?.textContent==='LAD' && !!identity.querySelector('.photo-credit a') &&
         profile.querySelectorAll('.portrait').length===1 && profile.querySelectorAll('.profile-line .sample').length===2 &&
         pooled.textContent.includes('Pooled · 2021, 2022, 2023') && !pooled.textContent.includes('LAD') &&

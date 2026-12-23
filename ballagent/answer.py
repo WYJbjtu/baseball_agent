@@ -62,11 +62,17 @@ def finish(run, answer, reason, method):
         }.get(run.task.terminal if limit=='assessed' else limit)
         if notice and not (method in ('composer','composer guidance') and limit=='assessed'):
             answer += '\n'+notice
-        if (any(e['event']=='structured_read' for e in run.events) or 'retrosheet.org/' in answer
-                or any(t['source']=='Retrosheet' for t in run.tables.values())):
-            from .retrosheet import CREDIT
-            body,marker,appendix=answer.partition('\n\nEvidence:\n')
-            answer=body+'\n\n'+CREDIT+marker+appendix
+    credits=[]
+    if (any(e['event']=='structured_read' for e in run.events) or 'retrosheet.org/' in answer
+            or any(t['source']=='Retrosheet' or t.get('version',{}).get('retrosheet') for t in run.tables.values())):
+        from .retrosheet import CREDIT
+        credits.append(CREDIT)
+    if (any(e['event']=='register_identity' for e in run.events) or
+            any(t.get('version',{}).get('retrosheet') or t.get('version',{}).get('register_identity') for t in run.tables.values())):
+        credits.append('Player IDs: Chadwick Baseball Bureau Persons Register (ODC-By 1.0).')
+    if credits:
+        body,marker,appendix=answer.partition('\n\nEvidence:\n')
+        answer=body+'\n\n'+' '.join(credits)+marker+appendix
     run.event('final', reason=reason, method=method)
     return answer
 
@@ -520,6 +526,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         table=run.tables[ref]
         line=display(ref,table,min(7800,16000//len(tables)))
         if table['source']=='Retrosheet':line+='\nSelected Daily Logs records: '+table['version']['source']
+        if table['version'].get('retrosheet'):line+='\nIncludes Retrosheet Daily Logs (local, linked where verified).'
         lines.append(line)
     private_lines={}
     def quotation(i,position):

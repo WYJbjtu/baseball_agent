@@ -24,6 +24,10 @@ This reviewed update starts at public `2947a22dbfbc1cef46a087ced97ff196284557a4`
 
 This update starts from public `03a191857fa4b4670ad2eb3ccba105b4fb9c4d58`. New shareable paths: `ballagent/knowledge_assets/playbook.json`, `tests/test_analytical_playbook.py`, [the aggregate data profile](knowledge/PITCH_DATA.md) and [the research comparison](engineering/ANALYTICAL_PLAYBOOK.md). The other changes are edits to existing public product, browser, verification and documentation files. No new datasets, captures or private indices. The comparison describes the tasks and aggregate checks, not actual request text, saved responses, profiling or model logs, private scripts, connection information, account records or unreviewed history. Use a `Development-Revision:` trailer on the separate public history as before.
 
+## Private multi-grain data foundation
+
+This update starts from public `6bd621e4dd7ef1f35d8eacbf4e30a7a6347e6c68`. New shareable paths are `ballagent/foundation{,_catalog,_logs,_names,_reader,_store}.py`, `tests/test_foundation{,_guidance,_logs}.py`, `tools/{audit_foundation,check_edition}.py` and `docs/engineering/{DATA_FOUNDATION_UPGRADE,FOUNDATION_AUDIT,FOUNDATION_LOGS}.md`. Other changes are reviewed edits to existing runtime, browser, public guidance, example flags, visual smoke checks and documentation. The report contains aggregate checks and reproduction instructions, **not** the staged edition. No upstream ZIPs, private projections or registers, raw stores, serving files, SQLite databases, manifests, source receipts, operator paths, actual model messages, transcripts or evaluation scripts are export inputs. The publication commit points back by `Development-Revision:` only.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

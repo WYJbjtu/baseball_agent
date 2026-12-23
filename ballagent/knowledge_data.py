@@ -18,7 +18,7 @@ GLOSS='https://www.mlb.com/glossary/'
 SOURCES={
  'editorial':('Baseball Agent editorial notes','Original bilingual definitions and source-linked historical fact notes; not publisher quotations.','project-authored; local indexing; do not reproduce third-party articles'),
  'contract':('Baseball Agent V2','Versioned statistical contracts, supported dimensions and local approximations.','project-authored runtime definitions'),
- 'archive':('Operator Statcast Parquet archive / Baseball Savant fields','Coordinate-retained Savant pitch rows (plate_x/plate_z present at archival); game_type enriched by MLB StatsAPI schedule/gamePk. Local IDs and game appearances, not a census.','local derived index only; no raw-data redistribution'),
+ 'archive':('Operator Statcast Parquet archive / Baseball Savant fields','Check edition: legacy projection kept only located pitches and enriched game type by schedule/gamePk; foundation editions include untracked decisions and native game type. Observations, not a census.','local derived index only; no raw-data redistribution'),
  'daily':('Baseball Savant via operator pybaseball daily cache','Game-scoped pitcher/fielding club observed on nine sampled days; cross-checked against local archive.','local-only derived observations; no raw or index redistribution'),
  'pg':('Operator PostgreSQL catalog','Guarded, read-only information_schema snapshot of the two supported public relations; no table contents.','local metadata only'),
 }
@@ -57,16 +57,22 @@ def directory_version(partitions):
 
 def archive_records(root,manifest,counts):
     import duckdb
-    import pyarrow.parquet as pq
+    from .archive import season_file
     c=duckdb.connect(':memory:');c.execute("SET threads=1");c.execute("SET memory_limit='256MB'");c.execute('SET max_temp_directory_size=\'256MB\'')
     ids=defaultdict(lambda:defaultdict(set));fields=defaultdict(list)
+    from .foundation_catalog import NOTES, PITCHES
     semantics=json.loads((DATA/'fields.json').read_text())
+    semantics.update({k:(v,semantics.get(k,('',[]))[1]) for k,v in NOTES.items()})
     try:
         for path in sorted(root.glob('mlb_statcast_????.parquet')):
             m=re.fullmatch(r'mlb_statcast_(\d{4})\.parquet',path.name)
             if not m or path.is_symlink() or not path.is_file() or path.stat().st_size>512*1024**2:raise ValueError('invalid archive partition')
-            y=int(m[1]);v=sha(path);p=pq.ParquetFile(path);manifest[path.name]={'sha256':v,'rows':p.metadata.num_rows,'year':y}
-            for field in p.schema_arrow:fields[(field.name,str(field.type))].append(y)
+            y=int(m[1]);v=sha(path)
+            with season_file(root.absolute(),y) as (checked,_):
+                manifest[path.name]={'sha256':v,'rows':checked.metadata.num_rows,'year':y}
+                foundation=b'foundation' in (checked.schema_arrow.metadata or {})
+                for field in checked.schema_arrow:
+                    if not foundation or field.name in PITCHES:fields[(field.name,str(field.type))].append(y)
             # Scratch connection, only file argument controlled by operator; never pitch embeddings.
             c.read_parquet(str(path)).create_view('p',replace=True)
             for pid,name,year in c.execute('SELECT DISTINCT pitcher, player_name, year(game_date) FROM p').fetchall():

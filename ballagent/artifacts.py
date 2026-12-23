@@ -170,7 +170,7 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
     version=tab.get('version',{})
     if tab.get('local_only'):
         private={'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
-                 'access':'local-only intermediate; aggregate directly on pitches before returning data'}
+                 'access':'local-only intermediate; aggregate directly on native relations or their join before returning data'}
         if fields:=version.get('aggregate_input'):
             private.update(aggregate_input=fields,input_grain=version['input_grain'],
                            access='local only; can use source=artifacts for dimension groups, counts and paired measured means')
@@ -215,7 +215,8 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
         # out. A tagged union is interpreted by matching a branch on each row.
         bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns','filters','role_columns','season_column',
                   'subjects','display_ids','variants','role_bindings','binding_warning','aggregate_source','input_grain',
-                  'ratio_components','groupings_sql') if version.get(k)}
+                  'ratio_components','groupings_sql','relations','population_metrics','population_scales',
+                  'source_spans_not_census') if version.get(k)}
         if bindings:out['native_bindings']=bindings
     if checks:=version.get('population_checks'):out['population_checks']=checks
     if spatial:=tab.get('version',{}).get('spatial'):out['spatial']=spatial
@@ -469,7 +470,8 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
             # Direct evidence already has these bindings in the preview.
             bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','variants','role_bindings',
                       'aggregate_source','filters','dimensions','role_columns','season_column','input_grain',
-                      'ratio_components','groupings_sql') if version.get(k)}
+                      'ratio_components','groupings_sql','relations','population_metrics','population_scales',
+                      'source_spans_not_census') if version.get(k)}
             if bindings and size(bindings)<=budget:
                 item['native_bindings']=bindings;budget-=size(bindings)
         if deduplicate and t['code'] in included:

@@ -40,10 +40,11 @@ def archive_inventory(root):
 def affordances(columns):
     """Possibilities on the indicated logical schema, not claims of usable values."""
     fields=set(columns)
-    direct=[];derived=[];proxy=[];external=['score/base-out state, credited outs, movement, bat speed']
+    direct=[];derived=[];proxy=[];external=[]
     def has(*names):return fields.issuperset(names)
     if has('description'):
         direct.append('pitch outcomes');derived.append('swing/contact rates')
+    if has('automatic'):direct.append('automatic decisions')
     if has('events'):
         direct.append('terminal labels');derived.append('observed PA/BF & batting components')
     if has('pitcher','batter'):direct.append('opponent IDs')
@@ -51,35 +52,77 @@ def affordances(columns):
     if has('game_pk','batter'):derived.append('batting games')
     if has('game_date') and fields & {'pitcher','batter'}:derived.append('player-season panels')
     if has('description','launch_speed'):derived.append('fair-contact EV')
-    if has('description','launch_angle'):proxy.append('angle-based contact types')
+    if has('bb_type'):direct.append('batted-ball types')
+    elif has('description','launch_angle'):proxy.append('angle-based contact types')
+    if has('description','launch_speed_angle'):derived.append('classified fair-contact barrels')
     if has('description','events','estimated_ba_using_speedangle'):derived.append('matched expected hits')
+    if has('woba_value','woba_denom'):derived.append('weighted outcomes')
+    if has('hc_x','hc_y'):direct.append('hit-chart coordinates')
     if has('plate_x','plate_z'):derived.append('plate maps')
-    if has('game_pk','at_bat_number'):derived.append('PA groups if key valid')
-    if has('game_pk','at_bat_number','pitch_number'):derived.append('sequences if order keys valid')
+    if has('pfx_x','pfx_z'):direct.append('catcher-view movement (ft)')
+    elif fields & {'pfx_x','pfx_z','api_break_x_arm','api_break_x_batter_in','api_break_z_with_gravity'}:
+        direct.append('movement components')
+    else:external.append('movement')
+    if has('spin_axis'):direct.append('spin axis (circular)')
+    if has('release_pos_x','release_pos_z'):direct.append('release points')
+    if has('release_extension'):direct.append('extension')
+    if has('arm_angle'):direct.append('arm angle')
+    if has('bat_speed'):direct.append('bat speed')
+    else:external.append('bat speed')
+    if has('swing_length'):direct.append('swing length')
+    if fields & {'attack_angle','attack_direction','swing_path_tilt'}:direct.append('swing geometry')
+    if has('fielder_2'):direct.append('catcher IDs')
+    if fields & {'if_fielding_alignment','of_fielding_alignment'}:direct.append('defensive alignment')
+    if has('bat_score','fld_score') or has('home_score','away_score') or fields & {'bat_score_diff','home_score_diff'}:
+        direct.append('pre-pitch score context')
+    else:external.append('score context')
+    if has('on_2b','on_3b'):derived.append('RISP')
+    if has('on_1b','on_2b','on_3b','outs_when_up'):derived.append('base-out state')
+    else:external.append('base-out state')
+    if has('delta_run_exp'):direct.append('pitch run expectancy change')
+    if has('delta_home_win_exp'):direct.append('PA home win expectancy change')
+    if has('n_thruorder_pitcher'):direct.append('lineup passes')
+    if fields & {'pitcher_days_since_prev_game','batter_days_since_prev_game'}:direct.append('days since previous game')
+    if has('outs'):direct.append('credited outs (validate scope)')
+    else:external.append('credited outs')
+    pa=has('game_pk','at_bat_number')
+    if pa:derived.append('PA groups if key valid')
+    if pa and has('pitcher','batter','events'):derived.append('PA-ordered repeat matchups')
+    elif has('inning','game_pk','pitcher','batter','events'):proxy.append('inning-ordered repeat matchups')
+    if pa and has('pitch_number'):
+        derived.append('sequences (check sequence_ok)' if has('sequence_ok') else 'sequences if order keys valid')
+        if has('sequence_ok','previous_pitch_type'):direct.append('previous pitch type on ordered PAs')
     else:
         external.append('exact pitch order')
         if has('balls','strikes'):proxy.append('count-conditioned tactics')
-        if has('inning','game_pk','pitcher','batter','events'):proxy.append('inning-ordered repeat matchups')
     sides=has('pitching_team') or has('batting_team') or has('inning_topbot','home_team','away_team')
     if sides:derived.append('game sides')
     else:external.append('club binding')
     if has('is_starter'):direct.append('starter flag (validate)')
-    elif has('game_pk','pitcher','at_bat_number') and sides:derived.append('first pitcher per side if order valid')
     else:
         external.append('verified starts')
-        if has('game_pk','pitcher','inning'):proxy.append('role from entry inning/workload')
+        if sides and pa and has('pitcher','pitch_number'):derived.append('first observed pitcher per side if order valid')
+        elif has('game_pk','pitcher','inning'):proxy.append('role from entry inning/workload')
     return {k:', '.join(v) for k,v in [('direct',direct),('derive',derived),('proxy',proxy),('other_source',external)] if v}
 
 
 def coverage_checks(source,years,columns):
     """Only flag era boundaries touched by this inventory; no census assumption."""
-    notes=[]
-    if source=='parquet':notes.append('Check coordinate retention and non-null n by partition; PG names may miss historical IDs.')
+    notes=[];fields=set(columns)
+    if source=='parquet':
+        if {'automatic','sequence_ok'}<=fields:notes.append('Compare schema_days and non_null by field and year; check date gaps.')
+        else:notes.append('Check coordinate retention and non-null n by partition; PG names may miss historical IDs.')
     else:notes.append('players maps IDs to names, not clubs. Date extrema can hide gaps or partial seasons.')
+    if 'sequence_ok' in fields:notes.append('Audit sequence_ok failures separately from completed outcomes.')
+    if 'automatic' in fields:notes.append('Rows include decisions, not just throws.')
+    if fields & {'api_break_x_arm','api_break_x_batter_in','api_break_z_with_gravity'}:
+        notes.append('Verify api_break scales before conversion.')
+    if fields & {'bat_speed','swing_length','attack_angle','swing_path_tilt','attack_direction'}:
+        notes.append('Check bat tracking coverage by year and swing outcome; NULL is not a take.')
     if years:
-        if min(years)<=2016 and 'release_speed' in columns:notes.append('Velocity method changes in 2017.')
+        if min(years)<=2016 and 'release_speed' in fields:notes.append('Velocity method changes in 2017.')
         if min(years)<2020<=max(years):notes.append('2020: tracking change and short season.')
-        if max(years)>=2026 and 'plate_x' in columns:notes.append('Check 2026 plate-plane and zone change.')
+        if max(years)>=2026 and fields & {'plate_x','plate_z','sz_top','sz_bot','zone'}:notes.append('Check 2026 plate-plane and zone change.')
     return ' '.join(notes)
 
 
@@ -109,6 +152,9 @@ def catalog(run,root,*,accounting=None,operator_pg=None):
           'operation_contract':{'competition':list(COMPETITIONS),'archive_pitcher':['lookup','rank','grouped measured means'],
                                 'archive_batter':'lookup needs guarded PG identity','postgres':'pitcher/batter scoped lookup'},
           'health':'not probed; supported operations and listed files do not establish data availability or freshness'}
+    from . import foundation_names
+    if foundation_names.enabled(run):
+        view['operation_contract']['archive_batter']='lookup requires sealed directory match or guarded PG identity'
     if run.product_meter is not None:
         from . import access, aggregate, archive as files, product, web
         year=(archive['listed_partition_years'] or [None])[-1]
@@ -145,7 +191,7 @@ def catalog(run,root,*,accounting=None,operator_pg=None):
         from importlib.util import find_spec
         view['version']='request-catalog-3-workbench'
         view['workbench']={'python':sandbox.health(),'sql_parser_installed':find_spec('sqlglot') is not None,'duckdb_installed':find_spec('duckdb') is not None}
-        view['operation_contract']['analytics']='Generated read-only SQL on pitches (both sources), players (PG); on-demand logical schema and definitions, entity resolution, cross-result SQL, isolated Python if Linux sandbox is available.'
+        view['operation_contract']['analytics']='Generated read-only SQL on pitches (both sources), players (PG) and listed edition relations (Parquet); on-demand logical schema and definitions, entity resolution, cross-result SQL, isolated Python if Linux sandbox is available.'
         if enabled and run.pg_inventory:
             view['postgres'].update({k:run.pg_inventory[k] for k in ('state','observed_at','date_coverage')})
         if enabled and not os.getenv('POSTGRES_PASSWORD'):view['postgres']['state']='reader password not configured'

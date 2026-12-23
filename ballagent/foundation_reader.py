@@ -1,0 +1,195 @@
+"""Bounded, schema-only inventory and descriptor-backed analytical bindings."""
+from datetime import date
+from hashlib import sha256
+import json
+import os
+import re
+import stat
+
+import pyarrow as pa
+
+from . import archive, retrosheet
+from .foundation_catalog import GRAINS, LOG_FIELDS, NATIVE, PITCHES, PITCH_FLAGS, REALS, RELATIONS, TEXT
+
+
+def read_at(directory, name, limit):
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=limit:
+            raise ValueError('invalid edition metadata')
+        return stream.read(limit)
+
+
+def catalog(directory):
+    data=read_at(directory,'catalog.json',128_000)
+    if sha256(data).hexdigest().encode()!=read_at(directory,'READY',64):
+        raise ValueError('edition catalog seal mismatch')
+    return json.loads(data)
+
+
+def compatible(schema,name):
+    """Closed physical contracts. A filename or arbitrary metadata is not schema review."""
+    if name=='logs':
+        from .foundation_logs import LOG_SCHEMA
+        return schema.equals(LOG_SCHEMA,check_metadata=False)
+    fields=NATIVE+PITCH_FLAGS if name=='pitches' else RELATIONS[name]
+    if schema.names!=fields:return False
+    def expected(k):
+        if k=='game_date':return pa.date32()
+        if k in ('automatic','sequence_ok','completed'):return pa.bool_()
+        if k in TEXT or k in ('team','opponent','role','pitching_team','batting_team','previous_pitch_type','previous_description'):
+            return pa.string()
+        if k in REALS:return pa.float64()
+        if name=='plate_appearances' and k in ('hits','strikeouts','walks','at_bats'):return pa.int32()
+        return pa.int64()
+    return all(f.type==expected(f.name) for f in schema)
+
+
+def validate(directory,table,year,name):
+    meta=table.schema_arrow.metadata or {}
+    if name=='pitches' and b'foundation' not in meta:
+        try:os.stat('catalog.json',dir_fd=directory,follow_symlinks=False)
+        except FileNotFoundError:return  # conventional legacy file
+        if b'partition' in meta or b'relation' in meta:raise ValueError('incomplete foundation stamp')
+        try:os.stat('READY',dir_fd=directory,follow_symlinks=False)
+        except FileNotFoundError:return
+        raise ValueError('unmarked file inside a sealed edition')
+    stamp=partition(table,name)
+    if not stamp or not compatible(table.schema_arrow,name):raise ValueError('incompatible foundation')
+    index=catalog(directory)
+    if index['partitions'].get(str(year))!=stamp:raise ValueError('unsealed partition')
+    if name=='logs' and index['log_inputs'].get(str(year))!=meta[b'log_input'].decode():
+        raise ValueError('unsealed log partition')
+
+
+def logs_allowed(run):
+    return (os.getenv('BASEBALL_FOUNDATION_LOGS')=='1' and retrosheet.available(run)
+            and not run.context.local_material_excluded)
+
+
+def allowed(run):
+    return set(RELATIONS) - (set() if logs_allowed(run) else {'logs'})
+
+
+def partition(table, name):
+    meta=table.schema_arrow.metadata or {}
+    key=meta.get(b'partition', b'')
+    if not (meta.get(b'foundation')==b'savant-1' and meta.get(b'relation')==name.encode()
+            and re.fullmatch(rb'[0-9a-f]{64}',key)):
+        return None
+    if name=='logs' and (meta.get(b'credit')!=retrosheet.CREDIT.encode() or table.schema_arrow.names!=LOG_FIELDS
+                         or not re.fullmatch(rb'[0-9a-f]{64}',meta.get(b'log_input',b''))):
+        return None
+    return key.decode()
+
+
+def numeric(n, limit=1_500_000):
+    if type(n) is not int or not 0<=n<=limit: raise ValueError('invalid coverage metadata')
+    return n
+
+
+def coverage(table, year):
+    """Closed aggregate vocabulary only, never echo arbitrary Parquet key/value metadata."""
+    meta=table.schema_arrow.metadata
+    if not partition(table,'pitches'): return {}
+    days=numeric(int(meta[b'days']),366)
+    present=json.loads(meta[b'schema_days']); measured=json.loads(meta[b'non_null'])
+    output={}
+    for code,stats in json.loads(meta[b'coverage']).items():
+        if not re.fullmatch('[A-Z]{1,2}',code): raise ValueError('invalid competition code')
+        bounds=[date.fromisoformat(stats[k]) for k in ('first','last')]
+        if any(d.year!=year for d in bounds) or bounds[0]>bounds[1]: raise ValueError('invalid year')
+        output[code]=dict(first=str(bounds[0]),last=str(bounds[1]),
+                          **{k:numeric(stats[k]) for k in ('rows','games','dates','unlocated','automatic')})
+    if sum(s['rows'] for s in output.values())!=table.metadata.num_rows: raise ValueError('invalid coverage totals')
+    return dict(observed=output,days=days,
+                schema_days={k:numeric(present[k],days) for k in PITCHES if k in present},
+                non_null={k:numeric(measured[k],table.metadata.num_rows) for k in PITCHES if k in measured})
+
+
+def inventory(work, years):
+    result={}
+    if not work.root: return result
+    for year in years:
+        key=('foundation',year,logs_allowed(work.run))
+        if key not in work.metadata:
+            try:
+                with archive.season_file(work.root,year) as (part,_):
+                    stamp=partition(part,'pitches')
+                    summary=coverage(part,year)
+            except (KeyError, ValueError, OSError, TypeError, pa.ArrowException):
+                stamp=None
+            entries={}
+            if stamp:
+                for relation in sorted(allowed(work.run)):
+                    try:
+                        with archive.relation_file(work.root,year,relation) as (tab,_):
+                            if partition(tab,relation)==stamp:
+                                if relation=='logs':
+                                    dates=[date.fromisoformat(tab.schema_arrow.metadata[k].decode()) for k in (b'first',b'last')]
+                                    if any(d.year!=year for d in dates): continue
+                                    summary['logs_span']=list(map(str,dates))
+                                entries[relation]={k:str(tab.schema_arrow.field(k).type) for k in RELATIONS[relation]}
+                    except (ValueError,KeyError,OSError,pa.ArrowException): continue
+            work.metadata[key]=dict(**summary,relations=entries) if stamp else {}
+        if item:=work.metadata[key]: result[year]=item
+    return result
+
+
+def overview(work,years):
+    index=inventory(work,years)
+    if not index: return {}
+    relations={}
+    for name,grain in GRAINS.items():
+        subset=[y for y in index if name in index[y]['relations']]
+        if subset: relations[name]=grain if len(subset)==len(years) else {'grain':grain,'only':subset}
+    logs={y:v['logs_span'] for y,v in index.items() if 'logs_span' in v}
+    return {'relations':relations,**({'logs_span_all_competitions':logs} if logs else {}),
+            'regular_span_not_census':{y:[r['first'],r['last']] for y,v in index.items() if (r:=v['observed'].get('R'))},
+            'population':'Decisions include automatic awards and missing tracking. inspect_schema for field coverage by year.'}
+
+
+def bind(db, stack, root, years, relations, pitch_columns):
+    """Preserve per-file year checks even for joins, while letting Arrow prune columns/row groups."""
+    import pyarrow.dataset as ds
+    options=ds.ParquetFragmentScanOptions(thrift_string_size_limit=2_000_000,thrift_container_size_limit=50_000)
+    fmt=ds.ParquetFileFormat(default_fragment_scan_options=options)
+    statements={name:[] for name in relations}
+    stamps={};spans={}
+    for y in years:
+        tab,stream=stack.enter_context(archive.relation_file(root,y,'pitches'))
+        stamp=partition(tab,'pitches')
+        if stamp:
+            stamps[y]=stamp
+            if relations-{'logs'} and (r:=coverage(tab,y)['observed'].get('R')):
+                spans.setdefault('statcast_R',{})[y]=[r['first'],r['last']]
+        for name in sorted(relations):
+            if name=='pitches':
+                part,handle,fields=tab,stream,pitch_columns
+            else:
+                part,handle=stack.enter_context(archive.relation_file(root,y,name))
+                if not stamp or partition(part,name)!=stamp: raise ValueError('unbound derived relation')
+                if name=='logs':
+                    meta=part.schema_arrow.metadata
+                    stamps[y]={'partition':stamp,'logs':meta[b'log_input'].decode()}
+                    dates=[date.fromisoformat(meta[k].decode()) for k in (b'first',b'last')]
+                    if any(d.year!=y for d in dates) or dates[0]>dates[1]:raise ValueError('invalid logs interval')
+                    spans.setdefault('logs_all',{})[y]=list(map(str,dates))
+                fields=RELATIONS[name]
+            # Construct a fresh, closed schema. No path, filenames, undeclared fields
+            # (including des) or implicit hive partition columns are registered.
+            schema=pa.schema([part.schema_arrow.field(k) for k in fields])
+            if any(not (pa.types.is_integer(f.type) or pa.types.is_floating(f.type) or pa.types.is_boolean(f.type)
+                        or pa.types.is_string(f.type) or pa.types.is_date(f.type) or pa.types.is_timestamp(f.type)
+                        or pa.types.is_null(f.type)) for f in schema):
+                raise ValueError('unsupported physical field type')
+            data=ds.FileSystemDataset([fmt.make_fragment(handle)],schema,fmt)
+            token=f'__ba_{name}_{y}'
+            db.register(token,data)
+            bound=(f'season = {y}' if name in ('player_seasons','team_seasons') else
+                   f"game_date >= DATE '{y}-01-01' AND game_date < DATE '{y+1}-01-01'")
+            statements[name].append(f'SELECT * FROM {token} WHERE {bound}')
+    for name,arms in statements.items():
+        db.execute(f'CREATE TEMP VIEW {name} AS '+ ' UNION ALL '.join(arms))
+    return stamps,spans

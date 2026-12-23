@@ -24,11 +24,22 @@ def archive_root() -> Path | None:
 
 @contextmanager
 def season_file(root: Path, year: int):
+    with relation_file(root,year,'pitches') as (table,stream):
+        yield table, f'mlb_statcast_{year}.parquet'
+
+
+@contextmanager
+def relation_file(root: Path, year: int, relation: str):
+    """Keep the checked descriptor open for Arrow; never reopen a model-supplied path."""
+    from .foundation_catalog import RELATIONS
+    if type(year) is not int or not 1876<=year<=2100 or relation not in {'pitches',*RELATIONS}:
+        raise ValueError('unknown archive relation')
     if not root.is_absolute():
         raise ValueError('absolute archive root required')
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        filename = f'mlb_statcast_{year}.parquet'
+        prefix = 'mlb_statcast' if relation=='pitches' else relation
+        filename = f'{prefix}_{year}.parquet'
         fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         with os.fdopen(fd, 'rb') as stream:
             info = os.fstat(fd)
@@ -40,9 +51,13 @@ def season_file(root: Path, year: int):
                         or any(table.metadata.row_group(i).total_byte_size > 128_000_000
                                for i in range(table.num_row_groups))):
                     raise ValueError('partition too large')
-                if not pa.types.is_string(table.schema_arrow.field('player_name').type):
+                if relation=='pitches' and not pa.types.is_string(table.schema_arrow.field('player_name').type):
                     raise ValueError('invalid pitcher directory column')
-                yield table, filename
+                from .foundation_reader import validate
+                try:validate(directory,table,year,relation)
+                except (OSError,KeyError,TypeError,AttributeError) as exc:
+                    raise ValueError('incomplete edition metadata') from exc
+                yield table, stream
     finally:
         os.close(directory)
 
@@ -117,10 +132,17 @@ def lookup(root: Path | None, scope: Scope, run: Run, *, expected_id: int | None
                     return Missing(scope, 'ambiguous pitcher name' if ids else 'name not found in season pitcher directory')
                 player_id, = ids
             else:
-                with reader(run) as cur:
-                    player_id = identify(cur,scope,run)
-                    if isinstance(player_id,Missing):
-                        return player_id
+                from . import foundation_names
+                ids=foundation_names.lookup(foundation_names.directory(root,run),scope.player)
+                if len(ids)>1:return Missing(scope,'ambiguous player name')
+                if ids:
+                    player_id,=ids
+                    run.event('register_identity')
+                else:
+                    with reader(run) as cur:
+                        player_id = identify(cur,scope,run)
+                        if isinstance(player_id,Missing):
+                            return player_id
             if expected_id is not None and player_id != expected_id:
                 return Missing(scope, 'resolved ID differs from the referenced observation')
             metric = 'events' if scope.metric in EVENTS else scope.role if scope.metric=='pitch_rows' else MEASURES[scope.metric][0]

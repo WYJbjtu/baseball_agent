@@ -12,7 +12,8 @@ from pathlib import Path
 import re
 import threading
 
-from . import archive, pg
+from . import archive, foundation_reader, pg
+from .foundation_catalog import NOTES, PITCHES, RELATIONS
 from .runtime import Stop
 from .sql_lineage import MEASURES, display_bindings, grouping_keys, variants
 
@@ -26,7 +27,19 @@ CLUB_FIELDS = {
     'at_bat_number':'plate appearance sequence in game', 'pitch_number':'pitch sequence in PA',
     'is_starter':'source starter indicator; check categories before use',
 }
-COLUMNS = tuple(dict.fromkeys([*FIELDS, 'sz_top','sz_bot','zone','balls','strikes','description','inning','game_type',*CLUB_FIELDS]))
+LEGACY = tuple(dict.fromkeys([*FIELDS,*CLUB_FIELDS]))
+COLUMNS = tuple(dict.fromkeys([*LEGACY,*PITCHES]))
+DEFINITIONS = {k:v[0] for k,v in FIELDS.items()} | CLUB_FIELDS | NOTES
+BASES = {'pitches','players',*RELATIONS}
+# Additional direct grouping vocabulary is NOT permission to declassify a private extract.
+GROUP_FIELDS = set('''type pitch_name pitch_number game_year bb_type launch_speed_angle hit_location
+    previous_pitch_type previous_description automatic sequence_ok outs_when_up bat_score_diff home_score_diff
+    if_fielding_alignment of_fielding_alignment n_thruorder_pitcher n_priorpa_thisgame_player_at_bat
+    team opponent role season entry_inning exit_inning observed_order completed first_outs_when_up
+    pitcher_count batter_count game_number park_code retro_team retro_opponent is_home lineup_slot
+    lineup_order is_pinch_hitter is_pinch_runner is_dh pitcher_order'''.split())
+PLAYER_IDS = {'player_id','pitcher','batter','previous_pitcher','first_pitcher','first_batter',
+              *(f'fielder_{k}' for k in range(2,10)),*(f'{prefix}on_{k}b' for prefix in ('','first_') for k in (1,2,3))}
 FILTER_FIELDS = {'game_type','pitch_type','stand','p_throws','pitching_team','batting_team','balls','strikes','inning','game_date','description'}
 DIMENSIONS = {'pitch_type','game_type','pitcher','batter','player_name','player_id','game_pk','game_date','inning','p_throws','stand','zone','balls','strikes','events','description'} | (set(CLUB_FIELDS)-{'at_bat_number','pitch_number'})
 ID = re.compile(r'[a-zA-Z_][a-zA-Z_0-9]{0,62}\Z', re.ASCII)
@@ -99,7 +112,7 @@ def schema(source,years,work):
         if meta['state']!='reader verified':raise ToolError('unavailable source: '+meta['state'])
         cols=meta['tables']['public.statcast_pitches']
         # Project-authored common view, not a transfer of the local PG RAG edition.
-        return {k:cols[pg_field(k)] for k in COLUMNS if pg_field(k) in cols}
+        return {k:cols[pg_field(k)] for k in LEGACY if pg_field(k) in cols}
     if source!='parquet':raise ToolError('expected parquet or postgres')
     years_ok(years)
     if work.root is None:raise ToolError('archive not configured')
@@ -108,7 +121,9 @@ def schema(source,years,work):
     schemas=[]
     try:
         for y in years:
-            with archive.season_file(work.root,y) as (p,_):schemas.append({f.name:str(f.type) for f in p.schema_arrow if f.name in COLUMNS})
+            with archive.season_file(work.root,y) as (p,_):
+                names=COLUMNS if foundation_reader.partition(p,'pitches') else LEGACY
+                schemas.append({f.name:str(f.type) for f in p.schema_arrow if f.name in names})
     except FileNotFoundError:raise ToolError('missing Parquet partition; check catalog for PostgreSQL coverage') from None
     return {k:v for k,v in schemas[0].items() if all(s.get(k)==v for s in schemas)}
 
@@ -160,7 +175,7 @@ def private_result(tree,inputs):
         sources={alias:obj for alias,(_,obj) in sc.selected_sources.items()}
         physical={obj.name for obj in sources.values() if isinstance(obj,exp.Table)}
         inherited={obj for obj in sources.values() if isinstance(obj,Scope) and obj in filtered}
-        if not physical.intersection({'pitches','players'}) and not inherited:continue
+        if not physical.intersection(BASES) and not inherited:continue
         consumed.update(inherited)
         select=sc.expression
         if not isinstance(select,exp.Select):return True
@@ -197,7 +212,7 @@ def private_result(tree,inputs):
                 # Never let a relabelled measurement masquerade as a dimension.
                 term=aliases[term.name]
             for col in term.find_all(exp.Column):
-                if col.name in DIMENSIONS or col.table in safe:continue
+                if col.name in DIMENSIONS or col.name in GROUP_FIELDS or col.table in safe:continue
                 owner=sources.get(col.table) if col.table else next(iter(sources.values())) if len(sources)==1 else None
                 if not isinstance(owner,Scope) or col.name not in filtered.get(owner,()):return True
     return bool(filtered.keys()-consumed)
@@ -246,6 +261,15 @@ def method_notes(tree):
             notes.append('Inning 1 participants are NOT verified starters. Require a separate role or sequence record; do not pick one by name, ID or pitch count.')
     if fields & {'plate_x','plate_z'}:
         notes.append('Plate coordinates measure location, not movement, break or intended target.')
+    if fields & {'pitch_number','previous_pitch_type','previous_description'}:
+        notes.append('Sequence keys order recorded decisions, including automatic awards. Check sequence_ok, missing types and any substitutions before interpreting adjacent throws.')
+    relations={t.name for t in tree.find_all(exp.Table)}
+    if 'logs' in relations:
+        notes.append('Retrosheet participant credits: check unmatched game and player IDs; non-pitchers have NULL pitcher_order. Reduce to one side per gid before summing team runs. Do not repeat outing totals per pitch.')
+    if relations & {'player_seasons','team_seasons','appearances'}:
+        notes.append('Keep roles separate. Each decision contributes to both a pitcher and batter. Ending IDs need not receive official credit.')
+    if 'observed_order' in fields:
+        notes.append('First observed pitching entry is a proxy; verify pitcher_order against compatible logs for a credited role.')
     if 'zone' in fields:
         notes.append('Zone codes measure location. Outside-zone bins do not isolate the edges or corners. Check nulls and denominators separately.')
     return notes
@@ -300,7 +324,7 @@ def aggregate_input(tree, inputs):
             or any(k not in ('expressions','from_','where','distinct','order') and v for k,v in tree.args.items())
             or tree.find(exp.Subquery,exp.Window,exp.AggFunc) or tree.args.get('distinct') and tree.args['distinct'].args.get('on')):
         return {}
-    if not all(isinstance(e,exp.Column) and e.name in COLUMNS for e in tree.expressions):return {}
+    if not all(isinstance(e,exp.Column) and e.name in LEGACY for e in tree.expressions):return {}
     fields=[e.name for e in tree.expressions]
     if not all(isinstance(t,exp.EQ) and isinstance(t.this,exp.Column) and isinstance(t.expression,exp.Literal)
                and t.this.name in FILTER_FIELDS | {'pitcher','batter'}
@@ -380,6 +404,7 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     for ref,t in inputs.items():
         if not re.fullmatch(r'[rt]\d{1,3}',ref) or not all(ID.fullmatch(k) for k in t['columns']):raise ToolError('use identifier column aliases for a dependent join')
     if source=='postgres':allowed.add('players')
+    if source=='parquet':allowed.update(foundation_reader.allowed(run))
     compiled,used,tree=compile_query(sql,source,allowed)
     spatial_meta=None
     if zone:
@@ -446,11 +471,15 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     for n in tree.walk():
         if isinstance(n,(exp.EQ,exp.In,exp.Like,exp.ILike)) and isinstance(n.this,exp.Column) and n.this.name.lower()=='player_name' and any(isinstance(v,exp.Literal) for v in [n.expression,*n.expressions]):
             raise ToolError('resolve_entity first, then filter on the stable pitcher or batter MLBAM ID; player_name is only a label')
-        if isinstance(n,(exp.EQ,exp.In)) and isinstance(n.this,exp.Column) and n.this.name.lower() in ('pitcher','batter','player_id'):
+        if isinstance(n,(exp.EQ,exp.In)) and isinstance(n.this,exp.Column) and n.this.name.lower() in PLAYER_IDS:
             vals=[n.expression] if isinstance(n,exp.EQ) else n.expressions
             if any(isinstance(v,exp.Literal) and v.this.isdecimal() and int(v.this) not in known_ids for v in vals):
                 raise ToolError('unbound MLBAM literal: resolve_entity or JOIN the actual selected input_artifact')
-    if source!='artifacts' and 'pitches' not in used:raise ToolError('use resolve_entity for directory searches')
+    native=used & ({'pitches'} | set(RELATIONS))
+    if source!='artifacts' and not native:raise ToolError('use resolve_entity for directory searches')
+    if native & RELATIONS.keys():
+        scope_info['relations']=sorted(native)
+        if 'logs' in native:scope_info['retrosheet']=True
     # Native pitch extracts stay worker-local. Only a grouped projection of
     # private inputs can be a processor-facing result. SQL still has full use
     # of intermediate records for joins, CTEs and downstream local work.
@@ -505,18 +534,14 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     import duckdb
     import pyarrow as pa
     config={'enable_external_access':'false','allow_unsigned_extensions':'false','autoload_known_extensions':'false','autoinstall_known_extensions':'false','python_enable_replacements':'false','memory_limit':'384MB','threads':'2','max_temp_directory_size':'0B'}
-    with closing(duckdb.connect(':memory:',config=config)) as db, ExitStack() as stack:
+    with ExitStack() as stack, closing(duckdb.connect(':memory:',config=config)) as db:
         try:
             if source=='parquet':
-                # Load only the query's referenced columns into a reusable local relation.
-                requested=required|{n.name for n in tree.find_all(exp.Column)}
-                names=[k for k in cols if k in requested] or ['game_date']
-                if any(isinstance(n,exp.Star) and not isinstance(n.parent,exp.Count) for n in tree.walk()):names=list(cols)
-                if 'game_date' not in names:names.append('game_date')
-                for i,y in enumerate(years):
-                    part,_=stack.enter_context(archive.season_file(work.root,y))
-                    db.register('batch_input',pa.RecordBatchReader.from_batches(pa.schema([part.schema_arrow.field(k) for k in names]),part.iter_batches(columns=names,use_threads=False)))
-                    db.execute(('CREATE TEMP TABLE pitches AS ' if i==0 else 'INSERT INTO pitches ')+f"SELECT * FROM batch_input WHERE game_date >= DATE '{y}-01-01' AND game_date < DATE '{y+1}-01-01'");db.unregister('batch_input')
+                try:stamps,spans=foundation_reader.bind(db,stack,work.root,years,native,cols)
+                except (OSError,KeyError,ValueError,pa.ArrowException):
+                    raise ToolError('unavailable or incompatible Parquet relation in selected years; inspect_schema') from None
+                if stamps:scope_info['partitions']=stamps
+                if spans:scope_info['source_spans_not_census']=spans
             for ref in used & inputs.keys():
                 tab=inputs[ref];db.register(ref,pa.table({k:[r[i] for r in tab['rows']] for i,k in enumerate(tab['columns'])}))
             db.execute('SET lock_configuration=true')

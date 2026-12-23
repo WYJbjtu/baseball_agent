@@ -17,7 +17,7 @@ For example, this Analytics action compares two classifications by recorded batt
 
 ## Reading a panel
 
-`n` counts observed pitch rows, **not** plate appearances or certified complete totals. `located` counts rows with finite `plate_x` and `plate_z`; personal mode additionally requires finite `sz_top > sz_bot`. `n − located` is excluded from all location shares. Record-level estimates of the zone are not the rulebook strike decision. Every interval is lower-inclusive and upper-exclusive. Coordinates describe the ball center at the plate, **not** a physical trajectory, intent or umpire call.
+`n` counts observed pitch rows, **not** plate appearances or certified complete totals. Staged rows can include automatic decisions without a throw. `located` counts rows with finite `plate_x` and `plate_z`; personal mode additionally requires finite `sz_top > sz_bot`. `n − located` is excluded from all location shares. Record-level estimates of the zone are not the rulebook strike decision. Every interval is lower-inclusive and upper-exclusive. Coordinates describe the ball center at the plate, **not** a physical trajectory, intent or umpire call.
 
 | Axis | Definition |
 |---|---|
@@ -33,4 +33,12 @@ For example, this Analytics action compares two classifications by recorded batt
 - Judge and Composer receive bounded named group summaries, with row offsets for omitted groups. A complete two-group summary with positive denominators includes the higher and lower inside-share labels and an unrounded percentage-point gap (null labels for a tie). This compares shares, not counts. The cited table still contains every bin.
 - A single `locations` comparison binds up to 36 panels in one zone mode, at most six per page and six components total, including any other views. One selector shares its scale **across its pages**. Separate selectors are independent. The intensity scale is shared and uses each bin's share of **all located pitches in that panel**, not its share of displayed cells or of the union of all panels. Compare sample sizes and exclusions before interpreting intensity differences. A zero denominator cannot produce a plot. No mixing fixed and personal frames in one shared-scale plot.
 
-Run `python -m pytest -q tests/test_spatial.py` for synthetic SQL integration, frame boundaries, missing measurements, count/season/handedness splits, scope, private-data guards and reuse. No private partitions or live provider are required.
+## Movement is not a plate map
+
+When available, `pfx_x` and `pfx_z` measure **horizontal and vertical movement in catcher-view feet**, not crossing points or total drop. For player cards or season trends, project e.g. `AVG(pfx_x) AS horizontal, COUNT(pfx_x) AS nx, AVG(pfx_z) AS vertical, COUNT(pfx_z) AS nz` with the player, season and pitch-type scope. Counts can differ; require both coordinates on the same rows for a paired comparison. Project split keys such as `previous_pitch_type` to keep those groups visible on cards. A `locations` request still uses only plate coordinates. Do not overlay movement, release points or hit-chart coordinates on that frame.
+
+Native cards bind known units and matching non-null counts from the checked expression, not an alias. Examples include release extension and swing length (ft), bat speed (mph) and arm angle (°). A measured bat-speed mean is not Savant’s top-90% average. `spin_axis` wraps at 360°: cards label SQL summaries as linear, and the linear trend view rejects them. Use circular methods for direction. No unit is inferred for `api_break_*` (verify source scale), `miss_distance` or transformed expressions.
+
+A population `trend` can bind one **direct**, single-table regular-season series by the year of `game_date`, without a player identity. It must use the full result, one eligible mean with matched measured count or a checked count ratio, fixed allowed filters and distinct years. No selector-supplied points. A rate’s projected count operands appear only when the actual expressions match. Intervening years not shown use a dashed segment, not interpolated observations. See [verification and limits](../engineering/DATA_FOUNDATION_UPGRADE.md).
+
+Run `python -m pytest -q tests/test_spatial.py tests/test_foundation_guidance.py tests/test_foundation.py` for synthetic SQL integration, frame boundaries, missing measurements, count/season/handedness splits, scope, private-data guards and reuse. No private partitions or live provider are required.

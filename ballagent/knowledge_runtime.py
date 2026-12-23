@@ -302,12 +302,15 @@ def planner_context(request, work, initial):
                 columns=lab.logical_schema(source,years if source=='parquet' else [],work)
                 from .awareness import affordances
                 reply['dataset']={'source':source,'pitches':columns,'possibilities_not_evidence':affordances(columns)}
-                if source=='parquet':reply['dataset']['partition_intersection' if request.years else 'sample_only']=years
+                if source=='parquet':
+                    from .foundation_reader import overview
+                    reply['dataset']['partition_intersection' if request.years else 'sample_only']=years
+                    reply['dataset'].update(overview(work,years))
                 else:reply['dataset']['date_coverage']=run.pg_inventory.get('date_coverage')
             except sql_tools.ToolError as exc:reply['dataset']=str(exc)
             except _UNAVAILABLE:reply['dataset']='unable to read selected logical metadata'
     if request.fields:
-        reply['definitions_not_availability']={k:sql_tools.CLUB_FIELDS.get(k) or sql_tools.FIELDS.get(k,['no project definition'])[0] for k in request.fields}
+        reply['definitions_not_availability']={k:sql_tools.DEFINITIONS.get(k,'no project definition') for k in request.fields}
     if request.artifacts:
         reply['artifacts_untrusted']={ref:inspect_task(run,ref,'planner',offset=offset) or 'unknown or unavailable'
                                       for ref,offset in request.artifacts.items()}

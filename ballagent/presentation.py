@@ -53,7 +53,7 @@ Write the complete answer FIRST. Deliver explicitly requested components (see re
 • For each play verify the sequence: fielder → receiver → next receiver. Movement {"type":"move","points":["F3","1B"]} (blue dotted) starts at the COVERING fielder, not the thrower. A throw {"type":"throw","points":["SS","2B"]} (brick solid) goes to the receiving bag or exact cutoff point. Actions are chronological. After a move, the named defender is at that destination for subsequent actions. Start the next throw THERE. One per leg, in order. Draw NO throw when holding. No other action types. No simultaneous alternative outcomes: use separate boards near their paragraphs or explain the alternative in prose. Only use view:"zone" for pitching targets, never a field or decision tree. Catcher view [0,0] lower left to [1,1] upper right, numbered markers for illustrative targets, not trajectories.
 • Dated schematic: {"kind":"park","park":"CODE@2025","after":1} (ONLY these three keys, never title or view) or add "park":"CODE@2025" to a field board. Replace CODE with the club abbreviation. Markers use short position initials; describe responsibilities in legend instead of long marker labels. For a named park lesson use the same dated park key on both the field board and any requested park profile; these built-in presentation assets work without research or images. Select the exact key from park_editions for an appropriate venue, never depict another season with it. For unsupported years omit park; generic field. Park assets are not evidence for facts in prose. Do not claim you cannot show an illustration simply because no figures are attached.
 '''
-MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For a line chart across years use {"kind":"trend","ref":"t0","metrics":[{"column":"speed","unit":"mph","n":"n"}],"after":1}. Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
+MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. A compatible single-table annual population trend can also show contact shares or measured characteristics without player cards. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For a line chart across years use {"kind":"trend","ref":"t0","metrics":[{"column":"speed","unit":"mph","n":"n"}],"after":1}. Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
 • For a native plate distribution use {"kind":"locations","ref":"t0","display":"heat"} (or display:"density" or "scatter" for binned locations). Use all groups for the requested comparison; one selector automatically splits up to 36 groups into ≤6 panels per page with a common scale. Optional zero-based rows in desired order. Use refs:["t0","t1"] instead of ref for separate comparable tables. Use separate selectors with different rows and after for distinct comparisons near their interpretations; each selector has its own scale. Six pages TOTAL across all visuals. Never draw measured locations yourself. No locations without a native distribution.\n'''
 
 
@@ -440,6 +440,11 @@ def player(t, values, role, source, version):
     filters = [f'{title}{dims[k]}' for k, title in [('pitch_type', ''), ('stand', 'Bats '), ('p_throws', 'Throws '),
                ('balls', 'Balls '), ('strikes', 'Strikes '), ('inning', 'Inning '), ('game_date', ''),
                ('description', '')] if dims.get(k) is not None]
+    if native:
+        from .sql_tools import GROUP_FIELDS, PITCHES
+        # Keep projected pitch splits visible, including an unclassified group.
+        for key in sorted(dims.keys() & GROUP_FIELDS & set(PITCHES)):
+            filters.append(f"{key.replace('_', ' ')}: {dims[key] if dims[key] is not None else 'unknown'}")
     # A matchup is not a whole-season line. Keep the other side of a
     # role-specific selection visible, including a single bound WHERE subject.
     opponent = 'batter' if role == 'pitcher' else 'pitcher'
@@ -476,6 +481,8 @@ def measure(m, values, version):
     # Preserve both operands without claiming the denominator is an
     # independently validated sample size (e.g. K/BB isn't a proportion).
     extra_fields={}
+    if scale:=version.get('population_scales',{}).get(m.column):
+        require(not unit or unit==('fraction' if scale==1 else '%'), 'population ratio scale mismatch')
     if pair:=version.get('ratio_components',{}).get(m.column):
         require(not unit or unit==('fraction' if pair['multiplier']==1 else '%'), 'count ratio scale mismatch')
         num,den=pair['numerator'],pair['denominator']
@@ -489,7 +496,7 @@ def measure(m, values, version):
     valid = version.get('samples', {}).get(m.column, [])
     sample = m.n if m.n in valid else next(iter(valid), None)
     n = integer(values[sample]) if sample and values[sample] is not None else None
-    places = m.places if m.places is not None else (0 if type(value) is int else 2)
+    places = m.places if m.places is not None else (0 if type(value) is int else 4 if scale==1 and not unit else 2)
     label = version.get('measure_labels', {}).get(m.column, m.column.replace('_', ' '))
     if extra := version.get('measure_filters', {}).get(m.column):
         label += ' · ' + ', '.join(f'{k}={v}' for k,v in extra.items())
@@ -570,9 +577,20 @@ def cards(view, run):
                     pitch = values.pop('pitch_type') if mix else None
                     version = row_version(t, values, role)
                     if not mix:
-                        metrics = selected or [Metric(column=k) for k in default_columns(t, version)[:6]]
+                        defaults=version.get('population_metrics') if view.kind=='trend' else None
+                        metrics = selected or [Metric(column=k) for k in (defaults or default_columns(t, version))[:6]]
                         version = measurement_scope(version, [m.column for m in metrics])
-                    record = player(t, values, role, source, version)
+                    if view.kind=='trend' and version.get('population_metrics'):
+                        require(len(keys)==1 and not role and not view.rank and not view.rows
+                                and len(metrics)==1 and metrics[0].column in version['population_metrics'],
+                                'use one verified annual population measure over the full table')
+                        year=integer(values[version['season_column']],1876)
+                        require(year in t['years'] and t['source'] in ('parquet','postgres') and not t.get('inputs'))
+                        filters=', '.join(f'{k}={v}' for k,v in version['filters'].items() if k!='game_type')
+                        record=dict(player=None,name='Observed population',role=None,year=year,period='Regular season',
+                                    team=None,filters=filters,source=source,metrics={})
+                    else:
+                        record = player(t, values, role, source, version)
                     require(record['year'] is not None or view.kind=='players', 'pooled row is not a season')
                     if mix:
                         require(not parts or record == first)
@@ -583,6 +601,7 @@ def cards(view, run):
                     require(metrics and len({m.column for m in metrics}) == len(metrics), 'missing or duplicate metric selection')
                     if view.kind == 'trend':
                         require(len(metrics) == 1, 'trend needs one metric')
+                        require(metrics[0].column not in version.get('circular_columns', ()), 'linear trend cannot show circular angles')
                         require(version.get('season_column') or set(version.get('dimensions', ())) & {'year', 'season'}
                                 or len(t['years']) == 1, 'trend needs a verified season')
                         if len(keys) > 1:
@@ -713,6 +732,7 @@ def bound_scope(run, spec, ref, record):
             scope.pop('pitch_type', None)  # the first row is not the scope of the repertoire
         role, pid = record['role'], record['player']
         scope['year'] = record['year']
+        if spec['kind']=='trend' and pid is None:return scope
     labels = [str(pid), f'MLBAM {pid}', tab.get('labels', {}).get(str(pid)), *player_aliases(pid)]
     labels.extend(s['name'] for s in version.get('subjects', []) if s['role'] == role and s['mlbam'] == pid)
     for query, candidates in tab.get('entities', {}).items():
@@ -751,6 +771,10 @@ def selectors(run):
             continue
         if counts := version.get('pitch_counts'):
             offer(ref=ref, kind='mix', count=counts[0])
+        if version.get('population_metrics'):
+            for column in version['population_metrics'][:6]:
+                offer(ref=ref,kind='trend',metrics=[column])
+            continue
         if not (version.get('variants') or default_columns(t, version)):
             continue
         # A row with two players is a matchup, not a license to guess a role.

@@ -229,7 +229,8 @@ globalThis.Scorebook=(()=>{
     const [label,unit,places]=metricInfo(key,first.metrics[key]),vals=data.map(d=>d.metrics[key].value);
     const hi=Math.max(...vals),lo=Math.min(...vals),delta=hi-lo||1;
     const fig=el('figure','trend');
-    const title=[catalog.identities[first.player]?.[0] || catalog.players.players?.[first.player]?.name || first.name,first.role,first.team,scopeLabel(first.filters),label,unit].filter(Boolean).join(' · ');
+    const subject=first.player===null ? first.name : catalog.identities[first.player]?.[0] || catalog.players.players?.[first.player]?.name || first.name;
+    const title=[subject,first.role,first.team,scopeLabel(first.filters),label,unit].filter(Boolean).join(' · ');
     fig.append(el('figcaption','kicker',title));
     const samples=data.map(d=>sample(d.metrics[key]).replace('n = ','n='));
     const span=data.at(-1).year-first.year,step=Math.max(85,...samples.map(s=>s.length*8+8));
@@ -238,8 +239,11 @@ globalThis.Scorebook=(()=>{
     plot.style.minWidth=width*.82+'px';
     plot.style.maxWidth=Math.min(660,width*1.25)+'px';
     const pts=data.map((d,i)=>[margin+(d.year-first.year)*(width-2*margin)/span,118-(vals[i]-lo)/delta*85]);
-    plot.append(Boards.svg('path',{d:`M10 33H${width-10}M10 75H${width-10}M10 118H${width-10}`,stroke:'#d5d8d7','stroke-dasharray':'3 3'}),
-      Boards.svg('polyline',{points:pts.join(' '),stroke:'#1c344e','stroke-width':3,fill:'none'}));
+    plot.append(Boards.svg('path',{d:`M10 33H${width-10}M10 75H${width-10}M10 118H${width-10}`,stroke:'#d5d8d7','stroke-dasharray':'3 3'}));
+    for(let i=1;i<pts.length;i++){
+      const gap=data[i].year-data[i-1].year>1;
+      plot.append(Boards.svg('polyline',{points:pts.slice(i-1,i+1).join(' '),stroke:'#1c344e','stroke-width':3,fill:'none',...(gap?{'stroke-dasharray':'5 6'}:{})}));
+    }
     pts.forEach(([x,y],i)=>plot.append(Boards.svg('circle',{cx:x,cy:y,r:5,fill:'#a93f32',stroke:'white'}),
       Boards.svg('text',{x,y:y-13,'text-anchor':'middle','font-weight':700},number(vals[i],places)),
       Boards.svg('text',{x,y:148,'text-anchor':'middle'},data[i].year),
@@ -251,6 +255,7 @@ globalThis.Scorebook=(()=>{
       sources.get(d.source).push(d.year);
     }
     const basis=Array.from(sources,([source,years])=>sources.size===1?source:`${years.join(', ')}: ${source}`);
+    if(span>data.length-1)basis.push('Dashed: intervening seasons not shown');
     fig.append(viewport,el('div','attribution',[first.period,...basis].join(' · ')));return fig;
   }
   function axes(art,heat,personal){

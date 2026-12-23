@@ -2,6 +2,8 @@
 
 This follows [Investigation completion](INVESTIGATION_COMPLETION.md). The hard part in these checks was often **which observations belong together**, not the arithmetic. The system could run a valid query, support a table and still answer a different question. A method in context can help. It cannot certify that the model used it.
 
+**Edition note:** The results here describe the earlier 26-field installation and the first 17-method playbook. The [foundation upgrade](DATA_FOUNDATION_UPGRADE.md) adds ordered and situational observations, new relations and five more methods. Its independent controls and model runs use different data, not a repeat of this matched trial.
+
 ## What changed
 
 * [Read-only source profile](../knowledge/PITCH_DATA.md): both sources have enough information for player-games, terminal outcomes, opponent edges, count states and contact comparisons. They do **not** provide ordered PA/pitch keys, verified role, club or base-out state. A field being present doesn't mean the year's tracking or the season itself is complete. The retained samples and ingestion filters matter.

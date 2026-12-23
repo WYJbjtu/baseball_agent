@@ -5,6 +5,24 @@ MEASURES = {'release_speed':('pitch speed','mph'), 'release_spin_rate':('spin','
             'plate_x':('plate x','ft'), 'plate_z':('plate z','ft'), 'launch_angle':('launch angle','°')}
 
 
+# MEASURES also gates aggregate release from private extracts. Display metadata
+# for a direct pitches query must not enlarge that permission.
+DISPLAY_MEASURES = {
+    **MEASURES,
+    'pfx_x':('horizontal movement (catcher view)','ft'),
+    'pfx_z':('vertical movement (catcher view)','ft'),
+    # api_break_* scales need source validation; do not stamp an inferred unit.
+    'release_pos_x':('release x','ft'), 'release_pos_y':('release y','ft'), 'release_pos_z':('release z','ft'),
+    'release_extension':('release extension','ft'), 'effective_speed':('effective speed','mph'),
+    'arm_angle':('arm angle','°'), 'spin_axis':('spin axis (0° = 360°)','°'),
+    'bat_speed':('bat speed','mph'), 'swing_length':('swing length','ft'),
+    'attack_angle':('attack angle','°'), 'attack_direction':('attack direction','°'),
+    'swing_path_tilt':('swing path tilt','°'), 'hyper_speed':('adjusted exit speed','mph'),
+    'intercept_ball_minus_batter_pos_x_inches':('intercept minus batter x','in'),
+    'intercept_ball_minus_batter_pos_y_inches':('intercept minus batter y','in'),
+}
+
+
 def row_version(tab, values, role=None):
     """Resolve separate rows (UNION) or separate measurements (CASE/FILTER)."""
     version=tab.get('version',{})
@@ -79,6 +97,8 @@ def role_bindings(out, scopes):
                        'display_ids':{role:pid},'filters':filters,'aggregate_columns':metrics+counts,
                        'count_columns':counts,'pitch_samples':counts,
                        **{k:{n:out[k][n] for n in metrics} for k in ('units','measure_labels','samples')}}
+        if circular:=[m for m in metrics if m in out.get('circular_columns',())]:
+            choices[role]['circular_columns']=circular
     if choices:out['role_bindings']=choices
 
 
@@ -207,29 +227,48 @@ def ratio_components(tree):
             counts.setdefault(value,[]).append(e.alias)
     out={}
     for e in tree.expressions:
-        ratio=e.unalias()
+        ratio=e.unalias().unnest()
         if not e.alias or not isinstance(ratio,exp.Div):continue
         num,den=ratio.this,ratio.expression
         if isinstance(den,exp.Nullif) and den.expression==exp.Literal.number(0):den=den.this
-        if not isinstance(num,exp.Mul):continue
-        factor,term=num.this,num.expression
-        if not isinstance(factor,exp.Literal):factor,term=term,factor
+        if isinstance(num,exp.Cast) and num.to.this.value=='DOUBLE':
+            factor,term=exp.Literal.number('1.0'),num.this
+        elif isinstance(num,exp.Mul):
+            factor,term=num.this,num.expression
+            if not isinstance(factor,exp.Literal):factor,term=term,factor
+        else:continue
         if not isinstance(factor,exp.Literal) or factor.is_string or factor.this not in ('1.0','100.0'):continue
         if len(counts.get(term,()))==len(counts.get(den,()))==1 and term!=den:
             out[e.alias]={'numerator':counts[term][0],'denominator':counts[den][0],'multiplier':int(float(factor.this))}
     return out
 
 
+def count_ratio_scale(expr):
+    """Scale of a count/count expression, independently of whether counts are projected."""
+    from sqlglot import exp
+    ratio=expr.unalias().unnest()
+    if not isinstance(ratio,exp.Div):return None
+    num,den=ratio.this,ratio.expression
+    if isinstance(den,exp.Nullif) and den.expression==exp.Literal.number(0):den=den.this
+    factor=1
+    if isinstance(num,exp.Cast) and num.to.this.value=='DOUBLE':num=num.this
+    elif isinstance(num,exp.Mul) and num.this in (exp.Literal.number('1.0'),exp.Literal.number('100.0')):
+        factor=int(float(num.this.this));num=num.expression
+    elif ratio.args.get('typed') is not False:return None  # possible integer division
+    if all(isinstance(v.this if isinstance(v,exp.Filter) else v,exp.Count) for v in (num,den)):
+        return factor
+
+
 def display_bindings(tree, *, extract=None):
     """Trace exact field, role and measured-count lineage through transparent scopes."""
     from sqlglot import exp
     from sqlglot.optimizer.scope import traverse_scope
-    from .sql_tools import COLUMNS, DIMENSIONS, where_terms
+    from .sql_tools import COLUMNS, DIMENSIONS, GROUP_FIELDS, where_terms
     if (combined:=variants(tree,display_bindings)) is not None:return combined
     if tree.find(exp.Union):
         return {'dimensions':[], 'aggregate_columns':[],
                 'binding_warning':'Complex UNION: verify quantities, roles and denominators in the underlying branches.'}
-    scopes={};raw_scopes=set();meta={}
+    scopes={};raw_scopes=set();meta={};direct=False
     for scope in traverse_scope(tree):
         select=scope.expression
         meta=scopes[scope]={}
@@ -293,7 +332,7 @@ def display_bindings(tree, *, extract=None):
         if info[0]=='field':
             field=info[1]
             if name==field or field=='season' and name=='year':out['dimensions'].append(name)
-            elif field in DIMENSIONS:out.setdefault('dimension_columns',{})[field]=name
+            elif field in DIMENSIONS or field in GROUP_FIELDS:out.setdefault('dimension_columns',{})[field]=name
             if field in ('pitcher','batter'):out.setdefault('role_columns',{})[field]=name
             if field=='season':out['season_column']=name
             if field=='player_name':out['pitcher_name_column']=name
@@ -310,10 +349,14 @@ def display_bindings(tree, *, extract=None):
             _,owner,column,raw,predicate,required,original,op=info
             if raw and original=='player_name' and op in ('min','max') and predicate is None:
                 out['pitcher_name_column']=name
-            if raw and original in MEASURES:
-                title,unit=MEASURES[original]
+            if raw and original in DISPLAY_MEASURES:
+                title,unit=DISPLAY_MEASURES[original]
+                statistic='mean' if op=='avg' else op
+                if original=='spin_axis':
+                    out.setdefault('circular_columns',[]).append(name)
+                    statistic='linear '+statistic
                 out.setdefault('units',{})[name]=unit
-                out.setdefault('measure_labels',{})[name]=('mean' if op=='avg' else op)+' '+title
+                out.setdefault('measure_labels',{})[name]=statistic+' '+title
                 if len(scopes)==1 and not extract and predicate is not None:
                     fields=condition_fields(predicate)
                     if fields and (scope:=conditional_scope(fields)):
@@ -327,4 +370,26 @@ def display_bindings(tree, *, extract=None):
             out.setdefault('samples',{})[name]=counts
     if conditional and not out.get('role_columns'):role_bindings(out,conditional)
     if pairs:=ratio_components(tree):out['ratio_components']=pairs
+    # One direct annual series, no player/club, unverified subsets or year-specific
+    # formula branches. Bind only measured means with n or explicit count ratios.
+    terms=where_terms(tree)
+    tags={t.this.name:t.expression.this for t in terms if isinstance(t,exp.EQ) and isinstance(t.this,exp.Column)
+          and t.this.name in ('game_type','description','pitch_type','stand','p_throws')
+          and isinstance(t.expression,exp.Literal) and t.expression.is_string and len(t.expression.this)<=32}
+    if (len(scopes)==1 and direct and out.get('season_column') and tree.args.get('group')
+            and not tree.find(exp.Window,exp.Subquery,exp.Join,exp.Having,exp.Limit,exp.Offset)
+            and len(tree.args['group'].expressions)==1 and not tree.args.get('distinct')
+            and len(tags)==len(terms) and tags.get('game_type')=='R'):
+        eligible=[]
+        expressions={e.alias_or_name:e for e in tree.expressions}
+        for name in out['aggregate_columns']:
+            expr=expressions[name]
+            fields={c.name for c in expr.find_all(exp.Column)}
+            if not fields or fields - (DISPLAY_MEASURES.keys() | {'bb_type','launch_speed_angle','description','pitch_type','automatic'}):continue
+            scale=count_ratio_scale(expr)
+            if scale:out.setdefault('population_scales',{})[name]=scale
+            measured=(name in out.get('units',{}) and out.get('samples',{}).get(name)
+                      and isinstance(expr.unalias(),exp.Avg) and isinstance(expr.unalias().this,exp.Column))
+            if scale or name in out.get('ratio_components',{}) or measured:eligible.append(name)
+        if eligible:out.update(population_metrics=eligible,filters=tags)
     return out
