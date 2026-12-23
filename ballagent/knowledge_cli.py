@@ -9,6 +9,7 @@ def parser(subs):
         t=s.add_parser(cmd,help='build from approved inputs; existing revisions survive');t.add_argument('--archive',type=Path);t.add_argument('--legacy-players',type=Path);t.add_argument('--daily-cache',type=Path)
     for cmd in ('audit','status','coverage'):s.add_parser(cmd)
     t=s.add_parser('season',help='apply reviewed Wiki season and reference updates to an existing edition');t.add_argument('year',help='YYYY, reference, or all')
+    t=s.add_parser('methods',help='search the packaged analytical playbook (guidance, not evidence)');t.add_argument('query')
     t=s.add_parser('snapshots',help='list generations or inspect a saved manifest and revision set');t.add_argument('generation',type=int,nargs='?')
     t=s.add_parser('restore',help='republish a retained generation without deleting newer revisions');t.add_argument('generation',type=int)
     t=s.add_parser('inspect');t.add_argument('ref');t=s.add_parser('resolve');t.add_argument('name');t.add_argument('--year',type=int)
@@ -25,6 +26,10 @@ def execute(a):
         elif op=='season':val=knowledge_build.season(k.path,None if a.year=='all' else a.year)
         elif op=='snapshots':val=k.snapshots(a.generation)
         elif op=='restore':val=knowledge_build.restore(k.path,a.generation)
+        elif op=='methods':
+            from .knowledge_query import methods
+            edition,hits=methods(a.query,limit=3)
+            val={'edition':edition,'guidance_not_evidence':[{k:r[k] for k in ('id','title','direction','method','check','meaning')} for r in hits]}
         elif op=='coverage':val=k.coverage()
         elif op=='audit':val=knowledge_build.audit(k.path)
         elif op=='status':val=k.status()

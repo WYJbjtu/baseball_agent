@@ -205,11 +205,18 @@ def smoke(browser, out, cancelled, prior):
         {a:fixture,b:{...fixture,year:2022}});
       const pooled=Scorebook.render({v:1,kind:'players',refs:['a']},
         {a:{...fixture,year:null,pooledYears:[2021,2022,2023]}});
+      const rateRow={...fixture,metrics:{m0:{label:'Miss rate',column:'rate',unit:'%',places:1,value:25,
+          counts:{numerator:7,denominator:28,columns:['misses','swings']}}}};
+      const rate=Scorebook.render({v:1,kind:'players',refs:['a']},{a:rateRow});
+      const line=Scorebook.render({v:1,kind:'trend',metric:'m0',refs:['a','b']},
+        {a:rateRow,b:{...rateRow,year:2022}});
       return identity.querySelectorAll('.identity-tag').length===2 && !identity.querySelector('.measure') &&
         identity.querySelector('.monogram')?.textContent==='LAD' && !!identity.querySelector('.photo-credit a') &&
         profile.querySelectorAll('.portrait').length===1 && profile.querySelectorAll('.profile-line .sample').length===2 &&
         pooled.textContent.includes('Pooled · 2021, 2022, 2023') && !pooled.textContent.includes('LAD') &&
-        !!pooled.querySelector('.photo-credit a');
+        !!pooled.querySelector('.photo-credit a') && rate.querySelector('.measure .sample')?.textContent==='7 / 28' &&
+        rate.querySelector('.measure')?.title.includes('misses / swings') &&
+        line.querySelector('svg')?.textContent.split('7 / 28').length===3;
     }''')
     print('Identity, seasonal profile, scoped portrait and pooled sample passed')
     # Exercise missing derivatives, malicious labels and rejection of ungrounded motion.

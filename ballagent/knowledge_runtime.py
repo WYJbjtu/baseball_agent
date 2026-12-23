@@ -150,6 +150,38 @@ def source_guide(text,run):
     return {'edition':version,'purpose':purpose,'matches':matches,'other_families':[row['name'] for _,row in ranked if row not in matches]}
 
 
+def method_allowed(run):
+    """Authored product guidance, independent of private Wiki editions and holds."""
+    ctx=run.context
+    return bool(run.product_meter and not (run.strict_campaign or run.rag_campaign or run.knowledge_local
+                or ctx.local_material_excluded or ctx.required_collection or ctx.publisher_scope is not None
+                or ctx.verify_prior or run.required_publishers or os.getenv('BASEBALL_KNOWLEDGE_ENABLED')=='0'))
+
+
+def analytical_hints(q,run,caller,*,views=(),detail=False):
+    """No acquisition, evidence, transcript search or role-selected execution policy."""
+    from .knowledge_query import methods
+    projection={'planner':'direction','analytics':'method','judge':'check','composer':'meaning'}
+    if caller not in projection or not method_allowed(run):return []
+    if detail and caller not in ('planner','analytics'):raise ValueError('method detail is for research only')
+    fields=[]
+    for view in views:
+        tab=run.tables.get(view.get('ref'))
+        if tab and not tab.get('local_only') and not view.get('access'):
+            fields.append(set(tab.get('version',{}).get('method_fields',())))
+    start=monotonic()
+    try:
+        edition,rows=methods(q,field_sets=fields,limit=3 if detail else 2)
+        section='method' if detail else projection[caller]
+        result=[{'ref':'playbook:'+r['id']+':'+edition.split(':')[-1],'title':r['title'],
+                 'guidance':r[section]} for r in rows]
+    except _UNAVAILABLE:return []  # optional context, never a prerequisite
+    run.event('analytical_guidance',caller=caller,edition=edition,section=section,
+              refs=[v['ref'] for v in result],candidate_bytes=len(kb.canon(result).encode()),
+              ms_local=round((monotonic()-start)*1000))
+    return result
+
+
 def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=None):
     """Non-material context. Product review/synthesis may consult methods, never new factual evidence."""
     if caller=='semantic_interpreter' and (collection not in ('metric','domain') or not planner_wiki_allowed(run) or run.context.required_collection):return []
@@ -184,7 +216,12 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
                 rows.extend(found);status=diag.get('status','no_match')
             cache[key]=tuple(r['ref'] for r in rows)
         for r in rows:
-            a=r['attributes'];result.append({'ref':r['ref'],'title':r['title'],'guidance':r['text'][:600],
+            # Older installed editions use 'supported' for the closed lookup
+            # contract only. Keep the definition without misdirecting SQL users.
+            text=r['text'][:600]
+            if r['collection']=='metric' and r['source']=='editorial':
+                text=text.removesuffix(' Definition only; not a supported V2 calculation.')
+            a=r['attributes'];result.append({'ref':r['ref'],'title':r['title'],'guidance':text,
                 'seasons':r['years'], **{k:a[k] for k in ('fields','formula','grain','population','denominator','limitation','calculable','credit') if k in a},
                 **({'source':r['source'],'people':r['people'][:6],'excerpt':len(r['text'])>600} if filters is not None else {})})
         if result:status='context_candidates'
@@ -250,6 +287,8 @@ def planner_context(request, work, initial):
             diag={}
             hits=hints(spec.query,run,'planner',collection=ctx.required_collection,filters=filters,diagnostics=diag)
             reply['wiki']={'candidates_not_evidence':hits,**diag}
+    if request.method:
+        reply['methods_not_evidence']=analytical_hints(request.method,run,'planner',detail=True)
     if source:=request.dataset:
         years=request.years
         if source=='parquet' and not years:
@@ -261,7 +300,8 @@ def planner_context(request, work, initial):
         else:
             try:
                 columns=lab.logical_schema(source,years if source=='parquet' else [],work)
-                reply['dataset']={'source':source,'pitches':columns}
+                from .awareness import affordances
+                reply['dataset']={'source':source,'pitches':columns,'possibilities_not_evidence':affordances(columns)}
                 if source=='parquet':reply['dataset']['partition_intersection' if request.years else 'sample_only']=years
                 else:reply['dataset']['date_coverage']=run.pg_inventory.get('date_coverage')
             except sql_tools.ToolError as exc:reply['dataset']=str(exc)

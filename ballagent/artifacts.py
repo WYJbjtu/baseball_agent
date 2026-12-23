@@ -214,7 +214,8 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
         # Keep the native quantity with the values, even if methods are paged
         # out. A tagged union is interpreted by matching a branch on each row.
         bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns','filters','role_columns','season_column',
-                  'subjects','display_ids','variants','role_bindings','binding_warning','aggregate_source','input_grain') if version.get(k)}
+                  'subjects','display_ids','variants','role_bindings','binding_warning','aggregate_source','input_grain',
+                  'ratio_components','groupings_sql') if version.get(k)}
         if bindings:out['native_bindings']=bindings
     if checks:=version.get('population_checks'):out['population_checks']=checks
     if spatial:=tab.get('version',{}).get('spatial'):out['spatial']=spatial
@@ -466,7 +467,9 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
         if ref not in selected:
             # Preserve hidden input semantics for Python and SQL derivatives.
             # Direct evidence already has these bindings in the preview.
-            bindings={k:version[k] for k in ('measure_labels','measure_filters','variants','role_bindings','aggregate_source','filters','input_grain') if version.get(k)}
+            bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','variants','role_bindings',
+                      'aggregate_source','filters','dimensions','role_columns','season_column','input_grain',
+                      'ratio_components','groupings_sql') if version.get(k)}
             if bindings and size(bindings)<=budget:
                 item['native_bindings']=bindings;budget-=size(bindings)
         if deduplicate and t['code'] in included:
@@ -494,6 +497,8 @@ def display(ref, tab, budget):
             (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]
     version=tab.get('version',{})
     if labels:=version.get('measure_labels'):data.append('Measurements: '+', '.join(f'{k} = {v} ({version["units"][k]})' for k,v in labels.items()))
+    if pairs:=version.get('ratio_components'):
+        data.append('Count ratios: '+', '.join(f"{k} = {p['multiplier']} × {p['numerator']} / {p['denominator']}" for k,p in pairs.items()))
     if warning:=version.get('binding_warning'):data.append(warning)
     for branch in version.get('variants',()):
         labels=branch.get('measure_labels',{})

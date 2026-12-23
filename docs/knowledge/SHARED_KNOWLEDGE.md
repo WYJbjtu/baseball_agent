@@ -1,6 +1,6 @@
 # Shared Knowledge in V2
 
-Start with `python -m ballagent knowledge status`. This is a persistent **local collection of records**, not a seventh agent or a replacement for the pitch reader. The default database location is `~/.local/share/baseball-agent/knowledge.sqlite3`. [Seasonal Baseball Wiki, upgrades and recovery](BASEBALL_WIKI.md) · [Build and update](../DEVELOPER_SETUP.md) · [source decisions](../../ATTRIBUTION.md).
+Start with `python -m ballagent knowledge status`. This is a persistent **local collection of records**, not an agent or a replacement for the pitch reader. The default database location is `~/.local/share/baseball-agent/knowledge.sqlite3`. [Seasonal Baseball Wiki, upgrades and recovery](BASEBALL_WIKI.md) · [Build and update](../DEVELOPER_SETUP.md) · [source decisions](../../ATTRIBUTION.md).
 
 ## What a record means
 
@@ -13,6 +13,25 @@ Start with `python -m ballagent knowledge status`. This is a persistent **local 
 | `history`, `team`, `park`, `league` | All observed postseason pitcher/game links in the supplied partitions; selected championships, award winners, standings, transactions, postseason games and series, leader summaries and franchise/park naming notes; league definitions. | Not complete game lines, winners, park catalog, career biographies or all-time awards. No inferred champion from an appearance row. |
 
 `Knowledge.inspect('metric:obp')` returns the active record; `inspect('metric:obp@<sha256>')` returns the immutable revision, including if superseded. The checksum names the **local representation**, not a hash of a live publisher page. `url` can be a publisher URL or `dataset:` locator. The latter is a citation into a local dataset, not a URL for a network tool to open. Source version, years, participant IDs, method, and structured attributes travel with the record. Git holds the authored sections and build code, not the archive, daily cache, active index, or evaluation keys.
+
+## Analytical playbook
+
+[Profile of the inspected pitch and game-log editions](PITCH_DATA.md) · [Matched research checks](../engineering/ANALYTICAL_PLAYBOOK.md) · [Authored methods](../../ballagent/knowledge_assets/playbook.json)
+
+```bash
+python -m ballagent knowledge methods 'plate appearances and batting components'
+python -m ballagent knowledge methods '配球策略'
+python -m ballagent knowledge methods 'cohort weighting'
+```
+
+As with the research source guide, this part of Shared Knowledge ships with the code. It is **method context**, never a Wiki evidence pack. It works without building a SQLite edition and cannot be acquired as a `pN` or used to satisfy a finding. No migration of an installed edition is needed. Index builds still use `fields.json` for private archive field definitions; old revisions are not rewritten. `calculable` on a Wiki definition describes the closed lookup interface only.
+
+Each entry has discovery terms, optional combinations of logical fields, a short research direction, a method, a review question and a reading of the metric. English and Chinese terms share the existing query normalization. `knowledge_query.methods` ranks the matched concepts and field combinations in individual visible methods; it does not search private cell values, match whole test questions, combine unrelated tables into one schema or select SQL. Vocabulary misses are possible. To add a method, edit the JSON with generalizable terms and relationships and test both an applicable and an inapplicable context. No role or tool registration is required. A method need not be listed to be valid.
+
+* Planner sees possibilities by common logical schema (up to 12 recent readable Parquet headers, per-year differences and verified PG separately), coverage cautions and up to two short directions. Schema availability is not measured completeness. `retrieve.method` requests detail within the existing optional planning read; `retrieve.dataset` can inspect particular partitions. `knowledge` is still the separate evidence request.
+* Analytics can use `list_datasets` or `inspect_schema` for possibilities on available fields and `retrieve_context` for a concept or field. The Retrieval Service returns up to three relevant methods plus applicable Wiki definitions when installed. Fresh analytical decisions receive at most two targeted method excerpts, not the book. A recent explicit method result needn't be repeated. The guidance suggests transformations and alternatives; it neither executes them nor grants permission.
+* Judge gets short checks on questions and executed tables; Composer gets meaning and denominator context for selected results. No methods are added to layout repair, semantic interpretation, unrelated explanations or the other roles. These projections are subject to product/source scope and `BASEBALL_KNOWLEDGE_ENABLED=0`. Schema/tool availability itself is independent of retrieval. The optional prompt excerpts yield before required results under context pressure.
+* `analytical_guidance` events distinguish the edition/content digest, section and candidate size from `prompt_context` (actual projected refs for Analytics/Judge/Composer) and `knowledge_retrieval` (evidence). Exported diagnostics may redact refs. A hit is not a sign of agreement or use. A field mention is a retrieval cue, not lineage. The checked method and native result govern any claim.
 
 ## Retrieval and assessment
 

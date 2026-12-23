@@ -37,6 +37,52 @@ def archive_inventory(root):
     except OSError:return view|{'state':'unavailable'}
 
 
+def affordances(columns):
+    """Possibilities on the indicated logical schema, not claims of usable values."""
+    fields=set(columns)
+    direct=[];derived=[];proxy=[];external=['score/base-out state, credited outs, movement, bat speed']
+    def has(*names):return fields.issuperset(names)
+    if has('description'):
+        direct.append('pitch outcomes');derived.append('swing/contact rates')
+    if has('events'):
+        direct.append('terminal labels');derived.append('observed PA/BF & batting components')
+    if has('pitcher','batter'):direct.append('opponent IDs')
+    if has('game_pk','pitcher'):derived.append('pitcher-games')
+    if has('game_pk','batter'):derived.append('batting games')
+    if has('game_date') and fields & {'pitcher','batter'}:derived.append('player-season panels')
+    if has('description','launch_speed'):derived.append('fair-contact EV')
+    if has('description','launch_angle'):proxy.append('angle-based contact types')
+    if has('description','events','estimated_ba_using_speedangle'):derived.append('matched expected hits')
+    if has('plate_x','plate_z'):derived.append('plate maps')
+    if has('game_pk','at_bat_number'):derived.append('PA groups if key valid')
+    if has('game_pk','at_bat_number','pitch_number'):derived.append('sequences if order keys valid')
+    else:
+        external.append('exact pitch order')
+        if has('balls','strikes'):proxy.append('count-conditioned tactics')
+        if has('inning','game_pk','pitcher','batter','events'):proxy.append('inning-ordered repeat matchups')
+    sides=has('pitching_team') or has('batting_team') or has('inning_topbot','home_team','away_team')
+    if sides:derived.append('game sides')
+    else:external.append('club binding')
+    if has('is_starter'):direct.append('starter flag (validate)')
+    elif has('game_pk','pitcher','at_bat_number') and sides:derived.append('first pitcher per side if order valid')
+    else:
+        external.append('verified starts')
+        if has('game_pk','pitcher','inning'):proxy.append('role from entry inning/workload')
+    return {k:', '.join(v) for k,v in [('direct',direct),('derive',derived),('proxy',proxy),('other_source',external)] if v}
+
+
+def coverage_checks(source,years,columns):
+    """Only flag era boundaries touched by this inventory; no census assumption."""
+    notes=[]
+    if source=='parquet':notes.append('Check coordinate retention and non-null n by partition; PG names may miss historical IDs.')
+    else:notes.append('players maps IDs to names, not clubs. Date extrema can hide gaps or partial seasons.')
+    if years:
+        if min(years)<=2016 and 'release_speed' in columns:notes.append('Velocity method changes in 2017.')
+        if min(years)<2020<=max(years):notes.append('2020: tracking change and short season.')
+        if max(years)>=2026 and 'plate_x' in columns:notes.append('Check 2026 plate-plane and zone change.')
+    return ' '.join(notes)
+
+
 def processor_coverage(run=None):
     if knowledge.available():
         try:

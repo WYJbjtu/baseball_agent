@@ -14,7 +14,7 @@ import threading
 
 from . import archive, pg
 from .runtime import Stop
-from .sql_lineage import MEASURES, display_bindings, variants
+from .sql_lineage import MEASURES, display_bindings, grouping_keys, variants
 
 FIELDS = json.loads((Path(__file__).with_name('knowledge_assets')/'fields.json').read_bytes())
 # Optional analytical dimensions. Only the intersection with the verified
@@ -225,11 +225,20 @@ def method_notes(tree):
     if 'estimated_ba_using_speedangle' in fields:
         notes.append('Only contacts with an estimate can be compared: restrict actual hits and expected hits to identical eligible rows; SUM(probability) is a count, AVG(probability) a rate.')
     if 'events' in fields and tree.find(exp.Count,exp.Sum):
-        notes.append('Pitch rows are not PA. Exclude truncated_pa from completed PA; AB, PA and tracked contact differ.')
-        if any(isinstance(e.this,exp.Column) and e.this.name.lower()=='events' for e in tree.find_all(exp.In)):
+        notes.append('For observed PA/BF count terminal outcomes, excluding NULL, truncated_pa and administrative labels (game_advisory). AB and tracked contact have different bases.')
+        if any(isinstance(e.this,exp.Column) and e.this.name.lower()=='events' and not isinstance(e.parent,exp.Not)
+               for e in tree.find_all(exp.In)):
             notes.append('Event lists select a subset. An enumerated list can omit terminal events such as catcher_interf. Do not call a selected-event count all PA or use it for K%, BB% or BF without verifying coverage. Keep independently valid measures.')
     if 'description' in fields and tree.find(exp.Div):
         notes.append('Check event-rate denominators against the actual expression, not aliases. Whiff% is misses per swing; misses per pitch measure swinging-strike rate. Name any event exclusions.')
+    if ('rowid' in fields or 'ctid' in fields or
+            {'balls','strikes'}<=fields and 'pitch_number' not in fields and
+            (tree.find(exp.Lag,exp.Lead) or any(j.this.name=='pitches' for j in tree.find_all(exp.Join) if isinstance(j.this,exp.Table)))):
+        notes.append('Storage order and game/inning/matchup joins cannot establish pitch adjacency. For a state split, group the current pitch by pre-pitch count directly; exact transitions need ordered PA and pitch keys.')
+    if tree.find(exp.Avg) and tree.find(exp.Div):
+        rates={a.alias for a in tree.find_all(exp.Alias) if a.this.find(exp.Div)}
+        if any(avg.find(exp.Div) or isinstance(avg.this,exp.Column) and avg.this.name in rates for avg in tree.find_all(exp.Avg)):
+            notes.append('AVG skips undefined ratios. For paired rates check positive denominators in both cells and count usable pairs, not merely shared IDs.')
     if fields & {'inning','game_pk'} and fields & {'pitcher','player_name','batter'}:
         if not fields & {'pitching_team','batting_team','inning_topbot'}:
             notes.append('Both teams share game and inning IDs. This grouping cannot assign a player to a club; check for a separate, explicit side binding.')
@@ -264,15 +273,18 @@ def ratio_columns(tree):
                 and isinstance(test.expression,exp.Null) and isinstance(test.this,exp.Column)):
             measured.add(test.this.name)
     all_rows=isinstance(denom,exp.Star) or isinstance(denom,exp.Column) and denom.name in measured
-    pairs=[]
+    pairs=[];flags=[]
     for i,v in enumerate(cols):
         if not isinstance(v,exp.Sum):continue
         x=v.this
         if isinstance(x,exp.Column) and (x==denom or all_rows and x.name in measured):
             pairs.append((i,n))
         if (all_rows and isinstance(x,exp.Case) and x.args.get('default')==exp.Literal.number(0)
-                and all(a.args['true']==exp.Literal.number(1) for a in x.args['ifs'])):pairs.append((i,n))
-    return pairs
+                and all(a.args['true']==exp.Literal.number(1) for a in x.args['ifs'])):flags.append((i,n))
+    # Several conditional tallies can themselves be alternate denominators.
+    # Don't manufacture a rate for each against the grand total (e.g. hits
+    # and eligible contacts divided by every pitch). Explicit ratios survive.
+    return sorted(pairs+(flags if len(flags)==1 else []))
 
 
 def aggregate_input(tree, inputs):
@@ -426,6 +438,8 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     scope_info={}
     if source!='artifacts':
         scope_info=variants(tree,bind) or bind(tree)
+        # Retrieval cues only. An identifier match is not lineage or a grant.
+        scope_info['method_fields']=sorted({c.name for c in tree.find_all(exp.Column)} & set(COLUMNS))
         if notes:=method_notes(tree):scope_info['population_checks']=notes
         if pairs:=ratio_columns(tree):scope_info['ratio_columns']=pairs
         if not spatial_meta and not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
@@ -447,9 +461,10 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     if source=='artifacts' and private_input and not local:
         tab=next(iter(inputs.values()));parent=tab['version']
         scope_info=display_bindings(tree,extract=parent)
-        for k in ('subjects','display_ids','filters','input_grain','population_checks'):
+        for k in ('subjects','display_ids','filters','input_grain','population_checks','method_fields'):
             if k in parent:scope_info[k]=parent[k]
         scope_info['aggregate_source']={'source':tab['source'],'years':tab['years'],'fields':parent['aggregate_input']}
+    if not local and (groups:=grouping_keys(tree)):scope_info['groupings_sql']=groups
     cols=schema(source,years,work) if source!='artifacts' else {}
     required=set()
     if spatial_meta:

@@ -63,6 +63,8 @@ python -m ballagent knowledge audit
 python -m ballagent knowledge search '2025 年国联赛扬奖得主是谁？' -k 2
 ```
 
+For analytical guidance without an installed index, try `python -m ballagent knowledge methods 'plate appearances'` or `python -m ballagent knowledge methods '配球策略'`. The optional [playbook](docs/knowledge/SHARED_KNOWLEDGE.md#analytical-playbook) suggests methods, not results or a list of permitted calculations. See [pitch-source observations](docs/knowledge/PITCH_DATA.md) and [matched research checks and costs](docs/engineering/ANALYTICAL_PLAYBOOK.md).
+
 Use a durable **private** directory for real operations. Installation alone never changes an existing edition. [Seasonal Wiki, schema, update and rollback](docs/knowledge/BASEBALL_WIKI.md) · [Shared Knowledge and Retrieval](docs/knowledge/SHARED_KNOWLEDGE.md) · [Reproducing private inputs](docs/DEVELOPER_SETUP.md).
 
 ## Inspect and extend

@@ -1,0 +1,175 @@
+{
+  "edition": "analytical-playbook-1",
+  "methods": [
+    {
+      "id": "grain",
+      "title": "Changing observation grain",
+      "aliases": ["grain", "game_pk", "aggregation", "grouping", "denominators", "batting appearances", "player games", "player game", "mlbam", "units of analysis", "game level", "per game", "per appearance", "workload", "per outing", "单场", "场均", "粒度", "分母", "工作量"],
+      "signals": [["game_pk", "pitcher"], ["game_pk", "batter"]],
+      "direction": "Build player-games or matchups before comparing typical outings, workloads or player seasons.",
+      "method": "From pitches, group by game_pk for a game (both sides), add pitcher for an outing, batter instead for a batting game or both for an opponent pair. Keep row counts, outcome counts and usable measurement sums/n at that grain. An outer aggregate can compare distributions per game, weight each player equally, or pool components for a volume-weighted result. Rejoin unique keys for a new split. Game date alone merges doubleheaders. Players with no retained pitch are invisible; games with zero qualifying events survive conditional counts but disappear under a WHERE on that event.",
+      "check": "Trace grouping keys and join multiplicity. Are zero-event games still present? Are ratios pooled by opportunities or averaged across games/players as intended?",
+      "meaning": "One pitch, one player-game and one game weight different populations. Report the unit of a typical value, its n and whether zero-event groups enter."
+    },
+    {
+      "id": "terminal",
+      "title": "Plate appearances and terminal credit",
+      "aliases": ["plate appearances", "plate appearance", "pa", "batters faced", "bf", "terminal", "events", "truncated_pa", "game_advisory", "catcher_interf", "at_bat_number", "strikeout_double_play", "strikeouts", "strikeout rate", "k%", "bb%", "bb/k", "k/bb", "hr rate", "home run rate", "walk rate", "k-bb", "三振", "打席", "保送", "打者人次"],
+      "signals": [["events"]],
+      "direction": "Terminal labels support observed PA/BF outcomes even without a pitch sequence. Pitch splits describe the ending pitch.",
+      "method": "For observed completed trips count terminal rows, e.g. events NOT IN ('truncated_pa','game_advisory') also drops SQL NULL. Audit unfamiliar labels by season. Retain catcher_interf, hit_by_pitch and sacrifices; count strikeout_double_play once with strikeout, and intent_walk with walk for inclusive BB. Divide by these same trips (batter PA or terminal pitcher BF), not pitches or distinct opponents. With a verified game_pk + at_bat_number, check terminal uniqueness and join to all pitches for exposure. Without it, even game × inning × pair can contain multiple trips. A terminal pitch_type/count split describes endings, not all PAs reaching that state.",
+      "check": "Inspect compound K/BB codes, exclusions, credit and denominator. A terminal-event filter loses nonterminal pitches; a pitch filter may lose entire trips. No-pitch awards and mid-PA changes can alter official credit.",
+      "meaning": "Observed PA/BF are completed terminal records, not official totals. The hitter owns PA; the terminal pitcher faces batters. A split by final pitch is not exposure during the trip."
+    },
+    {
+      "id": "batting",
+      "title": "Batting components from outcomes",
+      "aliases": ["at bats", "at bat", "batting components", "batting line", "slash line", "batting average", "ab", "avg", "on base percentage", "obp", "slugging", "slg", "ops", "babip", "isolated power", "total bases", "打数", "打率", "上垒率", "长打率", "垒打数"],
+      "signals": [],
+      "direction": "Reconstruct batting components from completed outcomes. AB, OBP and BABIP each use different scoring exclusions, not raw in-play counts.",
+      "method": "Use terminal events, not description='hit_into_play' (includes some sacrifices and interference). From completed outcomes (not NULL, truncated_pa or game_advisory) exclude walk, intent_walk, hit_by_pitch, catcher_interf, sac_bunt, sac_bunt_double_play, sac_fly and sac_fly_double_play for AB. Errors and choices usually count as AB. H = single/double/triple/home_run, weighted 1/2/3/4 for total bases. BA = H/AB, SLG = TB/AB. OBP = (H+BB+HBP)/(AB+BB+HBP+SF), including intentional BB. BABIP = (H−HR)/(AB−K−HR+SF); include both SF and K variants, not sacrifice bunts. Keep counts and pool before dividing. Audit unfamiliar events and special scoring for official totals.",
+      "check": "Rebuild the denominator from the executed components. BABIP uses AB−K−HR+SF, not in-play descriptions minus HR. Check sacrifice bunts, flies, interference, intentional awards, compound plays and zero denominators.",
+      "meaning": "BA, OBP and BABIP use different scoring opportunities. Label a simple in-play hit fraction as such; in-play rows can include sacrifice bunts and interference. Observed totals can miss unpitched awards."
+    },
+    {
+      "id": "discipline",
+      "title": "Swing decisions and contact",
+      "aliases": ["whiff", "whiffs", "description", "swinging_strike", "swinging_strike_blocked", "misses", "swing", "swings", "swinging strikes", "swstr", "swinging strike rate", "swing and miss", "contact rate", "chase", "plate discipline", "挥空", "挥棒", "追打", "接触率"],
+      "signals": [["description", "strikes"], ["description", "zone"]],
+      "direction": "Whiff is misses per swing, SwStr per pitch. Compare like counts or locations, or the same players with swings in both samples.",
+      "method": "Classify description, not events. A transparent non-bunt convention: misses = swinging_strike + swinging_strike_blocked; swings = those plus hit_into_play, foul and foul_tip. State treatment of missed_bunt, foul_bunt, bunt_foul_tip, swinging_pitchout and foul_pitchout; audit new categories. Fair bunts may be indistinguishable. Whiff = misses/swings; SwStr = misses/all eligible pitches; swing rate = swings/eligible pitches. Count each component. For chase, divide swings outside by all classified outside pitches (zone 11–14 under the recorded-code convention), not all swings. Zero swings means undefined whiff rate. For paired rates require swings in both cells per player and count usable pairs.",
+      "check": "Read the actual description sets. Check blocked misses, foul contact, bunts and takes. Are the same eligibility rules applied? Whiff needs swings, SwStr pitches; matched players need nonzero opportunities on both sides.",
+      "meaning": "Misses per swing measure contact conditional on offering. Misses per pitch also reflect swing frequency; neither is a strikeout rate. State material exclusions."
+    },
+    {
+      "id": "contact",
+      "title": "Batted-ball quality and shape",
+      "aliases": ["batted balls", "batted ball", "bbe", "fair contact", "contact quality", "hard hit", "hard contact", "hit_into_play", "exit velocity", "ev", "launch angle", "launch_angle", "launch_speed", "air balls", "lift", "grounders", "ground ball", "ground balls", "fly ball", "fly balls", "line drive", "line drives", "popups", "hr/fb", "gb%", "fb%", "barrel", "barrels", "击球初速", "击球质量", "仰角", "强击", "滚地", "飞球", "平飞"],
+      "signals": [["launch_speed"], ["launch_angle"], ["hit_distance_sc"]],
+      "direction": "Use measured fair contact for EV and angle groups. Separate frequency of a contact shape from outcomes within it.",
+      "method": "Use description='hit_into_play' as the in-play contact population (includes HR); EV also exists on fouls. Count all, then usable launch_speed (mph), launch_angle (degrees) or their intersection. Hard-hit share = number ≥95 mph / measured EV contacts. Without a batted-ball type, explicit angle proxies (e.g. <10, [10,25), [25,50), ≥50 degrees) distinguish ground/line/fly/pop-like contact. Use conditional aggregates over pitches for each band, not GROUP BY raw measurements. Divide band size by angle-known contact, and hits or HR by eligible contacts WITHIN band. Vary boundaries or split EV to probe composition. A fixed EV/angle box is not official barrels. For mix effects, hold group rates fixed, change weights and calculate the contrast.",
+      "check": "Was fair contact selected before counting measured EV/angle? Keep threshold inclusivity, missing values, mutually exclusive bands and within-band denominators straight. Check that a joint coverage filter is necessary.",
+      "meaning": "Exit velocity is ball speed. Angle bins are proxies. Label the base of each share (angle-known vs estimate-present); a mix shift does not identify which individual contacts were replaced."
+    },
+    {
+      "id": "expected",
+      "title": "Expected versus observed contact outcomes",
+      "aliases": ["xba", "xwoba", "expected hits", "expected contact", "expected batting average", "expected outcomes", "expected hit rate", "expected hit rates", "actual vs expected", "hit probability", "estimated_ba_using_speedangle", "estimated_woba_using_speedangle", "expected value", "luck", "预期安打", "预期打击率", "运气"],
+      "signals": [["estimated_ba_using_speedangle"], ["estimated_woba_using_speedangle"]],
+      "direction": "Compare outcomes to provider estimates on the same eligible contacts; quantify missing coverage before interpreting a gap.",
+      "method": "For description='hit_into_play' with known outcomes and non-null estimated_ba_using_speedangle, compare count of hit events to SUM(probability), or hit fraction to AVG(probability) on exactly those rows. Return eligible n alongside the larger contact n. Within a player or cohort, split the residual by season or batted-ball shape; a change in the mix of contacts can move the average. estimated_woba_using_speedangle can also appear on non-contact outcomes and can exceed 1: it is a weighted value, not a hit probability. Full season BA/xBA or wOBA needs different opportunities and conventions; use a matched contact comparison when those are unavailable.",
+      "check": "Confirm identical outcome-known, estimate-present contacts in each comparison. Match summed probabilities to counts, means to rates. Do not compare model values on contact with all AB or PA.",
+      "meaning": "Compare actual and expected on the same subset, separate from broader frequency counts. A residual does not establish luck or skill. Contact xBA is not season xBA; xwOBA is a weighted value, not a probability."
+    },
+    {
+      "id": "appearances",
+      "title": "Pitching appearances and roles",
+      "aliases": ["starter", "starters", "starts", "starting pitcher", "starting pitchers", "bullpen", "relief", "reliever", "relievers", "entry", "outings", "pitching appearance", "pitching appearances", "pitcher appearances", "is_starter", "pitching role", "opener", "rotation", "登板", "先发", "先發", "先發投手", "牛棚", "后援", "救援", "中继", "先发投手"],
+      "signals": [["game_pk", "pitcher", "inning"], ["is_starter"]],
+      "direction": "First observed inning after the first can proxy relief entry. Classify whole pitcher-games before splitting their pitches.",
+      "method": "Group ALL scoped pitches by game_pk,pitcher; get MIN(inning), MAX(inning), pitches and terminal BF before filtering pitch type, count or outcome. Join unique outing keys back or carry conditional counts. Entry after inning 1 is a relief proxy; inning 1 includes replacements, and coverage gaps bias first seen. To compare workloads, vary entry/volume thresholds and report outings and distinct pitchers. Compare pitchers with usable denominators in both contexts to probe composition. With verified team and order, check first pitcher per side or a starter flag; otherwise seek a game log for actual starts. Inning span is not outs pitched.",
+      "check": "Is entry MIN(inning) over the whole outing, not the filtered pitches? Distinguish innings pitched in from entry inning. Verify game × pitcher joins, two sides, switches and whether starter status is observed or inferred.",
+      "meaning": "First inning seen approximates entry, not official role. Late entry differs from working late, and an appearance sample is not a count of pitchers, innings pitched or saves."
+    },
+    {
+      "id": "pitching",
+      "title": "Pitching outcomes and run prevention",
+      "aliases": ["earned runs", "era", "fip", "whip", "k/9", "bb/9", "per nine", "innings pitched", "pitching outs", "pitching line", "run prevention", "strikeouts per nine", "防御率", "投球局数", "自责分", "每九局"],
+      "signals": [],
+      "direction": "Rate terminal outcomes per observed BF or compare workloads per outing. Seek credited outs and scoring for actual per-inning measures.",
+      "method": "Compare component rates such as strikeouts, walks or HR per observed BF (completed terminal labels charged to the ending pitcher). For a command contrast use K% minus BB% in percentage points, not K/BB. Count strikeout_double_play once and state intentional-walk handling. These are alternatives, not ERA, WHIP or per-nine rates. For K/9 with verified same-scope pitching logs pool K and credited outs then use 27 × K / outs; notation 5.2 IP means 17 outs, not 5.2 decimal innings. Pickoffs, runner outs and scoring decisions are not recoverable just from pitch outcomes. ERA needs earned runs, FIP a specified convention and season constant.",
+      "check": "Are credited outs and runs actually present? Check game and role alignment, terminal credit, integer outs vs IP notation and pooled denominators. A BF rate cannot be relabeled per inning.",
+      "meaning": "Components per batter describe how trips ended. They are not per-inning run prevention, and they cannot isolate responsibility for runs."
+    },
+    {
+      "id": "sides",
+      "title": "Opponents and game sides",
+      "aliases": ["fielding team", "batting team", "roster", "membership", "team affiliation", "teammates", "club pitching", "team pitching", "team batting", "game sides", "opponent", "opponents", "opposing", "game participants", "batting_team", "pitching_team", "inning_topbot", "队友", "对手", "效力", "阵容", "全队", "所属球队"],
+      "signals": [["pitching_team"], ["batting_team"], ["inning_topbot"]],
+      "direction": "Verified game anchors and shared opponents can recover a scoped side; use external game logs for teams and roles when needed.",
+      "method": "A pitcher and batter on one pitch are opponents, not teammates. With validated inning_topbot, Top implies home defense and Bot away; need the actual club codes. Otherwise aggregate game_pk × pitcher × batter edges. Within each game, a known pitcher links opposing batters; pitchers facing those batters expand the candidate side. Use role-specific nodes even for two-way IDs. Check disjointness, disconnected components and unassigned players. Join DISTINCT game/player keys to all pitches to avoid counting only direct meetings. External logs need date, clubs and doubleheader disambiguation plus identity mapping; Retrosheet IDs are not MLBAM IDs.",
+      "check": "What binds the side in this game? Check date/trades, duplicate membership keys and unassigned appearances. A directory or season affiliation is not proof of a particular game, role or team total.",
+      "meaning": "Shared opponents identify a possible connected side, not a named club or full roster. State the anchor, observed subset and exclusions."
+    },
+    {
+      "id": "matchups",
+      "title": "Matchups and repeated exposure",
+      "aliases": ["matchup", "matchups", "head to head", "bvp", "times through", "tto", "faced each other", "repeat encounters", "rematch", "encounters", "same opponent", "repeat exposure", "platoon", "stand", "p_throws", "same handed", "opposite handed", "pitcher handedness", "batter side", "batting side", "hitter side", "投打对决", "交手", "对战", "对位", "轮次", "打线", "左右打"],
+      "signals": [["game_pk", "pitcher", "batter"], ["stand", "p_throws"]],
+      "direction": "Pair pitcher and batter within games. Inning-separated terminal trips support repeated-exposure comparisons without exact pitch order.",
+      "method": "For head-to-head outcomes count completed events by pitcher,batter; for repeat exposure add game_pk. Without PA order, group terminal tallies by game_pk,pitcher,batter,inning, flag pairs with any multi-trip inning BEFORE sequencing. Exclude ambiguous pair-games or compare separate inning blocks. Rank remaining trips within pair-game by inning. Compare like pairs present at each exposure, with pair n and attrition. This selects survivors, not the whole batting order. For broader contrasts use stand (batting side) × p_throws (throwing hand) and split by count, or compare to each participant's other opponents with minimum exposure.",
+      "check": "Look for same-inning ties, repeats across games, terminal codes and identical paired eligibility on both sides. A PA order is not identified by source row order, count, or player ID.",
+      "meaning": "Repeat exposure selects survivors; bias can go either way. Matched pairs can still cluster by game and player. A later meeting is not necessarily a full turn through the lineup."
+    },
+    {
+      "id": "sequence",
+      "title": "Pitch sequencing and count tactics",
+      "aliases": ["sequencing", "sequences", "sequence", "pitch_number", "pitch order", "balls and strikes", "count splits", "back to back", "first pitch", "second pitch", "next pitch", "previous pitch", "consecutive", "setup pitch", "pitch selection", "pitch choice", "ahead", "behind in the count", "two strikes", "two strike", "0-1", "1-0", "配球", "球序", "下一球", "首球", "球数", "球數", "两好球", "连续"],
+      "signals": [["balls", "strikes", "pitch_type"], ["pitch_number"]],
+      "direction": "If order is absent, test count-conditioned choices instead of inventing adjacent pitches; some early counts sharply constrain the preceding state.",
+      "method": "balls,strikes are PRE-pitch. For state tactics count rows by balls,strikes,stand,pitch_type directly. Combine types and divide by all pitches within each count × side. 0-0 approximates openers; 0-1 vs 1-0 usually follows a strike vs ball, not necessarily a known throw (automatic calls, substitutions, missing pitches). Later counts have multiple paths; two-strike fouls repeat. Neither storage order nor game × inning × pair joins identify adjacency. With verified game_pk,at_bat_number,pitch_number, check gaps and uniqueness, pair adjacent numbers within trip before filtering, then divide transitions by eligible predecessors WITH successors. Separate pitcher changes.",
+      "check": "State splits need only current pitch and pre-pitch count. For real transitions verify contiguous order within a PA: neither storage order nor game × inning × opponents suffices. Check all-pitch denominators within state.",
+      "meaning": "Name the pre-pitch count, not a verified pitch number. Count-conditioned mix describes tendencies, not a reconstruction of previous throws, intent or causal effects."
+    },
+    {
+      "id": "situation",
+      "title": "Game situations and opportunity",
+      "aliases": ["situational", "game state", "leverage", "clutch", "runners", "risp", "score differential", "late innings", "extra innings", "ninth inning", "inning splits", "pressure", "局面", "高压", "得点圈", "得分圈", "垒上", "延长局", "关键时刻", "局数"],
+      "signals": [["inning", "balls", "strikes"]],
+      "direction": "Inning and count splits can test opportunity and selection; leverage needs additional score, runners and outs data.",
+      "method": "Group game_pk × inning for observed activity, then compare pitch mix per pitch, behavior per opportunity or outcomes per terminal BF/PA. Treat extras separately; count contributing games. Compare like counts or pitchers to distinguish deployment from within-player behavior. Last innings are selectively observed (walk-offs, skipped halves, shortened games). For exact leverage, run expectancy or runners in scoring position, seek ordered plays with score, base occupancy, outs and offense before each event. A final score cannot recover that state; a late-inning split can answer a narrower time-in-game question.",
+      "check": "Check innings pooled across sides, changing game eligibility and state-specific opportunities. Time in a game, high leverage and a late pitching entry are different definitions.",
+      "meaning": "Report the observed inning/count context. Late does not imply close, runners on, save opportunity or high leverage."
+    },
+    {
+      "id": "arsenal",
+      "title": "Repertoire and pitch traits",
+      "aliases": ["repertoire", "arsenal", "pitch mix", "usage", "pitch family", "pitch types", "pitch_type", "spin", "release speed", "pitch velocity", "pitch speed", "break", "movement", "pitch shape", "release_speed", "release_spin_rate", "球种", "使用率", "转速", "球速", "位移", "变化量"],
+      "signals": [["release_spin_rate"], ["release_speed"], ["pitch_type"]],
+      "direction": "Separate changes in pitch mix from within-type speed or spin. Verify labels and classification coverage over time.",
+      "method": "Count pitch_type within pitcher × season × relevant state. Divide by all pitches in that state, or explicitly by classified pitches and show unclassified n. Count unknown codes (e.g. UN) as well as NULLs. Compare specific labels before pooling families (FF, SI and FC differ; SL and ST may trade share). For velocity (release_speed mph) or spin (release_spin_rate rpm), compare like types with each field's measured n; require paired rows only for a pitch-level association. Reweight type means to a common mix to isolate composition. Movement needs separate break or trajectory data; location and spin alone cannot recover it.",
+      "check": "Is the selected pitch a numerator or the entire sample? Check family mapping, unclassified pitches, denominator before type filtering, measurement coverage and season label drift.",
+      "meaning": "Usage is a share of opportunities, not effectiveness. Mix shifts can move overall velocity. Pitch speed, spin, movement and location are different quantities."
+    },
+    {
+      "id": "cohorts",
+      "title": "Cohorts, weighting and selection",
+      "aliases": ["cohort", "qualified", "qualifiers", "threshold", "eligible", "leaderboard", "rankings", "top ten", "matched", "paired", "weighting", "weighted", "same players", "same pitchers", "same hitters", "composition", "player mix", "入围", "达标", "人选", "同一批", "加权", "筛选", "排名", "构成"],
+      "signals": [],
+      "direction": "Compare pooled findings with a common eligible population. Preserve membership keys for follow-up splits or exceptions.",
+      "method": "Define eligibility at the selection grain (e.g. batter-season measured contacts), then use unique keys to study outcomes separately. Keep baseline, each-period and common-cohort counts. For a composition check compare pooled rates with paired changes among players represented in both groups; use equal-player or common opportunity weights and show the choice. Require a positive denominator on both sides for paired rates: AVG ignores NULL while COUNT(*) still counts the player. Reuse full membership relations, not preview rows. Rank before LIMIT with explicit ties and count all qualifiers before directional or display cuts. Vary a plausible exposure threshold to check stability.",
+      "check": "Verify thresholds at the correct grain, join cardinality, common IDs, nonzero opportunity in both cells, numerator weights and pre-limit cohort size. A chosen top group can regress toward the mean.",
+      "meaning": "A pooled rate weights opportunities; an average paired change weights qualifying players. Note exclusions and selection. A returned shortlist is not the population size."
+    },
+    {
+      "id": "time",
+      "title": "Longitudinal and cross-source comparisons",
+      "aliases": ["longitudinal", "career", "cross season", "across seasons", "year over year", "year to year", "trends", "trend", "eras", "aging", "seasonal", "parquet", "postgres", "coverage", "missingness", "生涯", "赛季间", "逐年", "历年", "趋势", "跨年", "覆盖", "缺失"],
+      "signals": [],
+      "direction": "Align season coverage and IDs before following a player, matching a panel or comparing eras.",
+      "method": "Group by stable role ID, EXTRACT(YEAR FROM game_date) and competition. Audit date extrema, distinct games, category counts and measured/eligible n per year. Use the same filters on disjoint engine years; combine aggregate components, not overlapping sources. Compare matched date windows or rates for partial/short years. Check tracking breaks (velocity through 2016 vs 2017+, 2020 tracking transition, 2026 plate frame), role changes and missing seasons. Contrast returning players with all participants. A career in these files is an observed span only; verify endpoints or league totals elsewhere.",
+      "check": "Verify actual competition, measured dates, ID and role, coverage by period, disjoint sources and denominator-weighted pooling. Are absent seasons, short seasons or measurement changes treated as performance?",
+      "meaning": "A visible span is not necessarily a whole career or full season. Report endpoints or observed years, competition and measurement breaks rather than filling gaps with zeros."
+    },
+    {
+      "id": "relationships",
+      "title": "Associations, uncertainty and rival explanations",
+      "aliases": ["association", "correlation", "correlate", "regression", "relationship", "predict", "alternative explanations", "within pitcher", "within player", "significant", "significance", "uncertainty", "confidence interval", "bootstrap", "confounding", "causal", "sensitivity", "相关", "关系", "回归", "置信", "显著", "因果", "解释差异", "稳健", "不确定"],
+      "signals": [],
+      "direction": "Quantify size and uncertainty at the independent unit; compare within-player patterns to between-player differences.",
+      "method": "Build paired measurements on the intended unit and count usable pairs. Inspect shape and extremes; compare a slope in natural units with a rank association or binned contrast. Player means test between-player relationships; paired differences, centering or player effects probe within-player variation. Check opponent mix, role, park, era and selection. For uncertainty choose an estimand and sample unit: resample independent player or game clusters with their component counts in Python, retaining both cells of a pair. Repeated pitches are clustered. For a finite descriptive population show effect size and sensitivity rather than a ritual p-value.",
+      "check": "Check that sample size and resampling unit match the estimand, pairs are aligned and weights justified. Look for common causes, missingness, multiple searches and influential groups. Do not require inference for simple description.",
+      "meaning": "Report magnitude in the measured units. Association between group means need not hold within a group. Chance, selection and composition are alternatives, not established causes."
+    },
+    {
+      "id": "space",
+      "title": "Plate location and spatial displays",
+      "aliases": ["plate_x", "plate_z", "sz_top", "sz_bot", "zone", "strike zone", "location", "locations", "heatmap", "heat map", "density", "command", "edge", "called strikes", "pitch map", "好球带", "位置", "热图", "热力图", "分布图", "控球"],
+      "signals": [["plate_x"], ["plate_z"], ["zone"]],
+      "direction": "Compare normalized pitch-center distributions by side or count. Separate offering density from outcomes conditional on location.",
+      "method": "plate_x,plate_z are catcher-view crossing coordinates in feet (+x right, +z up). For personal height use (z−sz_bot)/(sz_top−sz_bot) with valid bounds. Compare within stand, or define a batter-relative horizontal sign explicitly. Split through 2025 (front) vs 2026 (mid-plate, ABS bounds). Native zone tables give inside/located and comparable heat, density or binned scatter views; window n can be smaller. For a called-strike surface use eligible takes per region as denominator, not all pitches; require enough support per cell. For other displays pair measured aggregates with n, axes and common scales. No trajectories from plate centers.",
+      "check": "Which perspective, zone and measurement era? Verify missing/outlying locations, denominator within panels, takes vs all pitches and counts outside the displayed window. Location is not target, movement or call.",
+      "meaning": "A density shows where observed pitches crossed; a rate requires opportunities at each location. Neither establishes command or intent. State frame and batter perspective."
+    }
+  ]
+}

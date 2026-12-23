@@ -215,6 +215,7 @@ def optional_collection(value):
 class PlanningContext(Strict):
     """A focused, read-only request. No tool programs, URLs or cross-request IDs."""
     wiki: KnowledgeQuery | None = None
+    method: str | None = Field(default=None,min_length=1,max_length=320)
     dataset: Literal['parquet','postgres'] | None = None
     years: list[Annotated[int,Field(ge=1876,le=2100)]] = Field(default_factory=list,max_length=12)
     fields: list[Annotated[str,Field(pattern=r'^[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)

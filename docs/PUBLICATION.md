@@ -20,6 +20,10 @@ The next reviewed update starts at public `37ceb63614d307de5834e1d1c8bc2ca5976cc
 
 This reviewed update starts at public `2947a22dbfbc1cef46a087ced97ff196284557a4`. New shareable paths: `ballagent/identity.py`, `ballagent/sql_lineage.py`, `tests/test_identity.py`, `tests/test_investigation_completion.py`, `tests/test_player_profiles.py`, `tests/test_workbench_lineage.py` and the [investigation review](engineering/INVESTIGATION_COMPLETION.md). Other changes are to existing public runtime, browser, offline smoke-test and documentation files. No new packaged data or media. The reviewed report contains public baseball examples and aggregate verification observations, not request text, saved responses, traces, screenshots, methods from live sessions or account records. Export the reviewed changes only; the development revision is a trailer, not a Git ancestor.
 
+## Analytical playbook and pitch-source review
+
+This update starts from public `03a191857fa4b4670ad2eb3ccba105b4fb9c4d58`. New shareable paths: `ballagent/knowledge_assets/playbook.json`, `tests/test_analytical_playbook.py`, [the aggregate data profile](knowledge/PITCH_DATA.md) and [the research comparison](engineering/ANALYTICAL_PLAYBOOK.md). The other changes are edits to existing public product, browser, verification and documentation files. No new datasets, captures or private indices. The comparison describes the tasks and aggregate checks, not actual request text, saved responses, profiling or model logs, private scripts, connection information, account records or unreviewed history. Use a `Development-Revision:` trailer on the separate public history as before.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

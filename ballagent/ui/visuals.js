@@ -141,6 +141,13 @@ globalThis.Scorebook=(()=>{
     requireValue(/^m[0-5]$/.test(key) && short(m.label,64) && short(m.unit,12) && Number.isInteger(m.places) && m.places>=0 && m.places<=5);
     return [m.label,m.unit,m.places];
   }
+  function sample(m){
+    if(!m.counts)return m.n==null?'':`n = ${number(m.n)}`;
+    const {numerator,denominator,columns}=m.counts;
+    requireValue([numerator,denominator].every(n=>Number.isSafeInteger(n)&&n>=0) &&
+      Array.isArray(columns) && columns.length===2 && columns.every(c=>short(c,80)));
+    return `${number(numerator)} / ${number(denominator)}`;
+  }
   function metric(key,m){
     requireValue((m.value===null || Number.isFinite(m.value)) && (m.n==null || Number.isSafeInteger(m.n) && m.n>=0));
     const [label,unit,places]=metricInfo(key,m), box=el('div','measure');
@@ -149,7 +156,8 @@ globalThis.Scorebook=(()=>{
     if(m.column)box.title=m.column+(m.sampleColumn?' · n: '+m.sampleColumn:'');
     if(unit)value.append(el('span','unit',unit));
     box.append(el('dt','',label),value);
-    if(m.n!=null && key!=='pitch_rows')box.append(el('dd','sample',`n = ${number(m.n)}`));
+    if((m.n!=null || m.counts) && key!=='pitch_rows')box.append(el('dd','sample',sample(m)));
+    if(m.counts)box.title+=` · ${m.counts.columns.join(' / ')}`;
     return box;
   }
   function measures(data,spec){
@@ -223,17 +231,19 @@ globalThis.Scorebook=(()=>{
     const fig=el('figure','trend');
     const title=[catalog.identities[first.player]?.[0] || catalog.players.players?.[first.player]?.name || first.name,first.role,first.team,scopeLabel(first.filters),label,unit].filter(Boolean).join(' · ');
     fig.append(el('figcaption','kicker',title));
-    const span=data.at(-1).year-first.year,width=Math.max(390,Math.min(2400,span*85+100));
-    const plot=Boards.svg('svg',{viewBox:`0 0 ${width} 174`,role:'img','aria-label':`${title}. `+data.map((d,i)=>`${d.year}: ${vals[i]}`).join(', ')});
+    const samples=data.map(d=>sample(d.metrics[key]).replace('n = ','n='));
+    const span=data.at(-1).year-first.year,step=Math.max(85,...samples.map(s=>s.length*8+8));
+    const margin=Math.max(50,step/2),width=Math.max(390,Math.min(2400,span*step+2*margin));
+    const plot=Boards.svg('svg',{viewBox:`0 0 ${width} 174`,role:'img','aria-label':`${title}. `+data.map((d,i)=>`${d.year}: ${vals[i]} ${samples[i]}`).join(', ')});
     plot.style.minWidth=width*.82+'px';
     plot.style.maxWidth=Math.min(660,width*1.25)+'px';
-    const pts=data.map((d,i)=>[50+(d.year-first.year)*(width-100)/span,118-(vals[i]-lo)/delta*85]);
+    const pts=data.map((d,i)=>[margin+(d.year-first.year)*(width-2*margin)/span,118-(vals[i]-lo)/delta*85]);
     plot.append(Boards.svg('path',{d:`M10 33H${width-10}M10 75H${width-10}M10 118H${width-10}`,stroke:'#d5d8d7','stroke-dasharray':'3 3'}),
       Boards.svg('polyline',{points:pts.join(' '),stroke:'#1c344e','stroke-width':3,fill:'none'}));
     pts.forEach(([x,y],i)=>plot.append(Boards.svg('circle',{cx:x,cy:y,r:5,fill:'#a93f32',stroke:'white'}),
       Boards.svg('text',{x,y:y-13,'text-anchor':'middle','font-weight':700},number(vals[i],places)),
       Boards.svg('text',{x,y:148,'text-anchor':'middle'},data[i].year),
-      Boards.svg('text',{x,y:168,'text-anchor':'middle','font-size':13},data[i].metrics[key].n==null?'':`n=${number(data[i].metrics[key].n)}`)));
+      Boards.svg('text',{x,y:168,'text-anchor':'middle','font-size':13},samples[i])));
     const viewport=el('div','trend-scroll');viewport.append(plot);
     const sources=new Map();
     for(const d of data){

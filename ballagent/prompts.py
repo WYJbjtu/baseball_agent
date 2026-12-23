@@ -161,6 +161,23 @@ class Prompts:
         if role in ('web_research','analytics') and self.run.task.originals:
             data={**data,'resumed_user_requests':self.run.task.originals}
         original_required=self.run.context.local_material_excluded or self.run.context.publisher_scope is not None or bool(self.run.required_publishers)
+        # Same authored guidance channel as source discovery: available without
+        # installing a private index. Rank against visible methods, never cells,
+        # hidden tables, model-authored captions or discarded proposals.
+        tables=data.get('analysis_tables',[])
+        if role=='analytics' or role in ('judge','composer') and tables:
+            q=self.run.task.question
+            views=tables
+            if role=='analytics':
+                q=' '.join([str(data.get('objective') or ''),q])
+                views=data.get('artifacts',[])[-3:]
+            elif role=='composer':views=[*tables,*data.get('methods',[])]
+            guide=knowledge_runtime.analytical_hints(q,self.run,role,views=views)
+            if guide:
+                recent={h['ref'] for step in data.get('recent_tools',[]) if step.get('tool')=='retrieve_context'
+                        and isinstance(step.get('result'),list) for h in step['result'] if 'ref' in h}
+                if new:=[h for h in guide if h['ref'] not in recent]:
+                    data={**data,'playbook_not_evidence':new}
         if knowledge_runtime.ready(self.run) and not (original_required and (self.run.product_meter or role=='web_research')):
             if role in ('orchestrator','planner','analytics','web_research'):
                 data={**data,'shared_knowledge':('Local Baseball Wiki: look up a relationship, season or concept, not just an entity. '
@@ -172,7 +189,8 @@ class Prompts:
             # reopen a rejected passage or use an unreviewed hit as a citation.
             if (self.run.product_meter and role in ('analytics','judge','composer') and
                     (role=='analytics' or data.get('analysis_tables') or self.run.explanation) and not self.run.context.required_collection):
-                q=data.get('objective') or self.run.task.question
+                q=data.get('objective')
+                if not q or q=='original question':q=self.run.task.question
                 guidance=knowledge_runtime.hints(q,self.run,role,collection='metric' if role!='analytics' else None)
                 if role=='judge':guidance+=knowledge_runtime.hints(q,self.run,role,collection='schema')
                 if role=='composer' and self.run.explanation:guidance+=knowledge_runtime.hints(q,self.run,role,collection='domain')
@@ -186,6 +204,14 @@ class Prompts:
             data={**data,'image_slots':config.images}
         def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
         raw=encode(data)
+        if config and len(raw)>config.context_bytes and role=='planner' and 'capabilities_not_evidence' in data:
+            catalog=data['capabilities_not_evidence']
+            analytics={k:v for k,v in catalog.get('analytics',{}).items() if k not in ('ideas','possibilities_on_common_fields')}
+            data={**data,'capabilities_not_evidence':{**catalog,'analytics':analytics}}
+            raw=encode(data)
+        if config and len(raw)>config.context_bytes and 'playbook_not_evidence' in data:
+            data={k:v for k,v in data.items() if k!='playbook_not_evidence'}
+            raw=encode(data)
         if config and role=='composer' and len(raw)>config.context_bytes and 'presentation_options_not_evidence' in data:
             # Optional catalog hints must be discarded before shrinking evidence.
             data={k:v for k,v in data.items() if k!='presentation_options_not_evidence'}
@@ -217,7 +243,7 @@ class Prompts:
                 passages=list(range(len(data.get('passages',data.get('originals',[]))))),
                 **({'projection':{k:data[k] for k in ('requirements','objective_status','phase','prior_ids','steps_left','source_catalog_not_evidence','basis_lines','admitted_refs') if k in data},
                     'table_views':[{k:v.get(k) for k in ('ref','total_rows','complete','method_omitted')}|{'visible_rows':len(v.get('location_summary',v.get('rows') or []))} for v in data.get('analysis_tables',data.get('artifacts',[]))]} if r.diagnostics else {}),
-                knowledge_guidance=[v['ref'] for v in data.get('knowledge_guidance_not_evidence',[])],
+                knowledge_guidance=[v['ref'] for key in ('knowledge_guidance_not_evidence','playbook_not_evidence') for v in data.get(key,[])],
                 assessment=r.task.assessments[-1]['id'] if r.task.assessments else None,
                 prior_request=(r.context.prior or {}).get('request') if role in ('semantic_interpreter','orchestrator') or role=='planner' and r.context.focus_question else None)
         return json.loads(raw)

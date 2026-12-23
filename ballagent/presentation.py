@@ -473,6 +473,15 @@ def measure(m, values, version):
         require(unit == version.get('units', {}).get(m.column), 'unverified physical unit')
     if m.column in version.get('count_columns', []):
         require(not unit or unit == 'pitches' and m.column in version.get('pitch_samples', []))
+    # Preserve both operands without claiming the denominator is an
+    # independently validated sample size (e.g. K/BB isn't a proportion).
+    extra_fields={}
+    if pair:=version.get('ratio_components',{}).get(m.column):
+        require(not unit or unit==('fraction' if pair['multiplier']==1 else '%'), 'count ratio scale mismatch')
+        num,den=pair['numerator'],pair['denominator']
+        if values[num] is not None and values[den] is not None:
+            extra_fields['counts']={'numerator':integer(values[num]),'denominator':integer(values[den]),
+                                    'columns':[num,den]}
     if value is not None and m.unit in ('%', 'fraction'):
         require(0 <= value <= (1 if m.unit == 'fraction' else 100))
     if m.unit == 'fraction' and value is not None:
@@ -486,7 +495,7 @@ def measure(m, values, version):
         label += ' · ' + ', '.join(f'{k}={v}' for k,v in extra.items())
         require(len(label)<=64, 'metric scope too long')
     return dict(value=value, n=n, label=label, unit='%' if unit == 'fraction' else unit,
-                places=places, column=m.column, sampleColumn=sample)
+                places=places, column=m.column, sampleColumn=sample, **extra_fields)
 
 
 def default_columns(t, version):

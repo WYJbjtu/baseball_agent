@@ -167,6 +167,59 @@ def variants(tree, bind):
             'binding_warning':'Unlabelled UNION: check each arm by position. Column names come from the first arm only; do not compare unlike measures.'}
 
 
+def grouping_keys(tree):
+    """Show changes of grain in multi-stage methods, not inferred row uniqueness."""
+    from sqlglot import exp
+    groups=[]
+    for group in tree.find_all(exp.Group):
+        select=group.parent
+        if not isinstance(select,exp.Select) or group.args.get('all'):return []
+        keys=[]
+        for key in group.expressions:
+            if key.is_int and 1<=int(key.this)<=len(select.expressions) and not any(e.is_star for e in select.expressions):
+                key=select.expressions[int(key.this)-1].unalias()
+            if isinstance(key,exp.Column):keys.append(key.sql())
+            elif isinstance(key,exp.Extract) and isinstance(key.expression,exp.Column):keys.append(key.sql())
+            else:return []  # don't partially describe a compound grouping
+        groups.append(keys)
+    return groups if len(groups)>1 and sum(len(k) for g in groups for k in g)<=320 else []
+
+
+def ratio_components(tree):
+    """Bind projected operands of explicit count ratios. No metric inference.
+
+    Equality includes FILTER/CASE, qualifiers and all conditions, not aliases or
+    coincident values. A decimal multiplier also avoids PG integer division.
+    """
+    from sqlglot import exp
+    if (not isinstance(tree,exp.Select) or tree.find(exp.Subquery,exp.Window,exp.With) or
+            len(list(tree.find_all(exp.Table)))!=1 or any(e.is_star for e in tree.expressions)):return {}
+    names=[e.alias_or_name.casefold() for e in tree.expressions if e.alias_or_name]
+    if len(names)!=len(set(names)):return {}
+    counts={}
+    for e in tree.expressions:
+        value=e.unalias()
+        agg=value.this if isinstance(value,exp.Filter) else value
+        if not e.alias:continue
+        if isinstance(agg,exp.Count) or (isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Case)
+                and agg.this.args.get('default')==exp.Literal.number(0)
+                and all(arm.args.get('true')==exp.Literal.number(1) for arm in agg.this.args['ifs'])):
+            counts.setdefault(value,[]).append(e.alias)
+    out={}
+    for e in tree.expressions:
+        ratio=e.unalias()
+        if not e.alias or not isinstance(ratio,exp.Div):continue
+        num,den=ratio.this,ratio.expression
+        if isinstance(den,exp.Nullif) and den.expression==exp.Literal.number(0):den=den.this
+        if not isinstance(num,exp.Mul):continue
+        factor,term=num.this,num.expression
+        if not isinstance(factor,exp.Literal):factor,term=term,factor
+        if not isinstance(factor,exp.Literal) or factor.is_string or factor.this not in ('1.0','100.0'):continue
+        if len(counts.get(term,()))==len(counts.get(den,()))==1 and term!=den:
+            out[e.alias]={'numerator':counts[term][0],'denominator':counts[den][0],'multiplier':int(float(factor.this))}
+    return out
+
+
 def display_bindings(tree, *, extract=None):
     """Trace exact field, role and measured-count lineage through transparent scopes."""
     from sqlglot import exp
@@ -273,4 +326,5 @@ def display_bindings(tree, *, extract=None):
                     or required and v==('count',owner,'*',raw,predicate)]
             out.setdefault('samples',{})[name]=counts
     if conditional and not out.get('role_columns'):role_bindings(out,conditional)
+    if pairs:=ratio_components(tree):out['ratio_components']=pairs
     return out

@@ -54,6 +54,31 @@ def matches_alias(query,alias):
 
 
 @lru_cache(maxsize=1)
+def playbook():
+    """Versioned method guidance, like the research vocabulary, not evidence rows."""
+    raw=(Path(__file__).with_name('knowledge_assets')/'playbook.json').read_bytes()
+    guide=json.loads(raw)
+    return guide['edition']+':'+hashlib.sha256(raw).hexdigest()[:12],guide['methods']
+
+
+def methods(query, *, field_sets=(), limit=2):
+    """Rank concepts, not questions. Never form a field combination across tables."""
+    edition,rows=playbook()
+    def key(s):return re.sub(r'[-‐‑–]+',' ',query_form(s))
+    q=key(query[:6000]);ranked=[]
+    for row in rows:
+        terms={key(alias) for alias in [row['title'],*row['aliases']]}
+        lexical=sum(1+int(' ' in term) for term in terms if matches_alias(q,term))
+        # Give relationships in a visible method a vote, especially at review
+        # when the user didn't specify how to construct the population.
+        structural=max((len(signal) for signal in row['signals'] if any(set(signal)<=fields for fields in field_sets)),default=0)
+        score=2*min(lexical,4)+structural+10*(q==row['id'])
+        if score:ranked.append((score,row))
+    ranked.sort(key=lambda pair:-pair[0])
+    return edition,[row for _,row in ranked[:limit]]
+
+
+@lru_cache(maxsize=1)
 def search_glosses():
     return json.loads((Path(__file__).with_name('search_assets')/'zh_sections.json').read_bytes())
 

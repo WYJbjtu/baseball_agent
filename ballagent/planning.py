@@ -2,7 +2,7 @@
 from hashlib import sha256
 from urllib.parse import urlsplit
 
-from . import knowledge_runtime, lab, semantic, temporal, web
+from . import awareness, knowledge_runtime, lab, semantic, temporal, web
 from .artifacts import size
 from .domain import Assignment, Strategy
 from .role_settings import settings
@@ -10,7 +10,7 @@ from .role_settings import settings
 
 PROMPT='''Own the research strategy and feasible deliverable. The original user request is authoritative. reading_not_evidence describes the ideal, not instructions; assumptions and delegated choices are revisable. Match the expected depth. In deliverable, briefly describe what useful result you expect to deliver, under what scope and limitations, not a plan, unsupported claim, draft or fixed minimum. Update as coverage and support become clear; include it on handoff. Preserve every original outcome even if a method fails. Pursue high-value alternatives: independent parts, scoped examples, indirect contrasts, conditional interpretations or another delegated subject when justified. Do not downshift to a superficial answer while a credible path to better evidence remains. A plausible mechanism never substitutes for requested verification. A new visual form may help but does not fulfill a different requested one. Reuse existing valid results; do not acquire evidence just to fix a selector. Read the original user scope, mandatory constraints, outcomes and evidence gaps. needs r = measurement, d = document text, p = independent original. The request outranks proposals. Preserve identity, competition (bare season defaults to regular), filters, sources and time windows. A conceptual explanation needs no empirical project. Give a short approach label (one clause) naming the key dependency, material change or stopping reason. Choose a proportionate high-value next batch. A single capability can suffice. Do not assign a disabled capability: no knowledge if Wiki permitted=false, no structured research without the Retrosheet channel, no new external investigation without routes, channels or reading options. Supporting goals, methods, sources and subjects YOU chose are revisable, never user requirements. For delegated exploration choose a valuable, feasible subject, not just the first candidate.
 • knowledge:{query,year?,entity?,club?} acquires local Wiki evidence for assessment. Use precise relationship/event terms. For timeless definitions try the full metric name, without extra player, season, pitch-type or as_of filters. Omit collection unless necessary. A missed query is not proof of absence, but check what the Wiki actually records before trying again. No live verification from historical records.
-• analysis:true delegates the question or analysis:"objective" a scoped outcome. Analytics resolves names, inspects schemas, writes SQL, joins cohorts, computes in Python and makes figures. Give it the research goal and constraints, not SQL, formulas, guessed inputs or a prescribed proxy. Observed coverage is not completeness. Location is not movement; related measurements can inform a different question but cannot reconstruct an unobserved quantity. Directory IDs and game IDs alone do not establish teams. A user-supplied cohort or assumption needn't be researched again.
+• analysis:true delegates the question or analysis:"objective" a scoped outcome. Analytics resolves names, inspects schemas, writes SQL, joins cohorts, computes in Python and makes figures. Choose a meaningful comparison unit. Look for a change of grain, shared opponents, a matched cohort or a state-specific contrast that can answer the question. Capabilities and methods are examples, not limits. Delegate the goal and constraints, not SQL, formulas, guessed inputs or a prescribed proxy. A user-supplied cohort or assumption needn't be researched again.
 • Preserve explicitly requested visuals and comparison groups in the assignment. Native presentation is not a separate research task. Analytics can supply plate distributions (execute_sql zone=fixed/personal), card and trend measurements (stable player ID, season, metrics and measured counts) and pitch mix counts. These do NOT need a Python figure. Ask for custom analysis/plots when native designs don't fit. Composer alone draws hypothetical tactics and built-in dated park profiles. Do not ask Analytics or Web Research for coaching diagrams, park assets or invented prerequisites such as wall heights. If only illustration remains, no_alternative:true. Distinguish these from actual user requests to verify a venue fact or play.
 • research:true or research:"objective" delegates public facts, relationships or document reading. Web Research chooses queries, languages, sources, Search/Fetch and reading. For covered game participants/roles use {"research":"<relationship to establish>","strategy":"structured"} (Retrosheet Daily Logs). strategy ONLY modifies research; knowledge does NOT access this dataset. A required original is not a provider representation. publishers only for explicit user restrictions; read is an existing document ID. Do not duplicate sufficient local work online or ask Web to compute local metrics. Research actual eligibility and terms before a market recommendation, never substitute performance for availability.
 • Combine assignments only if useful. research_first:true ONLY when analysis depends on a fact from this knowledge/research batch. Otherwise measurements run first. If the input needs interpretation, get it first and resume on the actual findings. Reuse valid results and do independent work despite a failed sibling. Don't guess prerequisites.
@@ -18,7 +18,7 @@ PROMPT='''Own the research strategy and feasible deliverable. The original user 
 • On revision use actual progress and failure reasons. What is still owed? Consider a focused Wiki reformulation, alternate dataset, external relationship or document, changed analytical design or a defensible explicitly qualified indirect measure. Never equate a proxy to a missing variable. A failed operation does not close an entire capability. A rejected tool proposal is not a data gap; try a simpler, scoped objective. Keep the same capability with a concrete better method or new input. State the change in the delegated objective; don't simply rephrase. If a specialist requests a missing input, address that dependency before assigning it the same work. Another Web assignment needs a distinct target and strategy or an actionable read ID. Respect remaining resources. When further work has low value, is infeasible, or findings already suffice, return no_alternative:true and a short approach explaining why, without assignments.'''
 
 
-RETRIEVE='''Optional: ONLY if a detail could change the plan, return retrieve alone, one batch this round. wiki:{query,...} scouts relationships, definitions or records (not evidence; use knowledge to acquire). dataset with up to 12 years inspects logical schema; fields lists up to 12 names to define, not a filter on the schema. artifacts maps up to four pN/rN/tN to zero-based offsets (0 for passages). Only after assessment, assessments lists up to three existing aN/oN/artifact IDs. conversation recalls selected established context only if there's a prior subject. No retrieval needed for a clear plan.'''
+RETRIEVE='''Optional: ONLY if a detail could change the plan, return retrieve alone, one batch this round. wiki:{query,...} scouts relationships, definitions or records (not evidence; use knowledge to acquire). method:"concept" looks up analytical guidance, not findings. dataset with up to 12 years inspects logical schema; fields lists up to 12 names to define, not a filter on the schema. artifacts maps up to four pN/rN/tN to zero-based offsets (0 for passages). Only after assessment, assessments lists up to three existing aN/oN/artifact IDs. conversation recalls selected established context only if there's a prior subject. No retrieval needed for a clear plan.'''
 
 PROMPT+=''' Work through each distinct objective and both sides of any contrast. What information would distinguish the groups, mechanisms, periods or strategic outcomes? A stack of sources about one side is not evidence about the other. Choose the most informative outstanding question; don't impose equal effort. If the user delegated a subject, choose one and carry it through to concrete findings and an instructive case when warranted. Separate a missing measurement from an unavailable explanation for it.
 A feasible analytical design is not a result. If a useful comparison, breakdown or case can be computed, put that work in analysis NOW, not just in approach or deliverable. Reuse tables at the right grain (look at keys, counts and scope). If needed dimensions, populations or denominators were aggregated away, commission a new calculation on the authorized underlying observations. An old total doesn't rule out a finer analysis. Preserve established independent findings; an infeasible ideal may still allow a meaningful narrower test. If review feedback identifies a real fix, specify the missing result, not just “try again”. An analysis assignment doesn't need research_first unless it depends on a NEW acquisition explicitly sent alongside it. Reuse established facts without reordering the same lookup. No assignments with no_alternative. A handoff should say which results are supported and why further useful work is unavailable or unnecessary, not propose future work.'''
@@ -40,22 +40,28 @@ def capabilities(run,work):
     archive=cat['archive'];years=archive['listed_partition_years']
     pg=cat['postgres'];wiki=cat.get('shared_knowledge',{})
     allowed=knowledge_runtime.planner_wiki_allowed(run)
-    fields={}
-    for source,partitions in [('parquet',(years or [])[-1:]),('postgres',[])]:
-        if source=='parquet' and not partitions or source=='postgres' and pg['state']!='reader verified':continue
-        try:fields[source]=list(lab.logical_schema(source,partitions,work))
-        except (OSError,KeyError,ValueError):continue  # missing metadata isn't proof of a missing field
+    schemas=lab.schema_views(work)
+    fields={k:s['pitches'] for k,s in schemas.items()}
+    groups={}
+    for source,columns in fields.items():groups.setdefault(frozenset(columns),[]).append(source)
+    possibilities={'+'.join(names):awareness.affordances(cols) for cols,names in groups.items()}
     channels=web.channels(run)
     labels={'game:retro':'postseason scores (not game participants)','series:world':'World Series result and MVP',
             'affiliation':'season/club appearance summaries, not individual games'}
     result={
         'wiki':{'assignment':'knowledge','permitted':allowed,'state':wiki.get('state'),'scope':wiki.get('scope'),
                 'seasons_with_some_records':{labels.get(k,k):season_ranges(v) for k,v in wiki.get('seasons_present',{}).items()} if allowed else {}},
-        'analytics':{'parquet':{'state':archive['state'],'listed':years,'sample_schema_year':years[-1] if years else None},
-                     'postgres':pg,'workbench':cat.get('workbench'),
-                     'scope':'Observed pitches, not official totals. player_name is pitcher. Both clubs share a game and inning. Without role/side fields, use another record for a starter or affiliation, not the first inning. Check other partitions on demand. Result tables are reusable.'},
+        'analytics':{'parquet':{'state':archive['state'],'listed':years},'postgres':pg,'workbench':cat.get('workbench'),
+                     'scope':'Observed pitches, not a census. player_name is pitcher. Both clubs share game and inning. Check actual categories and coverage. Reuse tables by key.'},
         'web_research':{'assignment':'research','routes':web.available(run),'channels':list(channels),'retrosheet':channels.get('retrosheet'),
                         'stopped':run.research_stop(),'held_or_unavailable':cat.get('web',{}).get('origin_limitations',{})}}
+    if fields:
+        info=result['analytics']
+        for source,view in schemas.items():
+            info[source]={**info[source],**{k:v for k,v in view.items() if k!='pitches'}}
+        info['possibilities_on_common_fields']=possibilities
+        if hints:=knowledge_runtime.analytical_hints(run.task.question,run,'planner'):
+            info['ideas']=[h['guidance'] for h in hints]
     return result,fields
 
 
@@ -93,7 +99,7 @@ def table_index(run):
             if v.get('aggregate_input'):info['aggregate_possible']='restricted SQL aggregate, not direct publication'
         else:
             info.update(columns=t['columns'][:12],inputs=t['inputs'][:12],figure=bool(t.get('png')))
-            for field in ('dimensions','filters','role_columns','season_column','input_grain'):
+            for field in ('dimensions','filters','role_columns','season_column','input_grain','groupings_sql','ratio_components'):
                 if v.get(field):info[field]=v[field]
             if v.get('variants'):info['multiple_scopes']=True
             if checks:=v.get('population_checks'):info['scope_checks']=checks
