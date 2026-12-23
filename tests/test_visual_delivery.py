@@ -20,9 +20,12 @@ def test_explicit_cards_survive_delegation_but_prose_is_not_completion(desk, cho
 
     async def roles(role, prompt, data, schema, r):
         calls.append(role)
-        if role == 'orchestrator':
-            return schema(visuals=[dict(quote='two player cards', kind='players', count=2),
+        if role == 'semantic_interpreter':
+            return schema(intent=q, outcome='Two measured cards', depth='Season comparison',
+                          visuals=[dict(quote='two player cards', kind='players', count=2),
                                    dict(quote='not a user quote', kind='trend')])
+        if role == 'orchestrator':
+            return schema() if data['phase']=='initialize' else schema(action='finalize',reason='sufficient_evidence')
         assert data['requested_visuals_minimum'] == {'players':2}
         if role == 'planner':
             assert 'Native presentation' in prompt
@@ -44,7 +47,7 @@ def test_explicit_cards_survive_delegation_but_prose_is_not_completion(desk, cho
         return schema(answer='Useful measurements [1].' + ('' if choice == 'none' else '\n:::visuals\n'+json.dumps(card)))
 
     answer = asyncio.run(agent.ask(q, root=desk, run=run, call=roles))
-    assert calls == ['orchestrator','planner','analytics','judge','composer']
+    assert calls == ['semantic_interpreter','orchestrator','planner','analytics','judge','orchestrator','composer']
     assert answer.startswith('Useful measurements [1].') and ':::visuals' not in answer
     assert run.task.status == 'supported'  # evidence remains usable
     inspector = api.activity(run)['visuals']

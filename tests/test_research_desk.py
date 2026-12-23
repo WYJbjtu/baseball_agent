@@ -88,7 +88,10 @@ def test_confirm_only_verified_exact_name_or_cname():
 
 def test_followup_specialist_receives_assessed_season_not_just_name(desk):
     async def role(name,instruction,d,s,r):
-        if name=='orchestrator':return s(action='plan',use_prior_subject=True)
+        if name=='semantic_interpreter':
+            assert 'analytical_focus' not in str(d) and 'rows' not in str(d)
+            return s(intent=d['question'],outcome='Pitch mix',depth='Compare players',use_prior_subject='conversation' in d)
+        if name=='orchestrator':return s() if d['phase']=='initialize' else s(action='finalize',reason='sufficient_evidence')
         if name=='planner':return s(analysis=True)
         if name=='analytics':
             follow='prior' in r.task.question
@@ -107,6 +110,7 @@ def test_followup_specialist_receives_assessed_season_not_just_name(desk):
 @pytest.mark.parametrize('replans,idle,reason,plans',[(3,2,'no_progress',2),(1,4,'planning_limit',2),(0,2,'planning_limit',1)])
 def test_progress_controls(desk,replans,idle,reason,plans):
     async def decide(role,prompt,data,schema,run):
+        if role=='semantic_interpreter':return schema(intent=data['question'],outcome='Event details',depth='Historical account')
         if role=='orchestrator':return schema(action='plan') if 'reason' not in schema.model_fields else schema(action='plan',reason='change_strategy')
         assert role in ('planner','composer');return schema()
     r=product.Limits(replan_rounds=replans,no_progress_rounds=idle).run()
@@ -124,12 +128,13 @@ def test_last_research_round_composes_from_current_evidence(desk,monkeypatch):
     calls=[]
     async def decide(role,prompt,data,schema,run):
         calls.append(role)
+        if role=='semantic_interpreter':return schema(intent=data['question'],outcome='Pitch speed',depth='One measurement')
         if role=='orchestrator':return schema(action='plan')
         if role=='planner':return schema(search='baseball',source='web',lookups=[dict(player='Jo Gray',year=2021,competition='regular',metric='pitch_speed')])
         if role=='judge':return schema(findings={'o0':['r0']})
         assert role=='composer' and data['basis_lines'];return schema(answer='The measured mean was 83 mph. [1]')
     r=product.Limits(research_rounds=1).run();text=asyncio.run(ask('How fast did Jo Gray pitch in 2021?',root=desk,run=r,call=decide))
-    assert r.research_rounds==1 and calls==['orchestrator','planner','judge','composer']
+    assert r.research_rounds==1 and calls==['semantic_interpreter','orchestrator','planner','judge','composer']
     assert r.task.terminal=='research_limit' and 'The measured mean was 83 mph.' in text
 
 
@@ -137,10 +142,12 @@ def test_product_correction_does_not_buy_an_extra_assessment(desk):
     seen=[]
     async def roles(role,prompt,d,s,r):
         seen.append(role)
+        if role=='semantic_interpreter':return s(intent=d['question'],outcome='Player profile',depth='Season overview')
+        if role=='orchestrator' and d['phase']!='initialize':return s(action='finalize',reason='sufficient_evidence')
         if role=='orchestrator' or role=='analytics' and seen.count(role)==1:raise model.ResponseSchemaError('model_schema_mismatch')
         if role=='planner':return s(analysis=True)
         if role=='analytics':return s(tool='finish') if r.tables else s(tool='execute_sql',source='parquet',years=[2021],sql="SELECT count(*) AS n FROM pitches WHERE game_type='R' GROUP BY pitcher ORDER BY n DESC")
         if role=='judge':return s(findings={'o0':['t0']})
         return s(answer='The sample contains a mix of pitches. [1]')
     r=product.Limits().run();out=asyncio.run(ask('Describe Jo Gray in 2021.',root=desk,run=r,call=roles))
-    assert 'The sample contains' in out and seen==['orchestrator','orchestrator','planner','analytics','analytics','analytics','judge','composer']
+    assert 'The sample contains' in out and seen==['semantic_interpreter','orchestrator','orchestrator','planner','analytics','analytics','analytics','judge','orchestrator','composer']

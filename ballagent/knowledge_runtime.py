@@ -152,7 +152,8 @@ def source_guide(text,run):
 
 def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=None):
     """Non-material context. Product review/synthesis may consult methods, never new factual evidence."""
-    method_only=caller in ('judge','composer') and run.product_meter is not None and collection in ('metric','schema','domain')
+    if caller=='semantic_interpreter' and (collection not in ('metric','domain') or not planner_wiki_allowed(run) or run.context.required_collection):return []
+    method_only=caller in ('semantic_interpreter','judge','composer') and run.product_meter is not None and collection in ('metric','schema','domain')
     if not method_only and caller not in ('planner','analytics','web_research','orchestrator'):raise ValueError('role needs registered evidence references')
     if not ready(run):return []
     start=monotonic();result=[];cached=False;reads=0;status='no_match';diag={}
@@ -178,7 +179,7 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
                     terms=kb.GAME_ID.sub(' ',kb.PLAYER_ID.sub(' ',kb.query_form(q)))
                 found,diag=_search(store,run,terms,1 if len(groups)>1 else 2,collection=group,mode=mode,**(filters or {}));reads+=1
                 if method_only:found=[r for r in found if r['source'] in ('editorial','contract') and
-                                      (group!='domain' or r['id'].startswith('strategy:')) and
+                                      (group!='domain' or r['id'].startswith(('strategy:','term:'))) and
                                       (not r['years'] or group=='schema' and kb.season_literals(q,None).intersection(r['years']))]
                 rows.extend(found);status=diag.get('status','no_match')
             cache[key]=tuple(r['ref'] for r in rows)

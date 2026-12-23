@@ -200,14 +200,15 @@ def test_product_direct_assignment_retains_assessed_evidence(desk,edition,finish
         r.emit=lambda e: r.finish_signal.set() if e['event']=='knowledge_retrieval' else None
     async def roles(role,prompt,data,schema,run):
         calls.append(role)
-        if role=='orchestrator':return schema(direct_knowledge={'query':q},requirements=[{'quote':q,'temporal':'historical'}])
+        if role=='semantic_interpreter':return schema(intent=q,outcome='Series winner',depth='Brief fact',requirements=[{'quote':q,'temporal':'historical'}])
+        if role=='orchestrator':return schema(direct_knowledge={'query':q})
         if role=='judge':
             assert data['passages'][0]['knowledge']['ref'].startswith('series:world:2008@')
             return schema(findings={'o0':['p0']})
         assert role=='composer' and 'Phillies' in str(data['evidence_lines'])
         return schema(answer='The Philadelphia Phillies won. [1]')
     out=asyncio.run(agent.ask(q,root=desk,run=r,call=roles))
-    assert calls==['orchestrator','judge','composer'] and 'series:world:2008@' in out
+    assert calls==['semantic_interpreter','orchestrator','judge','composer'] and 'series:world:2008@' in out
     assert not any(e['event'] in ('web_send','plan') for e in r.events)
     assert MemoryService.retrieve(r.memory)['citations'][0]['knowledge']['ref']==edition.inspect('series:world:2008')['ref']
     if finish:assert r.task.terminal=='finish_now'
@@ -219,13 +220,17 @@ def test_direct_miss_leaves_planner_free_to_reformulate(desk,edition):
     r=product.Limits().run();q='Who won the 2024 NL MVP?';calls=[]
     async def roles(role,prompt,data,schema,run):
         calls.append(role)
-        if role=='orchestrator':return schema(direct_knowledge={'query':q,'year':2023},requirements=[{'quote':q,'temporal':'historical'}])
+        if role=='semantic_interpreter':return schema(intent=q,outcome='Award winner',depth='Brief fact',requirements=[{'quote':q,'temporal':'historical'}])
+        if role=='orchestrator':
+            if data['phase']=='initialize':return schema(direct_knowledge={'query':q,'year':2023})
+            assert data['objective_status']=='supported'
+            return schema(action='finalize',reason='sufficient_evidence')
         if role=='planner':return schema(knowledge={'query':q,'year':2024})
         if role=='judge':return schema(findings={'o0':['p0']})
         assert role=='composer' and 'Shohei Ohtani' in str(data['evidence_lines'])
         return schema(answer='Shohei Ohtani. [1]')
     asyncio.run(agent.ask(q,root=desk,run=r,call=roles))
-    assert calls==['orchestrator','planner','judge','composer']
+    assert calls==['semantic_interpreter','orchestrator','planner','judge','orchestrator','composer']
     assert [e['caller'] for e in r.events if e['event']=='knowledge_retrieval']==['orchestrator','planner']
 
 
@@ -237,6 +242,8 @@ def test_guidance_never_registers_answers_or_bypasses_source_gates(desk,edition,
         if role=='judge':assert 'method:plate:abs@' in str(data['knowledge_guidance_not_evidence'])
     strategy=bridge.hints('small ball',r,'composer',collection='domain')
     assert strategy and all(row['ref'].startswith('strategy:') for row in strategy)
+    glossary=bridge.hints('挥空',r,'composer',collection='domain')
+    assert any(row['ref'].startswith('term:whiff@') for row in glossary)
     assert not bridge.hints('2026 ABS challenge',r,'composer',collection='domain')
     assert not r.passages and not r.memory and not r.assessment
     p=bridge.snapshot(edition.inspect('leader:2023:strikeouts'))

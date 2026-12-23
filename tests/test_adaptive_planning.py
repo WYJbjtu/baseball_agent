@@ -20,7 +20,8 @@ def test_optional_service_reads_then_independent_material_acquisition(desk,editi
     assert not {'lookups','pick','search','requirements'}.intersection(contract['properties'])
     async def role(name,prompt,d,s,r):
         steps.append(name)
-        if name=='orchestrator':return s(requirements=[dict(quote=q,temporal='historical')])
+        if name=='semantic_interpreter':return s(intent=q,outcome='Name the award winner',depth='Direct fact',requirements=[dict(quote=q,temporal='historical')])
+        if name=='orchestrator':return s()
         if name=='planner':
             assert 'knowledge_guidance_not_evidence' not in d and 'passages' not in d
             assert d['planning_actions_left']==1 and d['budget']['acquisitions']==r.limits.tools
@@ -35,7 +36,7 @@ def test_optional_service_reads_then_independent_material_acquisition(desk,editi
         assert name=='composer' and 'Ohtani' in str(d['evidence_lines'])
         return s(answer='Shohei Ohtani [1].')
     asyncio.run(agent.ask(q,run=run,root=desk,call=role))
-    assert steps==['orchestrator','planner','planner','judge','composer']
+    assert steps==['semantic_interpreter','orchestrator','planner','planner','judge','composer']
     assert run.task.status=='supported' and len(run.context.revisions)==1
     assert [e['purpose'] for e in run.events if e.get('caller')=='planner' and 'purpose' in e]==['context','evidence']
     assert not any(e['event']=='web_send' for e in run.events)
@@ -46,7 +47,11 @@ def test_replan_has_delta_not_history_or_rows_and_can_request_a_specific_page(de
     sql='SELECT COUNT(*) AS n FROM pitches';marker='PRIOR-QUESTION-NOT-SELECTED'
     previous={'question':marker,'observations':[],'conversation_context':{'question':marker,'request':'other'}}
     async def role(name,prompt,d,s,r):
-        if name=='orchestrator':return s(changed_subject=True) if d['phase']=='initialize' else s(action='plan',reason='change_strategy')
+        if name=='semantic_interpreter':return s(intent=q,outcome='Two counts',depth='Compare coverage',changed_subject=True)
+        if name=='orchestrator':
+            if d['phase']=='initialize':return s()
+            if d['objective_status']=='supported':return s(action='finalize',reason='sufficient_evidence')
+            return s(action='plan',reason='change_strategy')
         if name=='planner':
             sent.append(d)
             assert marker not in str(d) and not {'results','passages','analysis_tables','candidates','searches'}.intersection(d)
@@ -79,8 +84,9 @@ def test_exhausted_web_can_still_use_wiki_and_no_automatic_scouting(desk,edition
     async def empty(*a,**kw):return [],'no results for this search'
     monkeypatch.setattr(web,'search_collection',empty)
     async def role(name,prompt,d,s,r):
+        if name=='semantic_interpreter':return s(intent=q,outcome='Award winner',depth='Factual',requirements=[dict(quote=q,temporal='historical')])
         if name=='orchestrator':
-            if d['phase']=='initialize':return s(requirements=[dict(quote=q,temporal='historical')])
+            if d['phase']=='initialize':return s()
             assert d['external_acquisition_stopped']=='research_limit'
             return s(action='plan',reason='change_strategy')
         if name=='planner':
@@ -107,8 +113,10 @@ def test_missing_external_gate_can_research_again_without_guessing_cohort(desk,m
         r.retain([Passage('Eligibility',url,0,body,fetched_from=url)])
     monkeypatch.setattr(agent.research,'acquire_batch',acquire)
     async def role(name,prompt,d,s,run):
+        if name=='semantic_interpreter':return s(intent=q,outcome='Eligibility and count',depth='Verify both',requirements=[dict(quote='eligible cohort'),dict(quote='count 2021 pitches',evidence='measurement')])
         if name=='orchestrator':
-            if d['phase']=='initialize':return s(external_prerequisite='eligible cohort',requirements=[dict(quote='eligible cohort'),dict(quote='count 2021 pitches',evidence='measurement')])
+            if d['phase']=='initialize':return s(external_prerequisite='eligible cohort')
+            if d['objective_status']=='supported':return s(action='finalize',reason='sufficient_evidence')
             return s(action='plan',reason='change_strategy')
         if name=='planner':
             if not attempts:return s(research='Check reported eligibility',analysis=True,research_first=True)
@@ -126,8 +134,10 @@ def test_missing_external_gate_can_research_again_without_guessing_cohort(desk,m
 def test_unexecutable_decision_does_not_masquerade_as_missing_data(desk):
     r=product.Limits().run();q='Count the 2021 pitches.'
     async def role(name,prompt,d,s,run):
+        if name=='semantic_interpreter':return s(intent=q,outcome='Pitch count',depth='One count',requirements=[dict(quote=q,evidence='measurement')])
         if name=='orchestrator':
-            if d['phase']=='initialize':return s(requirements=[dict(quote=q,evidence='measurement')])
+            if d['phase']=='initialize':return s()
+            if d['objective_status']=='supported':return s(action='finalize',reason='sufficient_evidence')
             assert 'not evidence of missing data' in d['limitations']['analytics']
             return s(action='plan',reason='change_strategy')
         if name=='planner':
@@ -148,6 +158,7 @@ def test_no_alternative_handoff_does_not_reopen_failed_work(desk):
     r=product.Limits().run();calls=[]
     async def role(name,prompt,d,s,run):
         calls.append(name)
+        if name=='semantic_interpreter':return s(intent=d['question'],outcome='Feasibility',depth='Check available metrics')
         if name=='orchestrator':
             if d['phase']=='initialize':return s()
             if d['phase']=='planner exhausted alternatives':
@@ -268,9 +279,10 @@ def test_discarded_planner_dependency_is_not_an_immutable_user_gate(desk,monkeyp
         if plan.research:return 'no current record for this scope'
     monkeypatch.setattr(agent.research,'acquire_batch',acquire)
     async def role(name,prompt,d,s,run):
+        if name=='semantic_interpreter':return s(intent=q,outcome='Independent roster and pitch count',depth='Verify both',
+            requirements=[dict(quote='current roster',temporal='current_state'),dict(quote='Count 2021 pitches',evidence='measurement',temporal='historical')])
         if name=='orchestrator':
-            if d['phase']=='initialize':return s(requirements=[dict(quote='current roster',temporal='current_state'),
-                    dict(quote='Count 2021 pitches',evidence='measurement',temporal='historical')])
+            if d['phase']=='initialize':return s()
             if run.tables:return s(action='finalize',reason='no_feasible_path')
             return s(action='plan',reason='change_strategy')
         if name=='planner':
@@ -292,8 +304,10 @@ def test_discarded_planner_dependency_is_not_an_immutable_user_gate(desk,monkeyp
 def test_duplicate_miss_is_not_recharged_and_new_wiki_scope_is_allowed(desk,edition):
     r=product.Limits().run();q='Who won the 2024 NL MVP?'
     async def role(name,prompt,d,s,run):
+        if name=='semantic_interpreter':return s(intent=q,outcome='Award winner',depth='Factual',requirements=[dict(quote=q,temporal='historical')])
         if name=='orchestrator':
-            if d['phase']=='initialize':return s(requirements=[dict(quote=q,temporal='historical')])
+            if d['phase']=='initialize':return s()
+            if d['objective_status']=='supported':return s(action='finalize',reason='sufficient_evidence')
             return s(action='plan',reason='change_strategy')
         if name=='planner':
             previous=d.get('previous_attempts',[])
@@ -330,9 +344,10 @@ def test_finish_now_during_optional_retrieval(desk):
     r.emit=lambda e:r.finish_signal.set() if e['event']=='planner_retrieval' else None
     async def role(name,prompt,d,s,run):
         roles.append(name)
+        if name=='semantic_interpreter':return s(intent=d['question'],outcome='A speed',depth='Brief')
         if name=='orchestrator':return s()
         if name=='planner':return s(retrieve={'fields':['release_speed']})
         assert name=='composer' and 'Finish Now' in prompt
         return s(answer='No result yet.')
     asyncio.run(agent.ask('How fast?',root=desk,run=r,call=role))
-    assert roles==['orchestrator','planner','composer'] and r.task.terminal=='finish_now'
+    assert roles==['semantic_interpreter','orchestrator','planner','composer'] and r.task.terminal=='finish_now'

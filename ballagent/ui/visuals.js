@@ -329,7 +329,7 @@ globalThis.Scorebook=(()=>{
     if(!blocks.length || !plan.items.length)return;
     await load();
     const slots=new Map();
-    for(const item of plan.items.slice(0,6)){
+    for(const [index,item] of plan.items.slice(0,6).entries()){
       let kind='component';
       try{
         const spec=item.spec;
@@ -347,7 +347,7 @@ globalThis.Scorebook=(()=>{
         }
         slots.get(anchor).append(view);
         const refs=['players','locations'].includes(spec.kind)?spec.refs:null;
-        card.onVisual?.(kind,refs?.length??1,null,refs);
+        card.onVisual?.(kind,refs?.length??1,null,refs,index);
         if(spec.kind==='players')portraits(card,view);
       }catch{card.onVisual?.(kind,0,'invalid binding or placement');}
     }

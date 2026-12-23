@@ -66,6 +66,7 @@ def test_failed_revision_keeps_evidence_and_failed_followup_keeps_focus(desk):
     q='Count the pitch sample. Explain the hypothetical outcome.';run=product.Limits().run();plans=0
     async def roles(role,p,d,s,r):
         nonlocal plans
+        if role=='semantic_interpreter':return s(intent=q,outcome='Count and explanation',depth='Compare to hypothetical')
         if role=='orchestrator':return s(action='plan',**({'reason':'change_strategy'} if 'reason' in s.model_fields else {}))
         if role=='planner':
             plans+=1

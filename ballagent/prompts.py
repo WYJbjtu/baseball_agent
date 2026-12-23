@@ -4,7 +4,7 @@ Source strings always travel in the user data message, never in system instructi
 import json
 from urllib.parse import urlsplit
 
-from . import knowledge_runtime, web
+from . import knowledge_runtime, semantic, web
 from .model import FinalizationReserve
 from .role_settings import settings
 
@@ -37,7 +37,11 @@ class Prompts:
     def coordinate(self,phase,limits,room):
         r=self.run;rows=r.results
         # Only the opening decision needs to select a conversation focus.
-        if r.product_meter and phase!='initialize':
+        if r.product_meter and phase=='initialize':
+            return {'phase':phase,**semantic.focus(r,self.initial),
+                    'source_constraints':{'exclude_local_material':r.context.local_material_excluded,
+                                          'publisher_scope':r.context.publisher_scope,'collection':r.context.required_collection}}
+        if r.product_meter:
             from .planning import summaries
             return {'phase':phase,'question':r.task.question,'objective_status':r.task.status,'requirements':r.task.view(),
                     'resumed_user_requests':r.task.originals,'assessment_not_evidence':summaries(r),
@@ -61,6 +65,12 @@ class Prompts:
     def build(self,role,data,schema):
         # No accumulated agent messages. Reject over-cap inputs rather than truncating
         # a required filter, body passage or attribution silently at a token boundary.
+        if self.run.product_meter and role=='semantic_interpreter':
+            return self.project(role,data,schema)
+        if self.run.product_meter:
+            data={**data,**semantic.projection(self.run,role)}
+            if role in ('planner','orchestrator','composer') and self.run.context.deliverable:
+                data['feasible_deliverable_not_evidence']=self.run.context.deliverable
         if self.run.product_meter and role in ('orchestrator','planner'):
             data={**data,'presentation_capabilities_not_evidence':{
                 'composer_only':'Built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup or analysis needed to illustrate. Not evidence for factual claims.',
@@ -69,6 +79,8 @@ class Prompts:
             from .visual_delivery import requested
             if needs:=requested(self.run):
                 data={**data,'requested_visuals_minimum':needs}
+                if self.run.task.visuals and role in ('planner','analytics','judge','composer'):
+                    data['requested_graphics']=self.run.task.visuals
         if role=='planner' and self.run.product_meter:
             # The strategy brief already contains the clock, effective constraints,
             # current capability inventory and any *requested* retrieval response.
@@ -173,7 +185,7 @@ class Prompts:
                     smaller[i]=location_view(self.run.tables[view['ref']],view,size(view)+room-size(smaller))
             data={**data,'analysis_tables':smaller};raw=encode(data)
         if len(raw)>(config.context_bytes if config else 48000):
-            self.run.finalizing_for_capacity=True
+            if role!='semantic_interpreter':self.run.finalizing_for_capacity=True
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
             raise FinalizationReserve('context_capacity')
         r=self.run
@@ -187,5 +199,5 @@ class Prompts:
                     'table_views':[{k:v.get(k) for k in ('ref','total_rows','complete','method_omitted')}|{'visible_rows':len(v.get('location_summary',v.get('rows') or []))} for v in data.get('analysis_tables',data.get('artifacts',[]))]} if r.diagnostics else {}),
                 knowledge_guidance=[v['ref'] for v in data.get('knowledge_guidance_not_evidence',[])],
                 assessment=r.task.assessments[-1]['id'] if r.task.assessments else None,
-                prior_request=(r.context.prior or {}).get('request') if role=='orchestrator' or role=='planner' and r.context.focus_question else None)
+                prior_request=(r.context.prior or {}).get('request') if role in ('semantic_interpreter','orchestrator') or role=='planner' and r.context.focus_question else None)
         return json.loads(raw)

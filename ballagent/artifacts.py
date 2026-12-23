@@ -319,7 +319,10 @@ def review_views(tables,budget,focus=()):
             continue
         cap=min(room,3600 if primary else 800)
         if cap<150:continue
-        page=preview(ref,t,limit=10 if primary else 2,budget=cap)
+        # Keep a small comparison together when it fits the same byte budget.
+        # A prefix ordered by season can otherwise hide an entire period.
+        compact=primary and len(t['rows'])<=48 and size(t['rows'])<=cap
+        page=preview(ref,t,limit=len(t['rows']) if compact else 10 if primary else 2,budget=cap)
         if not page['complete'] and primary:
             page['full_table_summary']=profile(t['columns'],t['rows'],budget=min(1200,cap))
         page.update({k:v for k,v in old.items() if k in ('version','method','method_ref','method_omitted')})

@@ -12,6 +12,10 @@ The next reviewed sync is based on public `953dc902a7a89245c31ba1dbdd2e9e719622c
 
 The follow-up starts from public `5f94ba651ad97c245bac3321321b6c9e393d0303`. New shareable files: `ballagent/visual_delivery.py`, `tests/test_visual_delivery.py` and [the delivery review](visual/DELIVERY.md). Other changes are to existing runtime, UI, test, verification tool and documentation files. No new captures, datasets, catalog assets, logs, local scripts or receipts. As before, the public commit identifies the reviewed source by trailer only.
 
+## Semantic interpretation and adaptive investigation
+
+The next reviewed update starts at public `37ceb63614d307de5834e1d1c8bc2ca5976cce74`. New shareable paths are `ballagent/semantic.py`, `tests/test_semantic.py`, `tests/test_partial_synthesis.py`, `tests/test_visual_scope.py` and the [engineering report](engineering/SEMANTIC_INTERPRETER.md). The remainder are changes to existing public code, synthetic tests, setup examples and documentation. The report summarizes observations and aggregate estimates; private comparisons, actual conversations, provider responses, runner scripts, diagnostics and operational records are not export inputs. The development revision belongs in the public commit trailer only.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

@@ -7,6 +7,7 @@ from .runtime import Stop
 
 # Effort, generation (including thinking), user projection bytes, visual slots.
 DEFAULTS = {
+    'semantic_interpreter': ('low', 2048, 24000, 0),
     'orchestrator': ('low', 2048, 48000, 0),
     'planner': ('low', 3072, 64000, 0),
     'analytics': ('low', 8192, 80000, 1),
@@ -54,9 +55,9 @@ def settings(role):
         return int(s)
     # Local research experiment. A shared operator pin still overrides the
     # profile; a role-specific pin wins over both. Pro is text only.
-    default_model = 'deepseek-v4-pro' if local and role in ('planner','web_research') else 'deepseek-flash'
+    default_model = 'deepseek-v4-pro' if local and role in ('semantic_interpreter','planner','web_research') else 'deepseek-flash'
     name = option('MODEL', os.getenv('BASEBALL_PRODUCT_MODEL', default_model))
-    thinking = option('THINKING', 'disabled' if role in ('orchestrator','planner','web_research') else 'enabled')
+    thinking = option('THINKING', 'disabled' if role in ('semantic_interpreter','orchestrator','planner','web_research') else 'enabled')
     effort = option('EFFORT', effort)
     if name not in ('deepseek-flash','deepseek-v4-pro') or thinking not in ('enabled','disabled') or effort not in ('low','high','max'):
         raise Stop(f'invalid {role} model or thinking configuration')
@@ -77,7 +78,8 @@ def settings(role):
             sampling[key.lower()] = value
     pinned=any(f'BASEBALL_PRODUCT_{k}_{role.upper()}' in os.environ for k in ('THINKING','EFFORT','TOP_P'))
     adaptive=local and role in ('analytics','judge','composer') and not pinned
-    recovery=option('RECOVERY','direct' if adaptive else 'same')
+    # A short interpretation can fall back to the authoritative request without another send.
+    recovery=option('RECOVERY','off' if role=='semantic_interpreter' else 'direct' if adaptive else 'same')
     if recovery not in ('direct','same','off'):raise Stop(f'invalid {role} recovery configuration')
     return RoleSettings(name, thinking, effort if thinking=='enabled' else None,
                         number('OUTPUT',output,128,32768), number('CONTEXT',context,8192,256000),

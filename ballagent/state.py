@@ -2,6 +2,8 @@
 from dataclasses import dataclass, field
 import re
 
+from .domain import Understanding
+
 
 def request_clauses(question):
     return [p.strip() for p in re.split(r'(?<=[?!;])\s+|(?<=\.)\s+(?=[A-Z])|(?<=[。！？；])\s*',question) if p.strip()]
@@ -36,6 +38,8 @@ class Task:
     originals: dict[str,str] = field(default_factory=dict)
     periods: dict = field(default_factory=dict)  # immutable UTC navigation windows keyed by verbatim outcome
     unassigned: dict[str,tuple[str,...]] = field(default_factory=dict)  # unresolved relationship, ambiguous outcome mapping
+    understanding: Understanding | None = None  # advisory; never replaces user anchors
+    visuals: list[dict] = field(default_factory=list)  # private user requests, not compiled selectors
 
     @property
     def labels(self):
@@ -81,15 +85,18 @@ class Task:
                 for i,r in enumerate(self.requirements)]
 
     def evaluate(self, findings, measured, disputed, partial, context_only, failed, problems=None, source_targets=None,
-                 *, notes=(), repair=None):
+                 *, notes=(), repair=None, contextual=None):
         """Use *admitted* references, never a successful acquisition as a semantic verdict."""
         for quote in findings:self.add(quote,'judge')
-        aid=f'a{len(self.assessments)}';mapping={}
+        aid=f'a{len(self.assessments)}';mapping={};direct={}
         for i,r in enumerate(self.requirements):
             ptrs={p for label,refs in findings.items() if key(label)==key(r.quote) for p in refs}
             accepted=sorted(ptrs & measured);r.refs=tuple(accepted);r.assessment=aid;r.reason=None
+            # Keep all useful references for synthesis, but don't use an
+            # indirect result to meet a measurement or citation obligation.
+            basis=direct[r.quote]=set(accepted)-(contextual or {}).get(r.quote,set())
             if disputed & ptrs:r.status='disputed';r.reason='conflicting evidence'
-            elif accepted and {'p' if k=='d' else k for k in r.kinds}<={('r' if p[0]=='t' else p[0]) for p in accepted} and not partial.intersection(ptrs):r.status='supported'
+            elif basis and {'p' if k=='d' else k for k in r.kinds}<={('r' if p[0]=='t' else p[0]) for p in basis} and not partial.intersection(ptrs):r.status='supported'
             elif accepted:r.status='partial';r.reason='additional supporting evidence required'
             elif ptrs & failed:r.status='blocked';r.reason='requested observation unavailable'
             elif i in context_only and not r.kinds and not r.relations and (r.origin=='request clause' or r.temporal<={'historical','timeless'}):r.status='context';r.reason='assessed as instruction, not independent outcome'
@@ -100,7 +107,7 @@ class Task:
         by_quote={r.quote:r for r in self.requirements}
         for i,r in enumerate(self.requirements):
             targets=[by_quote[t] for t in (source_targets or {}).get(r.quote,[]) if by_quote[t].status!='context']
-            if r.status=='supported' and any(t.status!='supported' or not set(r.refs).intersection(t.refs) for t in targets):
+            if r.status=='supported' and any(t.status!='supported' or not direct[r.quote].intersection(direct[t.quote]) for t in targets):
                 r.status='partial';r.reason='source not established for every requested outcome'
                 mapping[f'o{i}']['status']=r.status
         assessment={'id':aid,'requirements':mapping,'admitted':sorted(measured),'conflicts':sorted(disputed)}
@@ -112,6 +119,15 @@ class Task:
         if repair:assessment['repair_suggestion']=repair
         self.assessments.append(assessment)
         self.progress()
+
+    def supporting_refs(self, requirement):
+        """Only direct support can supply a dependent assignment's prerequisite."""
+        if requirement.status!='supported':return ()
+        if not self.assessments:return requirement.refs
+        label=f'o{self.requirements.index(requirement)}'
+        indirect={n.get('ref') for n in self.assessments[-1].get('notes',())
+                  if n['outcome']==label and n['status']=='incomplete'}
+        return tuple(ref for ref in requirement.refs if ref not in indirect)
 
     def inspect_assessment(self, ref):
         """Latest matching assessment, or an explicitly named revision. No artifact bodies."""

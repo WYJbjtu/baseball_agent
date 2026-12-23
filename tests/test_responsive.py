@@ -120,6 +120,7 @@ def test_declined_repair_does_not_dispatch_analytics_or_rebuy_assessment(desk):
     r=product.Limits().run();calls=[]
     async def roles(role,prompt,data,s,run):
         calls.append(role)
+        if role=='semantic_interpreter':return s(intent=data['question'],outcome='Total and groups',depth='Include a breakdown')
         if role=='orchestrator':return s(action='plan') if data['phase']=='initialize' else s(action='finalize',reason='no_feasible_path')
         if role=='planner':return s(analysis=True)
         if role=='analytics':
@@ -130,7 +131,7 @@ def test_declined_repair_does_not_dispatch_analytics_or_rebuy_assessment(desk):
         return s(answer='Seven. No breakdown. [1]')
     result=asyncio.run(agent.ask('Count pitches and show a breakdown.',root=desk,run=r,call=roles))
     assert result.startswith('Seven') and r.task.terminal=='no_feasible_path'
-    assert calls==['orchestrator','planner','analytics','judge','orchestrator','composer']
+    assert calls==['semantic_interpreter','orchestrator','planner','analytics','judge','orchestrator','composer']
     assert r.task.assessments[-1]['repair_suggestion']=='compute missing breakdown'
 
 
@@ -142,6 +143,7 @@ def test_finish_before_any_evidence_and_after_tool(desk):
         r.emit=emit
         async def roles(role,prompt,data,s,run):
             calls.append(role)
+            if role=='semantic_interpreter':return s(intent=data['question'],outcome='Counts by season and month',depth='Descriptive comparison')
             if role=='orchestrator':return s(direct_analysis=True)
             if role=='analytics':return s(tool='execute_sql',source='parquet',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches')
             if role=='judge':return s(findings={'o0':['t0']},partial=['o0'],repair='run a different operation')
@@ -152,7 +154,7 @@ def test_finish_before_any_evidence_and_after_tool(desk):
         assert r.task.terminal=='finish_now' and not r.acquiring()
         if early:assert result=='Stopped before verification.' and calls==['composer']
         else:
-            assert calls==['orchestrator','analytics','judge','composer'] and r.task.status=='partial'
+            assert calls==['semantic_interpreter','orchestrator','analytics','judge','composer'] and r.task.status=='partial'
             assert r.memory['native_tables']['t0']['rows']==[[7]]
 
 

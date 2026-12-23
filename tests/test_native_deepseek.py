@@ -293,6 +293,7 @@ def test_held_or_unknown_source_input_is_not_guessed_by_analytics(desk,monkeypat
     q='According to an unknown publisher, when did they play? Count games that day.'
     r=product.Limits(replan_rounds=0).run()
     async def roles(role,prompt,data,schema,run):
+        if role=='semantic_interpreter':return schema(intent=q,outcome='Dated game count',depth='Establish the date before the count')
         if role=='orchestrator':return schema(action='plan')
         if role=='planner':return schema(research=True,analysis=True,research_first=True)
         assert role=='composer' and not data['basis_lines'];return schema(answer='No verified date available.')

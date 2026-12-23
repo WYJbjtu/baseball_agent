@@ -108,6 +108,7 @@ class Assessed:
     table_lines: tuple[tuple[str,int],...] = ()  # stable 1-based display citation per table
     unreviewed: tuple[str,...] = ()  # native outputs, NOT admitted findings
     private_lines: dict[int,str] = field(default_factory=dict,repr=False)  # inference only; never a display fallback
+    ref_citations: dict[str,int] = field(default_factory=dict)  # admitted evidence only, 1-based
 
 
 def simple_measurement(run):
@@ -126,10 +127,17 @@ def simple_measurement(run):
 def native_material(run,*,provisional):
     """Present executed values without creating a verdict or reviving rejected evidence."""
     from .artifacts import display,preview
-    if (run.assessment or run.selection or run.external_prerequisite or run.required_publishers
+    if (run.assessment or run.task.assessments or run.selection or run.external_prerequisite or run.required_publishers
             or run.context.publisher_scope is not None or run.context.required_collection
             or run.context.local_material_excluded or run.task.originals):return False
+    if provisional and (run.context.verify_prior or any(req.kinds & {'p','d'} or req.relations or
+            req.temporal-{'historical'} for req in run.task.requirements)):return False
     usable={e['ref'] for e in run.events if e['event']=='analysis_result' and not e.get('local_only') and e.get('rows')}
+    if provisional:
+        # No reviewer to verify a derivation, status, or named relationship.
+        # Keep fresh, stand-alone descriptive readings, not unreviewed scripts.
+        usable={k for k in usable if (t:=run.tables.get(k)) and t.get('source') in ('postgres','parquet') and not t['inputs']
+                and any(type(value) in (int,float) for row in t['rows'] for value in row)}
     parents={p for k in usable if k in run.tables for p in run.tables[k]['inputs']}
     selected=usable.intersection(run.analysis_focus) or usable-parents
     refs=[];lines=[];table_lines=[]
@@ -172,6 +180,15 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     notes=review_notes(run,verdict,labels,passages) if run.product_meter else []
     bad=set();defects={}
     excluded={(labels[n['outcome']],n['ref']) for n in notes if n['status'] in ('irrelevant','provisional')}
+    # These notes narrow an association, never *create* one. The corresponding
+    # finding still passes every admission, source, time and dependency check.
+    contextual={}
+    for n in notes:
+        if n['status']=='incomplete' and n.get('ref'):
+            contextual.setdefault(labels[n['outcome']],set()).add(n['ref'])
+
+    def direct_refs(part):
+        return set(findings.get(part,()))-contextual.get(part,set())
     prior=run.task.assessments[-1] if run.task.assessments else {}
     provisional=run.assessment.unreviewed if run.assessment else ()
     # Verdicts are deltas. Recheck retained refs under today's constraints; a
@@ -204,13 +221,13 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             # not a second, conjunctive user constraint. Preserve fresh-source,
             # directory and resumed obligations; revise the same calendar slot.
             req=next((r for r in run.task.requirements if r.quote==part),None)
-            if (run.product_meter and req and not req.source and req.origin=='coordinator' and basis=='historical'
-                    and req.temporal in ({'current_utc_year'},{'previous_year'})):
+            if (run.product_meter and req and not req.source and req.origin in ('coordinator','semantic') and basis=='historical'
+                    and req.temporal and req.temporal<={'current_utc_year','previous_year'}):
                 from .knowledge import season_literals,day_bound
                 seasons=season_literals(part,day_bound(part))
                 measured={y for ref in findings[part] for y in run.tables.get(ref,{}).get('years',[])}
-                relative=run.requested_at.year-int('previous_year' in req.temporal)
-                if seasons and seasons<=measured and relative not in seasons and max(seasons)<run.requested_at.year:
+                relative={run.requested_at.year-int(b=='previous_year') for b in req.temporal}
+                if seasons and seasons<=measured and relative.isdisjoint(seasons) and max(seasons)<run.requested_at.year:
                     run.event('time_revision',requirement=label,prior=sorted(req.temporal),basis=basis)
                     req.temporal.clear()
             run.task.add(part,'judge',temporal=basis)
@@ -285,12 +302,14 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                 and (f'p{i}' in refs or awareness.eligible(run,question,passages[i]))]
     cited=[i for i in cited if kr.source_allowed(run,passages[i])]
     disputed=[i for i in disputed if kr.source_allowed(run,passages[i])]
+    # Context can inform a discussion without proving who the subject is.
+    identifying={i for i in cited if any(f'p{i}' in direct_refs(part) for part in findings)}
     # An explicit subject correction is a correction to a *name/passage pair*,
     # not just its spelling. Previously acquired numbers remain native records,
     # but cannot certify a now-withdrawn or unsupported binding.
     if 'referent' in verdict.model_fields_set:
         subject=verdict.referent
-        valid=subject and subject.passage in cited and mentioned(subject.name,passages[subject.passage].text) and (not passages[subject.passage].knowledge or passages[subject.passage].identity(subject.name))
+        valid=subject and subject.passage in identifying and mentioned(subject.name,passages[subject.passage].text) and (not passages[subject.passage].knowledge or passages[subject.passage].identity(subject.name))
         for i,parents in origins.items():
             if not valid or subject.passage not in parents or normal(subject.name)!=normal(results[i].scope.player):run.invalid_origins.add(i)
     # Even an omitted/null semantic referent cannot turn two different MLBAM
@@ -318,16 +337,16 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     # do not require it to serialize the same edge again on a measurement-only
     # outcome. Never infer an edge from a matching name or a retrieved lead.
     linked=set()
-    if typed and run.established_subject==(typed.name,typed.passage) and typed.passage in cited:
+    if typed and run.established_subject==(typed.name,typed.passage) and typed.passage in identifying:
         pid=passages[typed.passage].identity(typed.name)
         linked={i for i,parents in origins.items() if parents==[typed.passage] and i<len(results)
                 and isinstance(row:=results[i],Observation) and row.player_id==pid and normal(row.scope.player)==normal(typed.name)}
     measurement_parts={r.quote for r in run.task.requirements if r.kinds=={'r'}}
-    def has_basis(part,ptrs,i):
+    def has_basis(part,i):
         return (i in linked and part in measurement_parts or
-                any(f'p{p}' in ptrs for p in origins[i] if p in cited))
+                any(f'p{p}' in direct_refs(part) for p in origins[i] if p in identifying))
     indices = [i for ref in refs if ref.startswith('r') and (i:=int(ref[1:])) < len(results) and i not in run.invalid_origins and i not in conflicting
-               and (i not in origins or any(ref in ptrs and has_basis(part,ptrs,i) for part,ptrs in findings.items()))]
+               and (i not in origins or any(ref in ptrs and has_basis(part,i) for part,ptrs in findings.items()))]
     indices=[i for i in indices if i not in run.rank_links or run.rank_links[i] in indices]
     initial = [i for i in range(len(results)) if i not in followups]
     staged = bool(set(followups)-set(run.rank_links)) and len({results[i].scope.player for i in initial}) > 1
@@ -377,7 +396,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     indices=[i for i in indices if i not in origins or set(origins[i]).intersection(cited)]
     rejected_ptrs=set()
     for part,ptrs in findings.items():
-        rejected={f'r{i}' for i in indices if f'r{i}' in ptrs and i in origins and not has_basis(part,ptrs,i)}
+        rejected={f'r{i}' for i in indices if f'r{i}' in ptrs and i in origins and not has_basis(part,i)}
         if rejected:
             findings[part]=[p for p in ptrs if p not in rejected];rejected_ptrs.add(part)
     indices=[i for i in indices if any(f'r{i}' in ptrs for ptrs in findings.values())]
@@ -423,7 +442,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                     req.relations.discard('selection')
     for req in run.task.requirements:
         for op in sorted(req.relations & verified.keys()):
-            rs={ref for part,ptrs in findings.items() if label_key(part)==label_key(req.quote) for ref in ptrs}
+            rs=direct_refs(req.quote)
             basis=({f'r{i}' for i in calculation_pair} if op=='difference' else {f'r{focus}'} if focus is not None else {f'r{i}' for i in chosen} if group_selection else set())
             if rs.intersection(tables):continue  # Judge inspected a computed table, not a two-scalar pick
             if not verified[op] or not basis or not basis<=rs:problems[req.quote]=op+' not verified'
@@ -438,8 +457,11 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             # An explicitly anchored user outcome cannot disappear as an instruction.
             if req.origin!='request clause':context_only.discard(i)
             if f'o{i}' in verdict.withdraw:continue
-            updated=verdict.findings.get(f'o{i}') or verdict.findings.get(req.quote)
-            if updated and (req.status!='partial' or set(updated)-set(req.refs)):continue
+            updated=verdict.findings.get(f'o{i}') or verdict.findings.get(req.quote,())
+            fresh=direct_refs(req.quote).intersection(updated,measured_refs)
+            if fresh and (req.status!='partial' or fresh-set(req.refs) or
+                         any(n['outcome']==f'o{i}' and n['status']=='incomplete' and n.get('ref') in fresh
+                             for n in prior.get('notes',()))):continue
             if req.status=='context':context_only.add(i)
             if req.status=='partial' and req.reason:problems.setdefault(req.quote,req.reason)
     if dependency:
@@ -451,7 +473,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                 # from a single outlet's index summaries, even in multiple blocks.
                 from .source_http import DS_NATIVE,DS_SUMMARY,DS_SNIPPET,DS_FACT_SNIPPET,BRAVE_ENDPOINT
                 weak={DS_NATIVE,DS_SUMMARY,DS_SNIPPET,DS_FACT_SNIPPET,BRAVE_ENDPOINT}
-                evidence=[passages[j] for j in cited if f'p{j}' in findings.get(req.quote,())]
+                evidence=[passages[j] for j in cited if f'p{j}' in direct_refs(req.quote)]
                 if (evidence and all(p.fetched_from in weak for p in evidence) and
                         len({urlsplit(p.url).hostname.removeprefix('www.') for p in evidence})==1):
                     problems[req.quote]='a single index source does not independently verify the current prerequisite'
@@ -463,16 +485,16 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         for req in run.task.requirements:
             if req.source or 'r' not in req.kinds or not run.task.originals:
                 ptrs=findings.get(req.quote,())
-                if ptrs and not fresh.intersection(ptrs):
+                if ptrs and not fresh.intersection(direct_refs(req.quote)):
                     problems.setdefault(req.quote,'online verification not established')
     for label in verdict.partial:
         if label in labels:problems.setdefault(labels[label],'only part of the requested analysis established')
     for note in notes:
         part=labels[note['outcome']]
-        if note['status'] in ('incomplete','provisional') and findings.get(part):
+        if findings.get(part) and (note['status']=='provisional' or note['status']=='incomplete' and not note.get('ref')):
             problems.setdefault(part,'only part of the requested outcome established')
     run.task.evaluate(findings,measured_refs,{f'p{i}' for i in disputed},incomplete,context_only,accepted_refs-measured_refs,problems,source_targets,
-                      notes=notes,repair=getattr(verdict,'repair',None))
+                      notes=notes,repair=getattr(verdict,'repair',None),contextual=contextual)
     if run.product_meter:run.task.assessments[-1]['tables_seen']=len(run.tables)
     gaps=run.task.gaps
     report_gaps=[g for g in gaps if g in findings and not accepted_refs.intersection(findings[g]) and not (measured_refs and g==question)]
@@ -547,6 +569,11 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             if 'r' in missing:lines.append('The requested local measurement has not been established.')
             if 'p' in missing:lines.append('The requested original-source evidence has not been established.')
             if 'd' in missing and not any(p.startswith('p') for p in item.refs):lines.append('The requested document text has not been verified.')
+    # A checkpoint or a failed Composer may expose just these native lines.
+    # Keep the limitation even there; never publish the Judge's free-text note.
+    for item in run.task.requirements:
+        if item.status=='partial' and contextual.get(item.quote,set()).intersection(item.refs):
+            lines.append('The available evidence gives only limited context for “'+item.quote+'”; it does not establish the full result.')
     if run.task.overflow:lines.append('Not all requested outcomes fit in this turn.')
     if not lines:
         lines.append('I could not match verified evidence to the requested scope.')
@@ -554,7 +581,8 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     subject=verdict.referent
     if 'referent' not in verdict.model_fields_set and run.established_subject:
         name,i=run.established_subject;subject=CitedSubject(name=name,passage=i)
-    if subject and subject.passage in cited and passages[subject.passage].knowledge and not passages[subject.passage].identity(subject.name):subject=None
+    if subject and (subject.passage not in identifying or subject.passage not in cited or
+            passages[subject.passage].knowledge and not passages[subject.passage].identity(subject.name)):subject=None
     run.established_subject=((subject.name,subject.passage) if subject and subject.passage in cited and
                              mentioned(subject.name,passages[subject.passage].text) else None)
     conditional=bool(selection or verdict.select or staged or held or len({r.scope.player for r in results})>1)
@@ -572,7 +600,11 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         if calc not in run.calculations:run.calculations.append(calc);run.event('artifact',ref=f'c{len(run.calculations)-1}',artifact_type='difference',operands=calc['operands'])
     run.event('progress',assessment=run.task.assessments[-1]['id'],objective=run.task.status,requirements=run.task.view(diagnostic=True))
     run.event('memory_retention',rows=(run.memory or {}).get('provenance',{}).get('rows',[]),passages=(run.memory or {}).get('provenance',{}).get('passages',[]))
-    run.assessment=Assessed(lines,gaps,sorted(accepted_refs),disputed,conflict_lines,tuple(basis_lines),table_lines,private_lines=private_lines)
+    citations={f'r{i}':j+1 for j,i in enumerate(indices) if isinstance(results[i],Observation)}
+    citations.update(table_lines)
+    citations.update({f'p{i}':len(indices)+len(tables)+j+1 for j,i in enumerate(cited)})
+    run.assessment=Assessed(lines,gaps,sorted(accepted_refs),disputed,conflict_lines,tuple(basis_lines),table_lines,
+                            private_lines=private_lines,ref_citations=citations)
     if notes and not dependency:include_provisional(run,notes,bad,prior.get('tables_seen',0),provisional)
     return run.assessment
 

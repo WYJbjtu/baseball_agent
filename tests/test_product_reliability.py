@@ -54,7 +54,11 @@ def test_selected_prior_user_scope_after_unanswered_turn_and_time_revision(desk)
     r=product.Limits().run();store=ConversationStore();old='Measure Jane Able in 2020.'
     store.commit('a',old,r);q='Same pitcher in 2021?';r=product.Limits().run()
     async def roles(role,p,d,s,r):
-        if role=='orchestrator':return s(use_prior_subject=True,requirements=[{'quote':q,'temporal':'current_utc_year','evidence':'measurement'}])
+        if role=='semantic_interpreter':
+            assert d['conversation']['subject_question']==old
+            return s(intent='Measure Jane Able in 2021',outcome='Pitch count',depth='Single measurement',use_prior_subject=True,
+                     requirements=[{'quote':q,'temporal':'current_utc_year','evidence':'measurement'}])
+        if role=='orchestrator':return s() if d['phase']=='initialize' else s(action='finalize',reason='sufficient_evidence')
         if role=='planner':
             assert d['earlier_turn']=={'question':old,'scope_only':True}
             return s(analysis=True)

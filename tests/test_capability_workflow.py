@@ -176,8 +176,10 @@ def test_two_way_specialist_requests_replan_from_actual_artifacts(tools,desk,mon
     plans=0
     async def roles(role,prompt,d,s,run):
         nonlocal plans
+        if role=='semantic_interpreter':return s(intent=q,outcome='Pitch count for the named player',depth='Identify then measure',requirements=[dict(quote=q,evidence='measurement')])
         if role=='orchestrator':
-            if d['phase']=='initialize':return s(action='plan',requirements=[dict(quote=q,evidence='measurement')])
+            if d['phase']=='initialize':return s(action='plan')
+            if d['objective_status']=='supported':return s(action='finalize',reason='sufficient_evidence')
             assert d['specialist_requests_not_evidence']
             return s(action='plan',reason='change_strategy')
         if role=='planner':
@@ -219,6 +221,7 @@ def test_soft_deadline_preserves_latest_table_and_composes(desk):
     r.emit=tick
     async def roles(role,prompt,data,s,run):
         calls.append(role)
+        if role=='semantic_interpreter':return s(intent=data['question'],outcome='Row count',depth='One number')
         if role=='orchestrator':return s(action='plan')
         if role=='planner':return s(analysis=True)
         if role=='analytics':return s(tool='execute_sql',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches')
@@ -226,7 +229,7 @@ def test_soft_deadline_preserves_latest_table_and_composes(desk):
         assert data['analysis_tables'][0]['rows']==[[7]] and run.role_seconds('composer')>25
         return s(answer='Seven pitches were recorded. [1]')
     out=asyncio.run(agent.ask('Count the rows in 2021.',root=desk,run=r,call=roles))
-    assert calls==['orchestrator','planner','analytics','judge','composer'] and out.startswith('Seven')
+    assert calls==['semantic_interpreter','orchestrator','planner','analytics','judge','composer'] and out.startswith('Seven')
     assert r.task.terminal=='acquisition_deadline' and r.memory['native_tables']['t0']['rows']==[[7]]
 
 
@@ -254,8 +257,9 @@ def test_research_ceiling_does_not_kill_independent_measurement(desk,monkeypatch
     monkeypatch.setattr(web,'search_collection',empty)
     async def roles(role,prompt,d,s,run):
         nonlocal plans
+        if role=='semantic_interpreter':return s(intent=d['question'],outcome='Count and trade',depth='Two independent facts',requirements=[dict(quote='Count 2021 pitches',evidence='measurement')])
         if role=='orchestrator':
-            if d['phase']=='initialize':return s(action='plan',requirements=[dict(quote='Count 2021 pitches',evidence='measurement')])
+            if d['phase']=='initialize':return s(action='plan')
             assert d['external_acquisition_stopped']=='research_limit'
             return s(action='plan',reason='change_strategy')
         if role=='planner':
@@ -309,23 +313,26 @@ def test_projection_repages_only_selected_handles_without_trimming_scope(desk,mo
 def test_real_wire_length_settles_then_one_fresh_tool_decision(desk,monkeypatch,content):
     monkeypatch.setenv('DEEPSEEK_API_KEY','test-token')
     r=product.Limits().run();r.diagnostics=True;sent=[]
-    choices=['{"action":"plan"}','{"analysis":true}',content,
+    choices=['{"intent":"Count 2021 pitches","outcome":"Count","depth":"One number"}',
+             '{"action":"plan"}','{"analysis":true}',content,
              json.dumps(dict(tool='execute_sql',years=[2021],sql='SELECT count(*) AS n FROM pitches')),
-             '{"tool":"finish"}','{"findings":{"o0":["t0"]}}','Measured 7 pitches. [1]']
+             '{"tool":"finish"}','{"findings":{"o0":["t0"]}}',
+             '{"action":"finalize","reason":"sufficient_evidence"}','Measured 7 pitches. [1]']
     def mock(req):
         payload=json.loads(req.content);sent.append(payload);i=len(sent)-1
         assert 'private chain' not in str(payload)
-        n=payload['max_tokens'] if i==2 else 20
-        return reply({'choices':[{'finish_reason':'length' if i==2 else 'stop','message':{'content':choices[i],'reasoning_content':'private chain'}}],
-                      'usage':{'completion_tokens':n,'prompt_tokens':100,'prompt_cache_hit_tokens':60,'completion_tokens_details':{'reasoning_tokens':n if i==2 else 0}}})
+        n=payload['max_tokens'] if i==3 else 20
+        return reply({'choices':[{'finish_reason':'length' if i==3 else 'stop','message':{'content':choices[i],'reasoning_content':'private chain'}}],
+                      'usage':{'completion_tokens':n,'prompt_tokens':100,'prompt_cache_hit_tokens':60,'completion_tokens_details':{'reasoning_tokens':n if i==3 else 0}}})
     wire(monkeypatch,mock)
     out=asyncio.run(agent.ask('Measure the pitch count in 2021.',root=desk,run=r))
     assert out.startswith('Measured') and 'private chain' not in str(r.events)
-    assert [v['thinking']['type'] for v in sent[2:5]]==['enabled','disabled','enabled']
-    assert 'reasoning_effort' not in sent[3] and sent[3]['max_tokens']==sent[2]['max_tokens']
+    assert [v['thinking']['type'] for v in sent[3:6]]==['enabled','disabled','enabled']
+    assert 'reasoning_effort' not in sent[4] and sent[4]['max_tokens']==sent[3]['max_tokens']
     assert product.status(r.limits,r.id)['turn']['unsettled']==0
     stats=telemetry.summary(r);assert stats['generation_recoveries']==1 and stats['sql_executions']==1 and stats['composed']
-    assert stats['model_sends'][2]['finish_reason']=='length' and stats['estimated_model_nano_usd']>0
+    assert stats['model_sends'][0]['role']=='semantic_interpreter'
+    assert stats['model_sends'][3]['finish_reason']=='length' and stats['estimated_model_nano_usd']>0
     product.record_turn(r)
     with product.transaction() as c:
         text=c.execute('SELECT metrics FROM turn_metrics WHERE request=?',(r.id,)).fetchone()[0]
@@ -335,22 +342,24 @@ def test_real_wire_length_settles_then_one_fresh_tool_decision(desk,monkeypatch,
 def test_second_exhaustion_never_executes_fragment_or_loses_prior_result(desk,monkeypatch):
     monkeypatch.setenv('DEEPSEEK_API_KEY','fixture');r=product.Limits().run();calls=[]
     sql='SELECT count(*) AS n FROM pitches'
-    decisions=['{"action":"plan"}','{"analysis":true}',json.dumps(dict(tool='execute_sql',years=[2021],sql=sql)),
+    decisions=['{"intent":"Count 2021 rows","outcome":"Count","depth":"One number"}',
+               '{"action":"plan"}','{"analysis":true}',json.dumps(dict(tool='execute_sql',years=[2021],sql=sql)),
                '',json.dumps(dict(tool='execute_sql',years=[2021],sql='SELECT count(pitcher) AS m FROM pitches')),
-               '{"findings":{"o0":["t0"]}}','Seven recorded pitches. [1]']
+               '{"findings":{"o0":["t0"]}}','{"action":"finalize","reason":"sufficient_evidence"}',
+               'Seven recorded pitches. [1]']
     def server(req):
         i=len(calls);calls.append(json.loads(req.content))
         # No final content even though the provider reported stop, then length
         # on a syntactically valid object. Neither is permission to execute it.
         usage={'prompt_tokens':100,'completion_tokens':55}
-        if i==3:usage['completion_tokens_details']={'reasoning_tokens':55}
-        return reply({'choices':[{'finish_reason':'length' if i==4 else 'stop','message':{'content':decisions[i]}}],'usage':usage})
+        if i==4:usage['completion_tokens_details']={'reasoning_tokens':55}
+        return reply({'choices':[{'finish_reason':'length' if i==5 else 'stop','message':{'content':decisions[i]}}],'usage':usage})
     wire(monkeypatch,server)
     out=asyncio.run(agent.ask('Count the rows in 2021.',root=desk,run=r))
-    assert out.startswith('Seven recorded') and len(calls)==7 and list(r.tables)==['t0']
+    assert out.startswith('Seven recorded') and len(calls)==len(decisions) and list(r.tables)==['t0']
     stats=telemetry.summary(r)
-    assert stats['model_sends'][3]['reasoning_only'] and stats['generation_recoveries']==1 and stats['composed']
-    assert stats['unpriced_sends']==7 and product.status(r.limits,r.id)['turn']['unsettled']==0
+    assert stats['model_sends'][4]['reasoning_only'] and stats['generation_recoveries']==1 and stats['composed']
+    assert stats['unpriced_sends']==len(decisions) and product.status(r.limits,r.id)['turn']['unsettled']==0
 
 
 def test_explicit_thinking_setting_is_not_overridden(desk,monkeypatch):

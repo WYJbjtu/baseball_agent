@@ -67,7 +67,7 @@ def role_contract(schema, product):
         contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext')}
         if schema.__name__ in ('Strategy','Assignment'):
             props=contract['properties']
-            contract['properties']={k:props[k] for k in ('approach','retrieve','analysis','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
+            contract['properties']={k:props[k] for k in ('approach','deliverable','reinterpret','retrieve','analysis','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
     def compact(v):
         if isinstance(v,dict):return {k:compact(x) for k,x in v.items() if k!='title' or not isinstance(x,str)}
         if isinstance(v,list):return [compact(x) for x in v]
@@ -174,8 +174,10 @@ async def complete(role, instructions, data, schema, run: Run):
     timeout=run.limits.model_seconds if config else 20.
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout if config else 16.) as client:
         run.outbound()
+        # Product roles have already passed settings(role). Keep the historical
+        # evaluation allowlist and quotas separate from the live role catalog.
         quotas={'planner':3,'orchestrator':4,'analytics':2,'web_research':4,'judge':4,'composer':1}
-        if role not in quotas:raise Stop('unauthorized model role')
+        if product is None and role not in quotas:raise Stop('unauthorized model role')
         if product is None and run.role_calls.get(role,0)>=quotas[role]:
             # Like a byte reserve, this is a *request-local* preflight, not a
             # provider restriction, unsettled usage or campaign allocation.
@@ -314,8 +316,9 @@ async def complete(role, instructions, data, schema, run: Run):
                         run.event('role_decision',role=role,decision={'answer_sha256':sha256(content.encode()).hexdigest(),'characters':len(content)})
                     return schema(answer=content)
                 if product and isinstance(content,str):
-                    # JSON mode can also mask invalid output with spaces on stop.
-                    if content and not content.strip(' '):
+                    # A settled empty string (including newlines or tabs) is
+                    # not a decision. Never recover on prose or a refusal.
+                    if not content.strip() and not any(choice['message'].get(k) for k in ('tool_calls','function_call','denied','error')):
                         run.event('schema_error',role=role,issues=[{'field':[],'type':'blank_json_output'}])
                         raise ResponseSchemaError('model_schema_mismatch')
                     fenced=re.fullmatch(r'\s*```(?:json)?\s*(\{.*\})\s*```\s*',content,re.S|re.I)
@@ -362,10 +365,13 @@ async def complete(role, instructions, data, schema, run: Run):
             if run.diagnostics:
                 # Structured decisions only, never an envelope, hidden reasoning, or protected passage text.
                 fields=value.model_dump(exclude_unset=True)
+                if role=='semantic_interpreter':
+                    # Free-form understanding may repeat personal or prior-turn details.
+                    fields={'present':sorted(fields)}
                 if role=='judge' and 'notes' in fields:
                     fields['notes']=[{k:v for k,v in note.items() if k!='summary'} for note in fields['notes']]
                 if role=='planner' and product:
-                    fields.pop('approach',None)
+                    for key in ('approach','deliverable','reinterpret'):fields.pop(key,None)
                     if fields.get('retrieve'):fields['retrieve']=list(fields['retrieve'])
                 if role=='composer':fields={'lead_count':len(fields.get('lead',[])),'order':fields.get('order',[])}
                 run.event('role_decision',role=role,decision=fields)

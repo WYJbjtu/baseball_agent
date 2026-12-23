@@ -15,6 +15,7 @@ from .domain import Collection, Observation, Scope, mentioned
 class WorkingContext:
     revisions: list[dict] = field(default_factory=list)
     direction: str | None = None
+    deliverable: str | None = None  # current Planner expectation, never evidence or memory
     assistance: list[dict] = field(default_factory=list)  # turn-only proposals, never evidence or memory
     logical_fields: dict = field(default_factory=dict)
     analysis_feedback: list[str] = field(default_factory=list)
@@ -64,6 +65,7 @@ class WorkingContext:
                 run.event('assistance_delegated',target=role,refs=item['available_refs'])
 
     def revise(self, summary):
+        if target:=summary.get('proposal',{}).get('deliverable'):self.deliverable=target
         self.revisions.append(summary)
         del self.revisions[:-3]
 
@@ -216,7 +218,7 @@ class ConversationStore:
         # an explicit change of subject supersedes the conversational referent.
         focus=next((e for e in run.events if e['event']=='conversation_focus'),None)
         prior=self.context.get(k,{})
-        from .visual_delivery import terminal
+        from .visual_delivery import terminal, outstanding
         term=terminal(run)
         # Keep a user-supplied anchor separately from the last utterance and
         # separately from reusable, assessed evidence. A clarification or a
@@ -246,13 +248,20 @@ class ConversationStore:
                 due.append({'source':src,'anchor':(a,n),'evidence':need,'relations':item.get('relations',[]),**temporal});unresolved.append(text)
         self.context[k]={'request':run.id,'question':q,'status':term.get('status','unanswered'),
                          'unresolved':unresolved,'obligations':due,'originals':{d['source']:originals[d['source']] for d in due}}
-        if due:
+        if due or run.product_meter and run.task.visuals:
             self.context[k]['source_scope']={'local_material_excluded':run.context.local_material_excluded,
                                              'collection':run.context.required_collection,'publishers':run.required_publishers,
                                              'publisher_scope':run.context.publisher_scope,
                                              **({'verify_online':True} if focus and focus.get('verify_prior') else {})}
         if run.product_meter:
             ctx=self.context[k]
+            if run.task.visuals:
+                missing=outstanding(run)
+                ctx['visuals']=run.task.visuals
+                ctx['missing_visuals']=[i for i,v in enumerate(run.task.visuals) if v in missing]
+            elif continuing and pending and prior.get('visuals'):
+                for field in ('visuals','missing_visuals','source_scope'):
+                    if field in prior:ctx[field]=prior[field]
             ctx['subject_question']=prior.get('subject_question',prior.get('question')) if continuing else q
             # Carry just discovery feedback and canonical vocabulary from the
             # first public query, never arbitrary model text, hits or bodies.
@@ -269,7 +278,7 @@ class ConversationStore:
                 if pending or focus.get('resumed'):
                     if prior.get('refinement'):ctx['refinement']=prior['refinement']
                 else:ctx['refinement']=q
-                if prior.get('obligations') and (pending or not term.get('requirements')):
+                if prior.get('obligations') and pending:
                     for field in ('obligations','originals','unresolved','source_scope'):ctx[field]=prior[field]
         # Only an explicit user-directed preference is retained as such, never a model inference.
         match=re.match(r'(?i)^(?:my preference is|for future turns[:,])\s*(.{1,240}?)(?:[.!?](?:\s|$)|$)',q)

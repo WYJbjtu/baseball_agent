@@ -1,10 +1,23 @@
 """Turn-local visual delivery receipt. No model text, source values or selections from prose."""
 from collections import Counter
+import re
 from typing import Literal
 
 from pydantic import Field
 
-from .domain import Strict
+from .domain import Strict, normal
+
+
+class VisualMember(Strict):
+    """One explicitly identified card, panel, trend point or dated venue."""
+    subject: str | None = Field(default=None, min_length=1, max_length=100)
+    year: int | None = Field(default=None, ge=1876, le=2100)
+    role: Literal['pitcher', 'batter'] | None = None
+    game_type: Literal['R', 'S', 'F', 'D', 'L', 'W'] | None = None
+    pitch_type: str | None = Field(default=None, pattern='^[A-Z0-9]{1,4}$')
+    stand: Literal['L', 'R'] | None = None
+    p_throws: Literal['L', 'R'] | None = None
+    zone: Literal['fixed', 'personal'] | None = None
 
 
 class VisualNeed(Strict):
@@ -12,23 +25,51 @@ class VisualNeed(Strict):
                   'park', 'field', 'zone', 'board', 'chart', 'python']
     quote: str = Field(min_length=1, max_length=2400)
     count: int = Field(default=1, ge=1, le=2048)
+    members: list[VisualMember] = Field(default_factory=list, max_length=60)
 
 
-OPENING = ''' Separately, even for explain, put ONLY explicitly requested graphics in visuals, with a short exact quote from this question. One entry per kind; count is the minimum number of cards, panels or diagrams if specified. players = player cards, trend = season line, mix = repertoire bars, locations = plate distribution (prefer heat, density or scatter if specified), field = tactical diagram, zone = illustrative pitch targets, park = separate park profile, chart = other measured plot, python = explicitly required custom Python plot. Do not infer a graphic from a comparison, player name, park mention or tactic. Omit optional suggestions. Use explain for a lesson using the built-in 2025 park profile or diagram, even with a named venue. A hypothetical on a dated schematic is not a demand to research an actual play or verify a current venue. A separate factual verification request still needs plan.'''
+INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote from this question. Do not infer a required visual from a comparison, example, suggestion or delegated choice. players = cards, trend = season line, mix = repertoire, locations = measured plate distribution (prefer heat, density or scatter if specified), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. Use subject only for a literal player name, ID or venue in this question or a continued earlier user request. Include only user-specified scope: exact numeric year, role, game_type (R regular), pitch_type code, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
 
 
-def record(run, question, needs):
-    # A proposal without a verbatim user anchor cannot create an obligation.
-    required = {}
+def record(run, question, needs, *, prior=(), continuing=False):
+    """Only literal anchors can create a debt. Prior entries were checked on their own turn."""
+    active = list(prior)
+    sources = [question]
+    if continuing and run.context.prior:
+        sources.extend(run.context.prior[k] for k in ('question','subject_question','refinement') if run.context.prior.get(k))
+    numbers = {v for source in sources for v in re.findall(r'\d+', source)}
     for need in needs:
-        if need.quote.strip() and need.quote in question:
-            required[need.kind] = max(required.get(need.kind, 0), need.count)
-    if required:
-        run.event('visual_request', required=required)
+        if not need.quote.strip() or need.quote not in question:
+            continue
+        members = []
+        for member in need.members:
+            scope = member.model_dump(exclude_none=True)
+            if member.subject and not (member.subject in numbers if member.subject.isdecimal() else
+                                       member.subject.strip() and any(member.subject in s for s in sources)):
+                scope.pop('subject')
+            if member.year and str(member.year) not in numbers:
+                scope.pop('year')
+            if scope and scope not in members:
+                members.append(scope)
+        spec = dict(kind=need.kind, quote=need.quote, count=need.count)
+        if members and need.kind not in ('chart', 'python'):
+            spec['members'] = members
+            if need.kind != 'trend':
+                spec['count'] = max(need.count, len(members))
+        if spec not in active:
+            active.append(spec)
+    run.task.visuals = active
+    if active:
+        run.event('visual_request', required=requested(run))
 
 
 def requested(run):
-    return next((e['required'] for e in run.events if e['event'] == 'visual_request'), {})
+    if run.task.visuals:
+        counts = Counter()
+        for spec in run.task.visuals:
+            counts[spec['kind']] += spec['count']
+        return dict(counts)
+    return next((e['required'] for e in reversed(run.events) if e['event'] == 'visual_request'), {})
 
 
 def component(spec):
@@ -40,30 +81,42 @@ def component(spec):
     return kind
 
 
-def delivered(run):
-    """Count distinct records in the final packet, not pre-checkpoint compiler events."""
-    counts = Counter()
+def _units(run, *, scoped=False):
+    """Distinct records in the final packet, not pre-checkpoint compiler events."""
     seen = set()
     plan = run.presentation or {}
     if plan.get('v') == 1 and plan.get('request') == run.id:
-        for item in plan['items']:
+        for index, item in enumerate(plan['items']):
             spec = item['spec']
             name = component(spec)
-            if spec['kind'] in ('players', 'locations'):
-                for ref in spec['refs']:
-                    if (name, ref) not in seen:
-                        counts[name] += 1
-                        seen.add((name, ref))
-            else:
-                counts[name] += 1
+            separate = spec['kind'] in ('players', 'locations')
+            for ref in spec['refs'] if separate else [None]:
+                if ref is not None:
+                    if (name, ref) in seen:
+                        continue
+                    seen.add((name, ref))
+                scopes = []
+                if scoped:
+                    from .presentation import bound_scope
+                    # A trend is one chart with several points. A card or panel
+                    # can only speak for its own row, not a sibling on the page.
+                    try:
+                        scopes = [bound_scope(run, spec, key, item['records'].get(key))
+                                  for key in ([ref] if separate else spec.get('refs', [None]))]
+                    except (KeyError, TypeError, IndexError, ValueError, AttributeError, OSError):
+                        pass  # An unavailable binding cannot pay scoped debt or veto prose.
+                yield name, index, scopes
     memory = run.memory or {}
     for row in memory.get('analytical_focus', {}).get('tables', []):
         if row.get('figure') and row['ref'] in memory.get('native_tables', {}):
             digest = row['figure']['sha256']
             if digest not in seen:
-                counts['python'] += 1
+                yield 'python', None, []
                 seen.add(digest)
-    return dict(counts)
+
+
+def delivered(run):
+    return dict(Counter(name for name, _, _ in _units(run)))
 
 
 FAMILIES = {'locations': ('heat', 'density', 'scatter'), 'board': ('field', 'zone'),
@@ -75,11 +128,76 @@ def missing(required, sent):
             if (deficit := count - sum(sent.get(k, 0) for k in FAMILIES.get(kind, (kind,)))) > 0}
 
 
+def _matches(member, scope):
+    for key, value in member.items():
+        if key == 'subject':
+            names = set()
+            for label in scope.get('subjects', ()):
+                if isinstance(label, str):
+                    names.add(normal(label))
+                    last, comma, first = label.partition(',')
+                    if comma:
+                        names.add(normal(first+' '+last))
+            if normal(value) not in names:
+                return False
+        elif scope.get(key) != value:
+            return False
+    return True
+
+
+def _coverage(run):
+    """One-to-one assignment: a broad request must not consume the only specific match."""
+    needs = run.task.visuals
+    if not needs:
+        return missing(requested(run), delivered(run)), [], []
+    units = list(_units(run, scoped=any(n.get('members') for n in needs)))
+    slots = []
+    for i, need in enumerate(needs):
+        members = need.get('members', [])
+        # A single common scope applies across a requested quantity. Trend
+        # points must occur together, not on unrelated charts.
+        groups = [members] if need['kind'] == 'trend' or len(members) <= 1 else [[m] for m in members]
+        repeat = len(groups) == 1 and not any('subject' in m for m in members)
+        for j in range(max(len(groups), min(need['count'], len(units)))):
+            group = groups[0] if repeat else groups[j] if j < len(groups) else []
+            kinds = FAMILIES.get(need['kind'], (need['kind'],))
+            candidates = [k for k, (kind, _, scopes) in enumerate(units) if kind in kinds and
+                          all(any(_matches(m, s) for s in scopes) for m in group)]
+            slots.append((i, bool(group), candidates))
+    assigned = {}
+    def place(slot, seen):
+        for k in slot[2]:
+            if k in seen:
+                continue
+            seen.add(k)
+            if k not in assigned or place(assigned[k], seen):
+                assigned[k] = slot
+                return True
+        return False
+    # Prefer the specifically named member or design in an otherwise tied shortfall.
+    for slot in sorted(slots, key=lambda s: (len(s[2]), not s[1], needs[s[0]]['kind'] in FAMILIES)):
+        place(slot, set())
+    fulfilled = Counter(s[0] for s in assigned.values())
+    matched = sorted({units[k][1] for k, s in assigned.items() if s[1]})
+    deficit = Counter()
+    due = []
+    for i, need in enumerate(needs):
+        if gap := need['count'] - fulfilled[i]:
+            deficit[need['kind']] += gap
+            due.append(need)
+    return dict(deficit), due, matched
+
+
+def outstanding(run):
+    """Private, explicitly anchored unfinished requests, never rendered records or prose."""
+    return _coverage(run)[1]
+
+
 def terminal(run):
     """Separate evidence closure (often before composition) from overall delivery."""
     result = next((e for e in reversed(run.events) if e['event'] == 'objective_terminal'), {})
-    if result.get('status') in ('supported', 'measured', 'explained') and (needs := requested(run)):
-        if missing(needs, delivered(run)):
+    if result.get('status') in ('supported', 'measured', 'explained') and requested(run):
+        if _coverage(run)[0]:
             reason = result.get('reason')
             if reason in ('requirements_supported','sufficient_evidence','explanation','native_measurement'):
                 reason = 'presentation_incomplete'
@@ -120,7 +238,8 @@ def report(run):
     if not (required or acquired or reviewed or available or sent or selected or rejected or offered):
         return None
     accepts = {kind: list(FAMILIES.get(kind, (kind,))) for kind in required}
+    deficit, _, matched = _coverage(run)
     return dict(requested=required, accepts=accepts, available=available, catalog=catalog,
                 acquired=acquired, judge=reviewed, admitted=admitted,
                 composer=offered, selected=selected, compiled=compiled, rejected=rejected,
-                delivered=sent, missing=missing(required, sent))
+                delivered=sent, missing=deficit, matched_items=matched)

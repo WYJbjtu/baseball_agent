@@ -216,21 +216,25 @@ function visualInspector(card,receipt,disposition){
     card.visualFailure=true;notice.hidden=false;notice.textContent=`Partial visual delivery · ${reason}.`;
     if(card.disposition && ['supported','explained','measured'].includes(disposition))card.disposition.textContent='partial · visual delivery incomplete';
   }
-  if(Object.keys(receipt.missing).length)incomplete('missing '+counts(receipt.missing));
+  if(Object.keys(receipt.missing).length)incomplete('missing requested kind or scope: '+counts(receipt.missing));
   // Settle against actual, distinct records. A failed optional sibling (or
   // a missing portrait) need not invalidate a complete comparison.
-  const seen=new Set();let placed=false;
+  const seen=new Set(),placedItems=new Set();let placed=false;
   card.checkVisuals=()=>{
     placed=true;
     if(card.pendingFigures)return;
     browser.textContent='Browser: '+counts(Object.fromEntries(rendered));
     if(card.visualFailure)return;
+    if(receipt.matched_items?.some(i=>!placedItems.has(i))){
+      incomplete('could not display a requested comparison member · see Visual delivery');return;
+    }
     for(const [kind,n] of Object.entries(receipt.requested)){
       const got=receipt.accepts[kind].reduce((sum,k)=>sum+(rendered.get(k)||0),0);
       if(got<n){incomplete(`could not display ${kind} · see Visual delivery`);break;}
     }
   };
-  card.onVisual=(kind,n,reason,refs)=>{
+  card.onVisual=(kind,n,reason,refs,index)=>{
+    if(n && Number.isInteger(index))placedItems.add(index);
     if(refs)n=refs.filter(ref=>{const k=kind+':'+ref;if(seen.has(k))return false;seen.add(k);return true;}).length;
     if(n)rendered.set(kind,(rendered.get(kind)||0)+n);
     if(reason){

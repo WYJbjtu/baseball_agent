@@ -223,6 +223,8 @@ def method_notes(tree):
         notes.append('Only contacts with an estimate can be compared: restrict actual hits and expected hits to identical eligible rows; SUM(probability) is a count, AVG(probability) a rate.')
     if 'events' in fields and tree.find(exp.Count):
         notes.append('Pitch rows are not PA. Exclude truncated_pa from completed PA; AB, PA and tracked contact differ.')
+    if 'description' in fields and tree.find(exp.Div):
+        notes.append('Check event-rate denominators against the actual expression, not aliases. Whiff% is misses per swing; misses per pitch measure swinging-strike rate. Name any event exclusions.')
     if fields & {'inning','game_pk'} and fields & {'pitcher','player_name','batter'}:
         if not fields & {'pitching_team','batting_team','inning_topbot'}:
             notes.append('Both teams share game and inning IDs. This grouping cannot assign a player to a club; check for a separate, explicit side binding.')

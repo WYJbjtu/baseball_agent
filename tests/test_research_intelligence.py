@@ -14,8 +14,9 @@ from test_research_desk import desk
 def test_local_role_experiment_and_precedence(desk,monkeypatch):
     monkeypatch.delenv('BASEBALL_PRODUCT_MODEL',raising=False)
     models=role_settings.catalog()
-    assert {k for k,v in models.items() if v['model']=='deepseek-v4-pro'}=={'web_research','planner'}
-    assert all(not models[k]['images'] and models[k]['thinking']=='disabled' for k in ('web_research','planner'))
+    pro={'semantic_interpreter','web_research','planner'}
+    assert {k for k,v in models.items() if v['model']=='deepseek-v4-pro'}==pro
+    assert all(not models[k]['images'] and models[k]['thinking']=='disabled' for k in pro)
     assert models['composer']['images']==2 and models['analytics']['adaptive']
     monkeypatch.setenv('BASEBALL_PRODUCT_MODEL','deepseek-flash')
     assert role_settings.settings('planner').model=='deepseek-flash'
@@ -85,6 +86,7 @@ def test_no_keyword_shuffle_or_implicit_planner_reader_lock(tools,monkeypatch):
     r=product.Limits(research_rounds=2).run()
     queries=iter(['team 2024 pitching needs','Pitching needs of the Team 2024','team site:club.example'])
     async def decide(role,p,d,s,run):
+        if role=='semantic_interpreter':return s(intent=d['question'],outcome='Team needs',depth='Research priorities')
         if role=='orchestrator':return s()
         if role=='planner':return s(research=True,publishers=web.readers(run))
         if role=='web_research':return s(action='search',source='web',query=next(queries))
@@ -100,7 +102,8 @@ def test_no_keyword_shuffle_or_implicit_planner_reader_lock(tools,monkeypatch):
 def test_actual_wire_projection_selection_extraction_and_inline_citation(tools,monkeypatch):
     r=tools;target='https://news.example/press/recap';ban='PRIVATE-SNIPPET'
     monkeypatch.setenv('BASEBALL_DEEPSEEK_FETCH_PATHS',json.dumps({HOST:'/press/'}))
-    actions=iter([dict(action='plan'),dict(research=True),dict(action='search',source='web',query='catcher lang:en'),
+    actions=iter([dict(intent='Identify the announcement',outcome='Club news',depth='Brief fact'),
+                  dict(action='plan'),dict(research=True),dict(action='search',source='web',query='catcher lang:en'),
                   dict(document=0),dict(keep=[0]),dict(findings={'o0':['p0']}),'An announcement. [1]'])
     def server(req):
         if req.url.path=='/robots.txt':
@@ -257,7 +260,8 @@ def test_independent_analytics_does_not_need_the_researched_sibling(desk,monkeyp
     r=product.Limits(replan_rounds=0).run()
     external='Who won the series?';count='Count the pitches in 2021.'
     async def decide(role,p,d,s,run):
-        if role=='orchestrator':return s(requirements=[dict(quote=external),dict(quote=count,evidence='measurement')])
+        if role=='semantic_interpreter':return s(intent=d['question'],outcome='Winner and count',depth='Two independent facts',requirements=[dict(quote=external),dict(quote=count,evidence='measurement')])
+        if role=='orchestrator':return s()
         if role=='planner':return s(research=external,analysis=count)
         if role=='analytics':
             assert d['assignment_split']['local_outcomes']==[count] and d['objective']==count
@@ -276,7 +280,8 @@ def test_online_verification_is_not_paid_by_local_measurement(desk,monkeypatch):
     for turn,q in enumerate(['Verify that online.', 'And now?']):
         r=product.Limits(replan_rounds=0).run()
         async def decide(role,p,d,s,run):
-            if role=='orchestrator':return s(verify_prior_online=not turn,resume_unresolved=bool(turn))
+            if role=='semantic_interpreter':return s(intent='Verify 2021 count online',outcome='Corroboration',depth='Independent check',verify_prior_online=not turn,resume_unresolved=bool(turn))
+            if role=='orchestrator':return s()
             if role=='planner':return s(analysis='Count 2021 pitches.')
             if role=='analytics':return s(tool='execute_sql',source='parquet',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches',complete_on_success=True)
             if role=='judge':return s(findings={'o0':['t0']})
@@ -297,14 +302,16 @@ def test_retry_anchors_across_failures_and_subject_reset(tools,monkeypatch):
     for turn,q in enumerate(qlist):
         r=product.Limits(research_rounds=1).run()
         async def decide(role,p,d,s,run):
-            if role=='orchestrator':
-                if turn==0:return s(action='explain')
-                if turn==5:return s(action='explain',changed_subject=True,resume_unresolved=True,use_prior_subject=True)
+            if role=='semantic_interpreter':
+                if turn==0:return s(intent=q,outcome='Incident overview',depth='Background')
+                if turn==5:return s(intent=q,outcome='League structure',depth='Overview',changed_subject=True,resume_unresolved=True,use_prior_subject=True)
                 assert d['conversation']['subject_question']==topic and 'Do not carry' not in str(d)
-                if turn==1:return s(use_prior_subject=True,requirements=[dict(quote=goal,temporal='current_state')])
-                assert d['conversation']['unresolved']==[goal]
-                return s(verify_prior_online=turn==2,resume_unresolved=turn!=2)
-            if role=='planner':return s(research=True) if turn==1 else s(no_alternative=True)
+                reading=dict(intent=goal,outcome='Participants today',depth='Current verification',use_prior_subject=True)
+                if turn==1:return s(**reading,requirements=[dict(quote=goal,temporal='current_state')])
+                assert d['conversation']['outstanding']=={'u0':goal}
+                return s(**reading,verify_prior_online=turn==2,resume_unresolved=turn!=2)
+            if role=='orchestrator':return s(action='explain' if turn in (0,5) else 'plan')
+            if role=='planner':return s(research=True)
             if role=='web_research':
                 assert d['selected_user_scope']['subject']==topic and d['current_request']==q
                 if turn>=2:

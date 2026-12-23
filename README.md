@@ -1,6 +1,6 @@
 # Baseball Agent V2
 
-A local, conversational baseball research desk. Ask a history question, compare seasons, or inspect a pitch measurement and follow its sources. The repository includes the full Python research runtime, six role implementations and prompts, the browser client, offline visual library, seasonal Wiki builder, acquisition tools and tests. It does **not** include private services, credentials, user histories or production datasets.
+A local, conversational baseball research desk. Ask a history question, compare seasons, or inspect a pitch measurement and follow its sources. The repository includes the full Python research runtime, seven cognitive roles and their prompts, the browser client, offline visual library, seasonal Wiki builder, acquisition tools and tests. It does **not** include private services, credentials, user histories or production datasets.
 
 ![Baseball Agent research desk](docs/screenshots/desk.png)
 
@@ -46,7 +46,7 @@ source .venv/bin/activate
 ./start-local
 ```
 
-Open **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)**. Only the numeric loopback host and same-origin desk are supported. This is a trusted single-operator tool, not a public service; **never expose it through a tunnel or reverse proxy**. Use **Sources & usage** to inspect actual coverage and the last model send. A refresh does not buy a probe. Live questions and eligible evidence go to DeepSeek; the local profile has **no daily spending cap**. Standalone Search and Fetch require separate billing authorization. Chat-native DeepSeek research is off by default. The existing local configuration uses Pro for Planner and Web Research, Flash for the other four roles. No browser key entry.
+Open **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)**. Only the numeric loopback host and same-origin desk are supported. This is a trusted single-operator tool, not a public service; **never expose it through a tunnel or reverse proxy**. Use **Sources & usage** to inspect actual coverage and the last model send. A refresh does not buy a probe. Live questions and eligible evidence go to DeepSeek; the local profile has **no daily spending cap**. Standalone Search and Fetch require separate billing authorization. Chat-native DeepSeek research is off by default. The local defaults use Pro for Semantic Interpreter, Planner and Web Research, Flash for the other four roles. No browser key entry.
 
 - Type a question or edit a suggestion. Send with the button or Ctrl/Cmd+Enter. The progress area distinguishes provisional samples and draft text from the final. **Finish now** stops new work and requests a checked answer from completed work. **Cancel** aborts the turn; work already sent can still cost money. **New conversation** drops prior context. The visible index is tab-local; there is no transcript database. Server context expires after 15 minutes idle or a restart.
 - Read the analysis first. Expand exact evidence, scoped rows, retained query/code and **Execution and resources → Research inspector** for detail. The inspector's export can contain search terms, titles and locators: keep it private. A local citation is not a live publisher visit. Measurements reflect available rows, not official totals. A successful turn is not a guarantee of factual completeness.
@@ -67,9 +67,11 @@ Use a durable **private** directory for real operations. Installation alone neve
 
 ## Inspect and extend
 
+The **Semantic Interpreter** reads the user's intent, expected depth and constraints separately from choosing how to investigate. The seven roles are not seven mandatory stages: an explanation can go straight from coordination to writing. For investigations, Planner revises what is feasible, Judge assesses the evidence, and Composer can report a useful partial result without treating an indirect measure as the requested one. See the [engineering report](docs/engineering/SEMANTIC_INTERPRETER.md) for real-turn comparisons, costs and limitations.
+
 | Area | Start here |
 |---|---|
-| Orchestrator, Planner, Analytics, Web Research, Judge, Composer | [Architecture](docs/ARCHITECTURE.md), `ballagent/agent.py`, `planning.py`, `lab.py`, `research.py`, `assessment.py`, `product_composer.py`, `prompts.py`, `role_settings.py` |
+| Semantic Interpreter, Orchestrator, Planner, Analytics, Web Research, Judge, Composer | [Architecture](docs/ARCHITECTURE.md), `ballagent/semantic.py`, `agent.py`, `planning.py`, `lab.py`, `research.py`, `assessment.py`, `product_composer.py`, `prompts.py`, `role_settings.py` |
 | Runtime, artifacts, context, memory and retrieval | `runtime.py`, `state.py`, `stores.py`, `artifacts.py`, `knowledge_runtime.py`, `delivery.py` |
 | SQL/Python and web permissions | [Workbench security](docs/engineering/WORKBENCH_SECURITY.md), `sql_tools.py`, `sandbox.py`, `access.py`, `web.py`, `deepseek_web.py` |
 | Browser, live wire and fixtures | `ballagent/api.py`, `ballagent/ui/`, [presentation contract](docs/visual/PRESENTATION.md), [spatial measurements](docs/visual/SPATIAL.md), [live checks](docs/visual/VERIFICATION.md), [original foundation](docs/engineering/VISUAL_PRODUCT_FOUNDATION.md) |

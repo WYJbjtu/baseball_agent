@@ -63,8 +63,10 @@ def test_explicit_fetch_after_inspecting_abstract_and_private_wire_receipts(tool
     q='Who was sent to the other club?';abstract='The two clubs announced a trade for cash and a player.'
     text='The Orioles received Jane Gray for cash considerations.'
     calls=[]
-    actions=iter([dict(action='plan'),dict(research=True),dict(action='search',query='cash trade',need_content=False),
-                  dict(action='fetch',document=0,keep=[0]),dict(action='finish',keep=[0]),dict(findings={'o0':['p1']}),'Baltimore got Jane Gray. [1]'])
+    actions=iter([dict(intent=q,outcome='Player identity',depth='Brief fact'),
+                  dict(action='plan'),dict(research=True),dict(action='search',query='cash trade',need_content=False),
+                  dict(action='fetch',document=0,keep=[0]),dict(action='finish',keep=[0]),dict(findings={'o0':['p1']}),
+                  'Baltimore got Jane Gray. [1]'])
     def respond(req):
         calls.append(req.url.path)
         if req.url.path=='/robots.txt':
@@ -167,7 +169,8 @@ def test_stale_query_and_fresh_index_of_old_event_cannot_take_over_replan(tools,
     monkeypatch.setattr(deepseek_web,'_post',post)
     async def decide(role,prompt,d,s,run):
         nonlocal plans
-        if role=='orchestrator' and not plans:return s(requirements=[dict(quote='Which moves',temporal='current_state')])
+        if role=='semantic_interpreter':return s(intent=q,outcome='Roster moves',depth='Confirm current events',requirements=[dict(quote='Which moves',temporal='current_state')])
+        if role=='orchestrator' and not plans:return s()
         views.append(d['resolved_time_windows']['o0'])
         if role=='planner':
             plans+=1
@@ -180,7 +183,9 @@ def test_stale_query_and_fresh_index_of_old_event_cannot_take_over_replan(tools,
             if not d['limitation']:return s(action='search',query='2025-2026 offseason club transactions')
             assert 'wrong period' in d['limitation'];return s(action='search',query='club transactions offseason 2026 2027')
         if role=='judge':return s(findings={'o0':[f'p{plans-1}']})
-        if role=='orchestrator':return s(action='plan',reason='change_strategy')
+        if role=='orchestrator':
+            if d['objective_status']=='supported':return s(action='finalize',reason='sufficient_evidence')
+            return s(action='plan',reason='change_strategy')
         assert '2025-12-09' not in str(d['evidence_lines']) and '2026-11-14' in str(d['evidence_lines'])
         return s(answer='The team reported adding a catcher in November [1].')
     assert 'November' in asyncio.run(agent.ask(q,root=None,run=r,call=decide))
@@ -204,7 +209,8 @@ def test_late_document_fact_only_reaches_composer_by_actual_handle(tools,monkeyp
             content='\n'.join([summary]+['Other business.']*90+['## Tickets',detail]))]}
     monkeypatch.setattr(deepseek_web,'_post',post)
     async def roles(role,prompt,data,s,run):
-        if role=='orchestrator':return s(requirements=[dict(quote=question,evidence='document')])
+        if role=='semantic_interpreter':return s(intent=question,outcome='Rainout rule',depth='Confirm document text',requirements=[dict(quote=question,evidence='document')])
+        if role=='orchestrator':return s() if data['phase']=='initialize' else s(action='finalize',reason='sufficient_evidence')
         if role=='planner':return s(research=True)
         if role=='web_research':
             if not sent:return s(action='search',query='rules rainout')

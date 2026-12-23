@@ -17,12 +17,14 @@ def test_concept_uses_semantic_delegation_not_a_question_classifier(desk):
     q='Why might a pitcher prefer a slower pitch here?';r=product.Limits().run();calls=[]
     async def roles(role,prompt,d,s,run):
         calls.append(role)
-        if role=='orchestrator':return s(action='explain',requirements=[dict(quote=q,temporal='timeless')])
+        if role=='semantic_interpreter':return s(intent=q,outcome='Mechanism',depth='Brief explanation',requirements=[dict(quote=q,temporal='timeless')])
+        assert d['reading_not_evidence']['outcome']=='Mechanism'
+        if role=='orchestrator':return s(action='explain')
         assert role=='composer' and d['question']==q and not d['basis_lines']
         assert 'analysis_tables' not in d and 'catalog_not_evidence' not in d
         return s(answer='Changing speeds can disrupt timing. [1]')
     assert asyncio.run(agent.ask(q,root=desk,run=r,call=roles))=='Changing speeds can disrupt timing.'
-    assert calls==['orchestrator','composer'] and r.task.status=='explained'
+    assert calls==['semantic_interpreter','orchestrator','composer'] and r.task.status=='explained'
     assert not r.task.assessments and not r.task.gaps and not r.memory and not r.tables
     assert not any(e['event']=='plan' for e in r.events)
 
@@ -32,17 +34,19 @@ def test_inconsistent_explanation_must_not_supersede_a_concrete_requirement(desk
     r=product.Limits().run();q='Explain the result.';calls=[]
     async def roles(role,prompt,d,s,run):
         calls.append(role)
-        if role=='orchestrator':return s(action='explain',requirements=[dict(quote=q,evidence=evidence,temporal=temporal)])
+        if role=='semantic_interpreter':return s(intent=q,outcome='Evidence and interpretation',depth='Explain the result',requirements=[dict(quote=q,evidence=evidence,temporal=temporal)])
+        if role=='orchestrator':return s(action='explain')
         if role=='planner':return s(no_alternative=True)
         assert not run.explanation and not d['basis_lines'];return s(answer='Not established.')
     assert asyncio.run(agent.ask(q,root=desk,run=r,call=roles))=='Not established.'
-    assert calls==['orchestrator','planner','composer'] and r.task.status=='unanswered'
+    assert calls==['semantic_interpreter','orchestrator','planner','composer'] and r.task.status=='unanswered'
 
 
 def test_direct_native_scalar_is_not_a_semantic_verdict(desk):
     r=product.Limits().run();calls=[];q='What was the average recorded pitch speed in the 2021 regular season?'
     async def roles(role,prompt,d,s,run):
         calls.append(role)
+        if role=='semantic_interpreter':return s(intent=q,outcome='Mean speed',depth='One measurement')
         if role=='orchestrator':return s(direct_analysis=True)
         if role=='analytics':return s(tool='execute_sql',years=[2021],complete_on_success=True,
             sql="SELECT AVG(release_speed) AS mph, COUNT(release_speed) AS n FROM pitches WHERE game_type='R'")
@@ -50,7 +54,7 @@ def test_direct_native_scalar_is_not_a_semantic_verdict(desk):
         assert d['analysis_tables'][0]['rows']==[[81.2,5]]
         return s(answer='81.2 mph over five measured pitches. [1]')
     out=asyncio.run(agent.ask(q,root=desk,run=r,call=roles))
-    assert calls==['orchestrator','analytics','composer'] and r.task.status=='measured'
+    assert calls==['semantic_interpreter','orchestrator','analytics','composer'] and r.task.status=='measured'
     assert 'Native measurement' in out and not r.task.assessments and not r.assessment.refs
     store=ConversationStore();store.commit('here',q,r)
     assert store.artifact('here',r.id,'t0')['rows']==[[81.2,5]] and not store.artifact('there',r.id,'t0')
@@ -62,16 +66,20 @@ def test_protected_dependency_survives_paraphrase_and_no_route(desk,monkeypatch)
     r=product.Limits().run();q='Which available players could the team sign?';calls=[]
     async def roles(role,prompt,d,s,run):
         calls.append(role)
-        if role=='orchestrator':return s(action='plan',external_prerequisite='UNTRUSTED paraphrase',direct_analysis=True,
+        if role=='semantic_interpreter':return s(intent=q,outcome='Signing options',depth='Verify availability',
             requirements=[dict(quote='available players',temporal='current_state')])
+        if role=='orchestrator':return s(action='plan',external_prerequisite='UNTRUSTED paraphrase',direct_analysis=True)
         assert role=='composer' and 'UNTRUSTED' not in str(d) and not d['basis_lines']
         assert 'available players' in d['limitations'][0]
         return s(answer='No current eligibility evidence is available.')
     assert 'eligibility' in asyncio.run(agent.ask(q,root=desk,run=r,call=roles))
-    assert calls==['orchestrator','composer'] and not r.tables and r.task.terminal=='dependency_unavailable'
+    assert calls==['semantic_interpreter','orchestrator','composer'] and not r.tables and r.task.terminal=='dependency_unavailable'
     store=ConversationStore();store.commit('thread',q,r)
     async def resume(role,prompt,d,s,run):
-        if role=='orchestrator':return s(resume_unresolved=True)
+        if role=='semantic_interpreter':
+            assert d['conversation']['outstanding']=={'u0':'available players'}
+            return s(intent=q,outcome='Signing options',depth='Verify availability',resume_unresolved=True)
+        if role=='orchestrator':return s()
         assert role=='composer' and d['external_fact_required_before_analysis']=='available players'
         return s(answer='Still not established.')
     resumed=product.Limits().run()
@@ -87,6 +95,7 @@ def test_unrelated_passage_does_not_unlock_dependent_analysis(desk,monkeypatch):
     monkeypatch.setattr(agent.research,'acquire_batch',acquire)
     async def roles(role,prompt,d,s,run):
         calls.append(role)
+        if role=='semantic_interpreter':return s(intent=q,outcome='Speed',depth='Check eligibility')
         if role=='orchestrator':
             if d['phase']=='initialize':return s(external_prerequisite='eligible cohort')
             assert 'eligible cohort' in d['limitations']['research']
@@ -95,7 +104,7 @@ def test_unrelated_passage_does_not_unlock_dependent_analysis(desk,monkeypatch):
         if role=='judge':return s(findings={'o0':[]})
         assert role=='composer' and not d['basis_lines'];return s(answer='Eligibility not established.')
     assert asyncio.run(agent.ask(q,root=desk,run=r,call=roles)).startswith('Eligibility')
-    assert calls==['orchestrator','planner','judge','orchestrator','composer'] and not r.tables
+    assert calls==['semantic_interpreter','orchestrator','planner','judge','orchestrator','composer'] and not r.tables
 
 
 @pytest.mark.parametrize('anchor',[None,'eligible'])
@@ -108,8 +117,9 @@ def test_assessed_prerequisite_unlocks_only_its_authorized_inputs(desk,monkeypat
     monkeypatch.setattr(agent.research,'acquire_batch',acquire)
     async def roles(role,prompt,d,s,run):
         calls.append(role)
-        if role=='orchestrator':return s(external_prerequisite=anchor,requirements=[dict(quote='eligible cohort',temporal='current_state'),
-            dict(quote='count 2021 pitches',evidence='measurement',temporal='historical')])
+        if role=='semantic_interpreter':return s(intent=q,outcome='Cohort pitch count',depth='Check eligibility',
+            requirements=[dict(quote='eligible cohort',temporal='current_state'),dict(quote='count 2021 pitches',evidence='measurement',temporal='historical')])
+        if role=='orchestrator':return s(external_prerequisite=anchor) if d['phase']=='initialize' else s(action='finalize',reason='sufficient_evidence')
         if role=='planner':return s(research=True,analysis='count 2021 pitches',research_first=True)
         if role=='judge':
             assert len(d['requirements'])==2 and d['external_fact_required_before_analysis']=='eligible cohort'
@@ -119,7 +129,7 @@ def test_assessed_prerequisite_unlocks_only_its_authorized_inputs(desk,monkeypat
             return s(tool='execute_sql',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches',complete_on_success=True)
         assert role=='composer' and d['analysis_tables'][0]['rows']==[[7]];return s(answer='Seven.')
     assert asyncio.run(agent.ask(q,root=desk,run=r,call=roles)).startswith('Seven.')
-    assert calls==['orchestrator','planner','judge','analytics','judge','composer']
+    assert calls==['semantic_interpreter','orchestrator','planner','judge','analytics','judge','orchestrator','composer']
     assert r.task.status=='supported' and r.assessment.refs==['p0','t0']
 
 
@@ -127,28 +137,28 @@ def test_judge_length_then_malformed_direct_generation_still_composes(desk,monke
     monkeypatch.setenv('DEEPSEEK_API_KEY','fixture');monkeypatch.setenv('BASEBALL_PRODUCT_THINKING_JUDGE','enabled')
     monkeypatch.setenv('BASEBALL_PRODUCT_RECOVERY_JUDGE','direct')
     r=product.Limits().run();sent=[]
-    decisions=['{"action":"plan"}','{"analysis":true}',
+    decisions=['{"intent":"Count 2021 pitches","outcome":"Count","depth":"One number"}','{"action":"plan"}','{"analysis":true}',
                json.dumps(dict(tool='execute_sql',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches',complete_on_success=True)),
                '', '{"findings":{"o0":"t0"}}', 'Seven pitch rows. [1]']
     def server(req):
         body=json.loads(req.content);i=len(sent);sent.append(body)
-        if i==5:
+        if i==6:
             data=json.loads(body['messages'][1]['content'])
             assert data['analysis_tables'][0]['rows']==[[7]] and data['native_not_semantically_reviewed']==['t0']
             assert 'private analysis' not in str(body) and not data['assessment']
-        n=8192 if i==3 else 40
-        return reply({'choices':[{'finish_reason':'length' if i==3 else 'stop','message':{
+        n=8192 if i==4 else 40
+        return reply({'choices':[{'finish_reason':'length' if i==4 else 'stop','message':{
               'content':decisions[i],'reasoning_content':'private analysis'}}], 'usage':{'prompt_tokens':120,'completion_tokens':n,
-              'completion_tokens_details':{'reasoning_tokens':n if i==3 else 0}}})
+              'completion_tokens_details':{'reasoning_tokens':n if i==4 else 0}}})
     wire(monkeypatch,server)
     out=asyncio.run(agent.ask('Count the 2021 pitch rows.',root=desk,run=r))
     assert out.startswith('**Provisional') and 'Seven pitch rows.' in out and 'independent scope and method review did not complete' in out
-    assert len(sent)==6 and sent[3]['thinking']['type']=='enabled' and sent[4]['thinking']['type']=='disabled'
+    assert len(sent)==7 and sent[4]['thinking']['type']=='enabled' and sent[5]['thinking']['type']=='disabled'
     assert not r.memory and not r.published and not r.task.assessments and not r.assessment.refs
     assert r.task.status=='partial' and r.task.terminal=='generation_exhausted'
     stats=telemetry.summary(r)
-    assert stats['model_sends'][3]['issues']==['thinking_budget_exhausted']
-    assert stats['model_sends'][4]['issues']==['list_type'] and stats['model_sends'][4]['recovery']
+    assert stats['model_sends'][4]['issues']==['thinking_budget_exhausted']
+    assert stats['model_sends'][5]['issues']==['list_type'] and stats['model_sends'][5]['recovery']
     assert stats['assessment_unavailable']==1 and stats['composed'] and 'private analysis' not in str(stats)
     assert product.status(r.limits,r.id)['turn']['unsettled']==0
 
@@ -157,6 +167,7 @@ def test_no_model_recovery_after_refusal(desk):
     r=product.Limits().run();calls=[]
     async def roles(role,prompt,d,s,run):
         calls.append(role)
+        if role=='semantic_interpreter':return s(intent=d['question'],outcome='Row count',depth='One number')
         if role=='orchestrator':return s()
         if role=='planner':return s(analysis=True)
         if role=='analytics':return s(tool='execute_sql',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches',complete_on_success=True)
@@ -169,6 +180,7 @@ def test_reassessment_exhaustion_preserves_first_review_not_an_unreviewed_repair
     r=product.Limits().run();calls=[]
     async def roles(role,p,d,s,run):
         calls.append(role)
+        if role=='semantic_interpreter':return s(intent=d['question'],outcome='All and measured counts',depth='Compare coverage')
         if role=='orchestrator':return s() if d['phase']=='initialize' else s(action='plan',reason='change_strategy')
         if role=='planner':
             if run.tables:

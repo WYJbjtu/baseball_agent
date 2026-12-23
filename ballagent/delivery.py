@@ -33,7 +33,7 @@ def _worker(pipe, request, run, previous):
         from .retrosheet import SOURCE
         links=[{'url':p.url,'title':p.title,'local_record':bool(p.knowledge) or p.fetched_from==SOURCE,**({'provider':PROVIDERS[p.fetched_from]} if p.fetched_from in PROVIDERS else {})} for i,p in enumerate(run.passages)
                if material and p.url in text and (f'p{i}' in material.refs or i in material.disputed)]
-        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers),links,run.presentation)
+        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers),links,run.presentation,run.task.visuals)
     def checkpoint(text):
         with run.timing('assessment_checkpoint'):send('snapshot',packet(text))
     run.terminal_snapshot=checkpoint
@@ -63,6 +63,7 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
         text,run.memory,run.published,scope,*links = packet
         run.answer_links=links[0] if links else []
         run.presentation=links[1] if len(links)>1 else None
+        run.task.visuals=links[2] if len(links)>2 else []
         c = run.context
         c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers = scope
         return text

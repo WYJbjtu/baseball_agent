@@ -140,6 +140,15 @@ class Ranking(Strict):
 TemporalBasis = Literal['historical','timeless','current_state','current_utc_year','previous_year','latest_archive','latest_entity_season','unresolved']
 
 
+class Understanding(Strict):
+    """A reading of the request, not facts, obligations or a research strategy."""
+    intent: str = Field(min_length=1,max_length=1200)
+    outcome: str = Field(min_length=1,max_length=600)
+    depth: str = Field(min_length=1,max_length=320)
+    delegated: str | None = Field(default=None,max_length=480)
+    assumptions: str | None = Field(default=None,max_length=480)
+
+
 class Need(Strict):
     temporal: TemporalBasis | None = None
     quote: Part  # verbatim user-facing outcome, not an action description
@@ -216,6 +225,7 @@ class PlanningContext(Strict):
 class Assignment(Acquisitions):
     # Current assignment only; these are never user requirements or evidence.
     approach: str | None = Field(default=None,max_length=320)
+    deliverable: str | None = Field(default=None,max_length=600)
     _preference=field_validator('knowledge',mode='before')(optional_collection)
 
     @field_validator('approach',mode='before')
@@ -227,6 +237,7 @@ class Assignment(Acquisitions):
 
 class Strategy(Assignment):
     retrieve: PlanningContext | None = None
+    reinterpret: str | None = Field(default=None,min_length=1,max_length=240)
 
 
 class Plan(Acquisitions):

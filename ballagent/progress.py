@@ -34,7 +34,8 @@ def milestone(event):
     if kind in ('analytical_repair','continue','tool_request'):return 'Investigating a remaining gap.'
     if kind=='acquisition_stop' and event.get('reason')=='finish_now':return 'Finishing with the work already completed.'
     if kind=='role':
-        return {'judge':'Checking the evidence against your question.',
+        return {'semantic_interpreter':'Understanding your question and its scope.',
+                'judge':'Checking the evidence against your question.',
                 'composer':'Writing the answer.', 'analytics':'Working on the statistical analysis.'}.get(event['role'])
 
 

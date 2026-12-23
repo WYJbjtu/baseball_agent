@@ -12,12 +12,32 @@ def review_notes(run, verdict, labels, passages):
         if ref!=f'{ref[0]}{i}':return False
         if ref.startswith('r'):return i<len(run.results)
         return i<len(passages) and source_allowed(run,passages[i])
-    new=[n.model_dump(exclude_none=True) for n in getattr(verdict,'notes',())
-         if n.outcome in labels and visible(n.ref) and (n.ref or n.status in ('supported','incomplete'))]
-    revised={n['outcome'] for n in new} | set(verdict.withdraw)
-    prior=run.task.assessments[-1].get('notes',[]) if run.task.assessments else []
-    retained=[n for n in prior if n['outcome'] not in revised and visible(n.get('ref')) and
-              not verdict.findings.get(n['outcome']) and not verdict.findings.get(labels[n['outcome']])]
+    new=[]
+    for n in getattr(verdict,'notes',()):
+        if n.outcome not in labels or not n.ref and n.status not in ('supported','incomplete'):continue
+        ref=f'{n.ref[0]}{int(n.ref[1:])}' if n.ref else None  # same canonical handles as findings
+        if not visible(ref):continue
+        if ref and n.status=='supported':
+            # A positive note alone cannot lift a previous limitation.
+            attached=verdict.findings.get(n.outcome,()) or verdict.findings.get(labels[n.outcome],())
+            if ref not in attached:continue
+        note=n.model_dump(exclude_none=True)
+        if ref:note['ref']=ref
+        new.append(note)
+    revised={n['outcome'] for n in new}
+    replaced={(n['outcome'],n.get('ref')) for n in new}
+    prior=run.task.assessments[-1] if run.task.assessments else {}
+    retained=[]
+    for note in prior.get('notes',()):
+        label,ref=note['outcome'],note.get('ref')
+        if label in verdict.withdraw or label not in labels or not visible(ref):continue
+        # A later finding for the same outcome doesn't change what an earlier
+        # proxy measured. Its scope follows that association, not every use of
+        # the artifact. Only an explicit replacement can revise the caveat.
+        scoped=(note['status']=='incomplete' and ref in prior['requirements'][label]['refs']
+                and (label,ref) not in replaced)
+        if scoped or (label not in revised and not verdict.findings.get(label) and not verdict.findings.get(labels[label])):
+            retained.append(note)
     return new+retained
 
 

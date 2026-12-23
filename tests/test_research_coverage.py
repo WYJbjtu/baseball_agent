@@ -45,7 +45,8 @@ def test_one_search_reaches_composer_and_copied_draft_is_rewritten(tools,monkeyp
     monkeypatch.setenv('BASEBALL_DEEPSEEK_FETCH_PATHS',json.dumps({HOST:'/press/'}))
     url='https://beat.example/recap?story_id=43'
     prose='The catcher signed for two years, per the indexed report [1].'
-    decisions=iter([dict(action='plan'),dict(research=True),dict(action='search',source='web',query='catcher'),
+    decisions=iter([dict(intent='Check announcement',outcome='Club news',depth='Brief fact'),
+                    dict(action='plan'),dict(research=True),dict(action='search',source='web',query='catcher'),
                     dict(keep=[0]),dict(findings={'o0':['p0']}),BODY,prose])
     def server(req):
         obj=json.loads(req.content)
