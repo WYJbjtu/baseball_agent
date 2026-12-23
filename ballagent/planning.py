@@ -1,4 +1,5 @@
 """Product Planner's projection of the request stores, not another research ledger."""
+from hashlib import sha256
 from urllib.parse import urlsplit
 
 from . import knowledge_runtime, lab, semantic, temporal, web
@@ -18,6 +19,9 @@ PROMPT='''Own the research strategy and feasible deliverable. The original user 
 
 
 RETRIEVE='''Optional: ONLY if a detail could change the plan, return retrieve alone, one batch this round. wiki:{query,...} scouts relationships, definitions or records (not evidence; use knowledge to acquire). dataset with up to 12 years inspects logical schema; fields lists up to 12 names to define, not a filter on the schema. artifacts maps up to four pN/rN/tN to zero-based offsets (0 for passages). Only after assessment, assessments lists up to three existing aN/oN/artifact IDs. conversation recalls selected established context only if there's a prior subject. No retrieval needed for a clear plan.'''
+
+PROMPT+=''' Work through each distinct objective and both sides of any contrast. What information would distinguish the groups, mechanisms, periods or strategic outcomes? A stack of sources about one side is not evidence about the other. Choose the most informative outstanding question; don't impose equal effort. If the user delegated a subject, choose one and carry it through to concrete findings and an instructive case when warranted. Separate a missing measurement from an unavailable explanation for it.
+A feasible analytical design is not a result. If a useful comparison, breakdown or case can be computed, put that work in analysis NOW, not just in approach or deliverable. Reuse tables at the right grain (look at keys, counts and scope). If needed dimensions, populations or denominators were aggregated away, commission a new calculation on the authorized underlying observations. An old total doesn't rule out a finer analysis. Preserve established independent findings; an infeasible ideal may still allow a meaningful narrower test. If review feedback identifies a real fix, specify the missing result, not just “try again”. An analysis assignment doesn't need research_first unless it depends on a NEW acquisition explicitly sent alongside it. Reuse established facts without reordering the same lookup. No assignments with no_alternative. A handoff should say which results are supported and why further useful work is unavailable or unnecessary, not propose future work.'''
 
 REVISE='''This is a strategy revision. Start with the specific unresolved dependency, not the prior assignment. Contrast the evidence each currently available capability could actually supply. Prefer a concrete alternative over repeating the last proposal. In approach, name the changed input, method or source that makes this attempt useful, or the reason to stop. Returning the same assignment, permuting search terms or appending a guessed answer will not get new evidence. A different capability is NOT required if the same one has a genuinely new path.'''
 
@@ -64,25 +68,44 @@ def summaries(run):
         # A series of deltas can accumulate more than one review's worth of
         # notes. Prefer one per outcome, then the newest remaining details.
         first={}
-        for i,n in enumerate(notes):first.setdefault(n['outcome'],i)
+        for i,n in enumerate(notes):
+            key=n['outcome']
+            if key not in first or notes[first[key]]['status']=='supported' and n['status']!='supported':first[key]=i
         order=list(dict.fromkeys([*first.values(),*range(len(notes))]))
         result['notes']=[notes[i] for i in order[:16]]
         if len(notes)>16:result['more_notes_by_ref']=True
     return result
 
 
-def inventory(run):
-    # Old supported refs stay on their outcomes even after leaving this recent window.
+def table_index(run):
+    """Keep reusable grain visible even after a burst of new passages. No rows or SQL."""
+    if not run.tables:return {}
+    use=run.task.assessments[-1].get('table_use',{}) if run.task.assessments else {}
+    refs=dict.fromkeys([*run.analysis_focus, *reversed(run.tables)])
     out={}
+    for k in list(refs)[:16]:
+        if k not in run.tables:continue
+        t=run.tables[k];v=t.get('version',{})
+        info={'source':t['source'],'years':t['years'],'rows':len(t['rows'])}
+        if k in use:info['assessment']=use[k]
+        if t.get('local_only'):
+            info['access']='local only'
+            if v.get('aggregate_input'):info['aggregate_possible']='restricted SQL aggregate, not direct publication'
+        else:
+            info.update(columns=t['columns'][:12],inputs=t['inputs'][:12],figure=bool(t.get('png')))
+            for field in ('dimensions','filters','role_columns','season_column','input_grain'):
+                if v.get(field):info[field]=v[field]
+            if v.get('variants'):info['multiple_scopes']=True
+            if checks:=v.get('population_checks'):info['scope_checks']=checks
+            if spatial:=v.get('spatial'):info['native_locations']=spatial['zone']
+        out[k]=info
+    return out
+
+
+def inventory(run):
+    out=table_index(run)
     for k in list(run.context.acquisitions)[-16:]:
-        if k[0]=='t':
-            t=run.tables[k]
-            out[k]={'source':t['source'],'years':t['years'],'rows':len(t['rows']),
-                    **({'access':'local only'} if t.get('local_only') else
-                       {'columns':t['columns'][:8],'figure':bool(t.get('png')),'inputs':t['inputs'],
-                        **({'scope_checks':checks} if (checks:=t.get('version',{}).get('population_checks')) else {}),
-                        **({'native_locations':s['zone']} if (s:=t.get('version',{}).get('spatial')) else {})})}
-        elif k[0]=='r':
+        if k[0]=='r':
             row=run.results[int(k[1:])]
             out[k]={'scope':row.scope.model_dump(exclude_none=True),'result':getattr(row,'reason','measured')}
         elif k[0]=='p':
@@ -134,7 +157,7 @@ def brief(work,initial,remaining,direction,web_gap,analysis_gap):
         options=[]
         events={e['event'] for e in run.events}
         if catalog['wiki']['permitted'] and 'knowledge_retrieval' not in events:options.append('knowledge: scoped Wiki evidence')
-        if (fields or run.tables) and 'analysis_stop' not in events:options.append('analysis: observed pitches, reusable results, alternative calculations')
+        if fields or run.tables:options.append('analysis: reuse compatible results or recompute from authorized observations at the needed grain')
         if not run.research_stop() and (web.available(run) or run.documents) and not ctx.navigation_targets:
             options.append('research: investigate public facts or missing relationships')
         if run.research_stop()=='no_progress':options.append('research stalled: requires a different feasible route, unread material or new inputs')
@@ -208,15 +231,35 @@ def assignment(plan,proposal,question):
     if plan.read is not None:goals['read']=plan.read
     if approach:=getattr(proposal,'approach',None):goals['approach']=approach
     if target:=getattr(proposal,'deliverable',None):goals['deliverable']=target
-    return {'proposal':goals}
+    # Display labels are intentionally short; compare the *whole* assignment
+    # when deciding whether a repeatedly suppressed proposal is unchanged.
+    key=sha256(plan.model_dump_json(exclude_defaults=True).encode()).hexdigest()
+    return {'proposal':goals,'assignment_key':key}
+
+
+def same_work(first,second):
+    return bool(first.get('assignment_key') and first['assignment_key']==second.get('assignment_key'))
+
+
+def normalize_handoff(plan,run):
+    # Resolve contradictory handoffs *before* applying any source or retry
+    # prerequisites. Never infer commissioned work from the plan's prose.
+    if not plan.no_alternative:return plan
+    if not (plan.analysis or plan.research or plan.knowledge or plan.read is not None):
+        return type(plan)(no_alternative=True)
+    run.event('assignment_normalized',reason='work proposed alongside handoff')
+    return plan.model_copy(update={'no_alternative':False})
 
 
 def feasible(plan,work,attempted):
     """Suppress a duplicate/unavailable action, not a different independent sibling."""
     from . import research
     run=work.run;ctx=run.context
-    if plan.no_alternative:
-        return type(plan)(no_alternative=True)
+    if plan.research_first and not (plan.knowledge or plan.research or plan.search or plan.read is not None):
+        # Ordering flag without any acquisition. A real external prerequisite
+        # is still checked by needs_source() before dispatch.
+        run.event('assignment_normalized',reason='no paired source to order before analysis')
+        plan=plan.model_copy(update={'research_first':False})
     if plan.knowledge and not plan.after_pick:
         def lookup(spec):
             return (tuple(sorted(spec.query.casefold().split())),spec.entity,spec.year,spec.club,spec.as_of,spec.collection)
@@ -228,7 +271,10 @@ def feasible(plan,work,attempted):
         pending=any(a['state']=='proposed' and a['to']=='web_research' for a in ctx.assistance)
         unread=plan.read is not None and research.unread_material(run,plan.read)
         pivot=unread or plan.research and plan.strategy and research.viable_strategy(run,plan)
-        distinct=pivot or not run.research_stalled and (not ctx.research_feedback or pending)
+        # An explicit strategy isn't required for an independent new question
+        # on a working route. A stalled route still needs a genuine pivot.
+        fresh=plan.research and not plan.strategy and bool(web.available(run)) and research.viable_strategy(run,plan)
+        distinct=pivot or not run.research_stalled and (not ctx.research_feedback or pending or fresh)
         if not distinct or run.research_stop()=='research_limit':
             run.event('strategy_rejected',reason='no distinct feasible research target or route' if not distinct else 'research limit reached')
             plan=plan.model_copy(update={'research':None,'search':None,'read':None})
@@ -237,7 +283,8 @@ def feasible(plan,work,attempted):
             # lookup after search stalls. Never reset allowances, refusals or holds.
             run.research_stalled=False
             run.event('research_basis_changed',strategy=plan.strategy)
-    if plan.research_first and not (plan.knowledge or plan.research or plan.search or plan.read is not None):
+    if plan.research_first and plan.analysis and not (plan.knowledge or plan.research or plan.search or plan.read is not None):
+        run.event('analysis_deferred',reason='paired source was filtered; replan independent work or use an established input')
         plan=plan.model_copy(update={'analysis':None})
     return plan
 
@@ -259,7 +306,11 @@ def record_progress(run,start,prior_support):
     batch=run.events[start:];delta={}
     refs=[e['ref'] for e in batch if e['event']=='context_update']
     delta['acquired']=refs[-16:]
-    if run.context.revisions[-1]['analysis']:
+    revision=run.context.revisions[-1]
+    if 'analysis' in revision.get('proposal',{}):
+        delta['analysis_dispatch']=('deferred' if any(e['event']=='analysis_deferred' for e in batch) else
+                                    'dispatched' if any(e['event']=='role' and e['role']=='analytics' for e in batch) else 'not dispatched')
+    if revision['analysis']:
         delta['executions']={k:sum(e['event']==k+'_execution' for e in batch) for k in ('sql','python')}
     gained=[f'o{i}' for i,r in enumerate(run.task.requirements) if r.status=='supported' and i not in prior_support]
     if gained:delta['newly_supported']=gained
@@ -274,4 +325,6 @@ def record_progress(run,start,prior_support):
         elif e['event']=='research_stop':delta['research_stop']=e['reason']
     if any(e['event']=='strategy_rejected' for e in batch):delta['rejected']=True
     if errors:delta['obstacles']=list(dict.fromkeys(errors))[-3:]
-    run.context.revisions[-1]['outcome']=delta
+    revision['outcome']=delta
+    run.event('assignment_outcome',revision=revision['revision'],analysis=delta.get('analysis_dispatch','not proposed'),
+              executions=delta.get('executions',{}),filtered=bool(delta.get('rejected')),acquired=delta['acquired'])

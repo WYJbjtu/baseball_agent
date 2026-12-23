@@ -34,8 +34,8 @@ def review_notes(run, verdict, labels, passages):
         # A later finding for the same outcome doesn't change what an earlier
         # proxy measured. Its scope follows that association, not every use of
         # the artifact. Only an explicit replacement can revise the caveat.
-        scoped=(note['status']=='incomplete' and ref in prior['requirements'][label]['refs']
-                and (label,ref) not in replaced)
+        scoped=(ref and (label,ref) not in replaced and
+                (ref in prior['requirements'][label]['refs'] or note['status'] in ('incorrect','irrelevant')))
         if scoped or (label not in revised and not verdict.findings.get(label) and not verdict.findings.get(labels[label])):
             retained.append(note)
     return new+retained
@@ -50,6 +50,30 @@ def defective_refs(run, notes=(), *, disputed=()):
         inputs=tab.get('inputs',())
         if bad.intersection(inputs) or any(k in disputed for k in inputs):bad.add(ref)
     return bad
+
+
+def table_dispositions(run, *, rejected=()):
+    """Explain projection loss without replaying values, generated methods or notes."""
+    if not run.tables:return {}
+    last=run.task.assessments[-1] if run.task.assessments else {}
+    notes=last.get('notes',())
+    bad=defective_refs(run,disputed=last.get('conflicts',()))
+    admitted=set(last.get('admitted',()))
+    direct={ref for req in run.task.requirements for ref in run.task.supporting_refs(req)}
+    status={}
+    for ref,t in run.tables.items():
+        labels={n['status'] for n in notes if n.get('ref')==ref}
+        if t.get('local_only'):reason='local only'
+        elif not t['rows']:reason='empty result'
+        elif ref in bad:reason='incorrect' if 'incorrect' in labels else 'defective or disputed lineage'
+        elif ref in admitted:reason='direct' if ref in direct else 'scoped contribution'
+        elif ref in rejected:reason='scope or source rejected'
+        elif 'incomplete' in labels:reason='qualified but not in findings'
+        elif 'provisional' in labels:reason='review incomplete'
+        elif 'irrelevant' in labels:reason='off scope for reviewed outcome'
+        else:reason='not selected by Judge'
+        status[ref]=reason
+    return status
 
 
 def check_local_identities(findings, passages):

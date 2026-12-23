@@ -145,6 +145,8 @@ class Understanding(Strict):
     intent: str = Field(min_length=1,max_length=1200)
     outcome: str = Field(min_length=1,max_length=600)
     depth: str = Field(min_length=1,max_length=320)
+    # Advisory comparison axes, not extra requirements, tool choices or findings.
+    objectives: list[Annotated[str, Field(min_length=1,max_length=200)]] | None = Field(default=None,max_length=8)
     delegated: str | None = Field(default=None,max_length=480)
     assumptions: str | None = Field(default=None,max_length=480)
 
@@ -228,6 +230,13 @@ class Assignment(Acquisitions):
     deliverable: str | None = Field(default=None,max_length=600)
     _preference=field_validator('knowledge',mode='before')(optional_collection)
 
+    @field_validator('publishers','lookups',mode='before')
+    @classmethod
+    def unused_list(cls,value):
+        # Planner sometimes emits null for unused arrays. Never drop a
+        # malformed restriction or coerce a string to a publisher list.
+        return [] if value is None else value
+
     @field_validator('approach',mode='before')
     @classmethod
     def short_label(cls,value):
@@ -266,6 +275,15 @@ class AssessmentNote(Strict):
 
 
 class TableReview(Strict):
+    @model_validator(mode='before')
+    @classmethod
+    def inspection_first(cls, value):
+        # A page request need not pre-judge an unseen result. A final verdict
+        # still requires an explicit findings object.
+        if isinstance(value,dict) and value.get('inspect') and 'findings' not in value:
+            return {'findings':{}, **value}
+        return value
+
     notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
     inspect: Inspection = Field(default_factory=dict,max_length=2)
     repair: str | None = Field(default=None,max_length=480)  # concrete missing computation, not a new user requirement

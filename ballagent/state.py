@@ -80,7 +80,15 @@ class Task:
         return self.originals.get(item.source,self.question).index(label)
 
     def view(self, *, diagnostic=False):
+        # A ref can be direct for one question but only context for another.
+        # Keep that distinction in the existing compact outcome list.
+        qualified={}
+        if self.assessments and not diagnostic:
+            for n in self.assessments[-1].get('notes',()):
+                if n['status']=='incomplete' and n.get('ref'):
+                    qualified.setdefault(n['outcome'],set()).add(n['ref'])
         return [{'id':f'o{i}',**({'anchor':(self.offset(r.quote),len(r.quote)),'source':r.source} if diagnostic else {'quote':r.quote}),
+                 **({'context_only_refs':sorted(scoped)} if (scoped:=qualified.get(f'o{i}',set()).intersection(r.refs)) else {}),
                  **({'temporal':sorted(r.temporal)} if r.temporal else {}),'origin':r.origin,'relations':sorted(r.relations),'needs':sorted(r.kinds),'status':r.status,'refs':r.refs,'assessment':r.assessment,'reason':r.reason}
                 for i,r in enumerate(self.requirements)]
 

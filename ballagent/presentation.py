@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
+from . import identity
 from .domain import Strict
 from .teams import ALIASES, CLUBS
 from .visual_delivery import component
@@ -52,7 +53,7 @@ Write the complete answer FIRST. Deliver explicitly requested components (see re
 • For each play verify the sequence: fielder → receiver → next receiver. Movement {"type":"move","points":["F3","1B"]} (blue dotted) starts at the COVERING fielder, not the thrower. A throw {"type":"throw","points":["SS","2B"]} (brick solid) goes to the receiving bag or exact cutoff point. Actions are chronological. After a move, the named defender is at that destination for subsequent actions. Start the next throw THERE. One per leg, in order. Draw NO throw when holding. No other action types. No simultaneous alternative outcomes: use separate boards near their paragraphs or explain the alternative in prose. Only use view:"zone" for pitching targets, never a field or decision tree. Catcher view [0,0] lower left to [1,1] upper right, numbered markers for illustrative targets, not trajectories.
 • Dated schematic: {"kind":"park","park":"CODE@2025","after":1} (ONLY these three keys, never title or view) or add "park":"CODE@2025" to a field board. Replace CODE with the club abbreviation. Markers use short position initials; describe responsibilities in legend instead of long marker labels. For a named park lesson use the same dated park key on both the field board and any requested park profile; these built-in presentation assets work without research or images. Select the exact key from park_editions for an appropriate venue, never depict another season with it. For unsupported years omit park; generic field. Park assets are not evidence for facts in prose. Do not claim you cannot show an illustration simply because no figures are attached.
 '''
-MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. Works with multiple seasons of one player. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For a line chart across years use {"kind":"trend","ref":"t0","metrics":[{"column":"speed","unit":"mph","n":"n"}],"after":1}. Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
+MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For a line chart across years use {"kind":"trend","ref":"t0","metrics":[{"column":"speed","unit":"mph","n":"n"}],"after":1}. Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
 • For a native plate distribution use {"kind":"locations","ref":"t0","display":"heat"} (or display:"density" or "scatter" for binned locations). Use all groups for the requested comparison; one selector automatically splits up to 36 groups into ≤6 panels per page with a common scale. Optional zero-based rows in desired order. Use refs:["t0","t1"] instead of ref for separate comparable tables. Use separate selectors with different rows and after for distinct comparisons near their interpretations; each selector has its own scale. Six pages TOTAL across all visuals. Never draw measured locations yourself. No locations without a native distribution.\n'''
 
 
@@ -63,6 +64,13 @@ def suggestions(run):
     except (OSError, ValueError, KeyError, TypeError):
         catalog = {}
     guide = GUIDE
+    try:
+        options = identity.options(run)
+    except (OSError, ValueError, KeyError, TypeError):
+        options = {}  # A missing asset index must not block analytical views.
+    if options:
+        catalog['identity_options'] = options
+        guide += '''• For editorial identification alone use {"kind":"identity","refs":["REF"],"after":1}. Replace REF with an exact key from identity_options; group up to 10 independent player or team refs. No metrics, season, affiliation or logo. A portrait when available (otherwise silhouette), or club monogram; never infer a relationship or current team from a picture. Use for explicit identity requests or to orient readers near a substantial profile or comparison, not as decoration for a simple fact. This is not a statistical player card.\n'''
     if run.published:
         catalog['published'] = {f'o{i}': row['scope'] for i, row in enumerate(run.published[:24])}
         guide += '• For published observations use kind players, mix (one breakdown) or trend with refs:["o0","o1"], no metrics.\n'
@@ -160,6 +168,22 @@ class Park(Placement):
     park: str
 
 
+class Identity(Placement):
+    kind: Literal['identity']
+    refs: list[Annotated[str, Field(pattern=r'^(?:player:[1-9][0-9]{3,8}|team:[A-Z]{2,3})$')]] = Field(min_length=1, max_length=10)
+
+
+def identities(view, run):
+    options = identity.options(run)
+    require(len(set(view.refs)) == len(view.refs), 'duplicate identity')
+    records = {}
+    for ref in view.refs:
+        require(ref in options, 'identity not established for this turn')
+        kind, value = ref.split(':')
+        records[ref] = {'name':options[ref], kind:int(value) if kind == 'player' else value}
+    return {'kind':'identity', 'refs':view.refs}, records
+
+
 class Metric(Strict):
     column: Column
     n: Column | None = None
@@ -199,7 +223,7 @@ class Locations(Selection):
     display: Literal['heat', 'density', 'scatter'] = 'heat'
 
 
-SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations, Field(discriminator='kind')])
+SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations | Identity, Field(discriminator='kind')])
 
 
 def drawing(view, question):
@@ -343,11 +367,14 @@ def table(run, ref):
     return t, f'[{citation}] {ref} · {t["source"]}'
 
 
-def names(t, role, pid, values):
+def names(t, role, pid, values, version):
     candidates = {e['name'] for group in t.get('entities', {}).values() for e in group if e['mlbam'] == pid}
     if len(candidates) == 1:
         return candidates.pop()
-    name = t.get('labels', {}).get(str(pid)) or (values.get('player_name') if role == 'pitcher' else None)
+    # A generated column called player_name is not a source identity.
+    name = t.get('labels', {}).get(str(pid))
+    if not name and role == 'pitcher' and 'pitcher_name_column' in version:
+        name = values.get(version['pitcher_name_column'])
     if isinstance(name, str) and name.isprintable() and 0 < len(name) <= 80:
         last, comma, first = name.partition(',')
         return first.strip() + ' ' + last if comma else name
@@ -359,41 +386,78 @@ def integer(value, minimum=0):
     return int(value)
 
 
-def player(t, values, role, source):
-    version = t.get('version', {})
+def dimension_values(version, values):
+    # Recover transparent aliases without mistaking a computed or literal
+    # projection for a native split. Use these same keys for display and debt.
+    return {**{k:values[k] for k in version.get('dimensions', ()) if k in values},
+            **{k:values[v] for k,v in version.get('dimension_columns', {}).items() if v in values}}
+
+
+def player(t, values, role, source, version):
+    # These aliases have been traced to physical fields by the SQL compiler.
+    # Do not infer a role from an arbitrary player_id, name or generated text.
     subjects = {s['role']: s for s in version.get('subjects', [])}
-    roles = [r for r in ('pitcher', 'batter') if r in values]
     dimensions = set(version.get('dimensions', []))
-    if t['source'] in ('parquet', 'postgres'):
-        require({'pitcher','batter','season','year'}.intersection(values) <= dimensions, 'unverified identity or season column')
+    native = t['source'] in ('parquet','postgres') or t['source']=='artifacts' and version.get('aggregate_source')
+    pooled = version.get('pooled_key') if native else None
+    if native:
+        require({'pitcher','batter','season','year'}.intersection(values) <= dimensions | {pooled}, 'unverified identity or season column')
+        values = {**values, **{k:values[v] for k,v in version.get('role_columns', {}).items()}}
+        dimensions.update(version.get('role_columns', {}))
+        if key := version.get('season_column'):
+            values['season'] = values[key]
         for key, pid in version.get('display_ids', {}).items():
             subjects.setdefault(key, {'mlbam':integer(pid,1), 'name':f'MLBAM {pid}'})
+    roles = [r for r in ('pitcher', 'batter') if values.get(r) is not None]
     if not role:
         require(len(roles or subjects) == 1, 'missing or ambiguous player role')
         role, = roles or subjects
     if role in values:
         pid = integer(values[role], 1)
-        if t['source'] in ('artifacts', 'python'):
+        if t['source'] in ('artifacts', 'python') and not native:
             require(pid in {e['mlbam'] for group in t.get('entities', {}).values() for e in group}
                     or subjects.get(role, {}).get('mlbam') == pid)
-        name = names(t, role, pid, values)
+        name = names(t, role, pid, values, version)
     else:
-        require(not roles and role in subjects, 'player ID not bound to role')
+        require(role in subjects and (not roles or native), 'player ID not bound to role')
         pid, name = subjects[role]['mlbam'], subjects[role]['name']
     year = values.get('season', values.get('year'))
-    if year is None and 'year' not in values and 'season' not in values:
-        require(len(t['years']) == 1, 'missing season dimension')
-        year, = t['years']
-    year = integer(year, 1876)
-    require(year in t['years'], 'season outside source scope')
-    dims = {**version.get('filters', {}), **{k:v for k,v in values.items() if k in dimensions}}
+    if pooled:
+        # Only a verified NULL-key scalar subtotal in a tagged population.
+        # Never mint a year, team affiliation or trend point for that row.
+        require(values[pooled] is None and year is None and t['years'], 'invalid pooled scope')
+    else:
+        if year is None and 'year' not in values and 'season' not in values:
+            require(len(t['years']) == 1, 'missing season dimension')
+            year, = t['years']
+        year = integer(year, 1876)
+        require(year in t['years'], 'season outside source scope')
+    dims = {**version.get('filters', {}), **dimension_values(version, values),
+            **{k:values[v] for k,v in version.get('role_columns', {}).items()}}
     period = {'R':'Regular season', 'S':'Spring', 'F':'Wild Card', 'D':'Division Series', 'L':'LCS', 'W':'World Series'}.get(dims.get('game_type'), 'Scoped sample')
     team = dims.get('pitching_team' if role == 'pitcher' else 'batting_team')
     team = ALIASES.get(team, team)
     filters = [f'{title}{dims[k]}' for k, title in [('pitch_type', ''), ('stand', 'Bats '), ('p_throws', 'Throws '),
-               ('balls', 'Balls '), ('strikes', 'Strikes '), ('inning', 'Inning '), ('game_date', '')] if dims.get(k) is not None]
+               ('balls', 'Balls '), ('strikes', 'Strikes '), ('inning', 'Inning '), ('game_date', ''),
+               ('description', '')] if dims.get(k) is not None]
+    # A matchup is not a whole-season line. Keep the other side of a
+    # role-specific selection visible, including a single bound WHERE subject.
+    opponent = 'batter' if role == 'pitcher' else 'pitcher'
+    other = dims.get(opponent, subjects.get(opponent, {}).get('mlbam'))
+    if other is not None:
+        filters.append(f'vs {opponent} MLBAM {integer(other, 1)}')
     return dict(player=pid, name=name, role=role, year=year, period=period, team=team if team in CLUBS else None,
-                filters=' · '.join(filters), source=source, metrics={})
+                filters=' · '.join(filters), source=source, metrics={},
+                **({'pooledYears':sorted(t['years'])} if pooled else {}))
+
+
+def measurement_scope(version, columns):
+    """A per-column filter is a row-wide scope only when every selection shares it."""
+    filters=version.get('measure_filters', {})
+    scopes=[filters.get(c) for c in columns]
+    if scopes and scopes[0] and all(f==scopes[0] for f in scopes):
+        return {**version,'filters':{**version.get('filters',{}),**scopes[0]},'measure_filters':{}}
+    return version
 
 
 def measure(m, values, version):
@@ -418,11 +482,47 @@ def measure(m, values, version):
     n = integer(values[sample]) if sample and values[sample] is not None else None
     places = m.places if m.places is not None else (0 if type(value) is int else 2)
     label = version.get('measure_labels', {}).get(m.column, m.column.replace('_', ' '))
+    if extra := version.get('measure_filters', {}).get(m.column):
+        label += ' · ' + ', '.join(f'{k}={v}' for k,v in extra.items())
+        require(len(label)<=64, 'metric scope too long')
     return dict(value=value, n=n, label=label, unit='%' if unit == 'fraction' else unit,
                 places=places, column=m.column, sampleColumn=sample)
 
 
+def default_columns(t, version):
+    """Each relation owns its measures. A count used for n isn't a second statistic."""
+    physical = [k for k in t['columns'] if k in version.get('units', {})]
+    samples = {k for group in version.get('samples', {}).values() for k in group}
+    return physical or [k for k in version.get('aggregate_columns', ())
+                        if k in t['columns'] and k not in samples and k != 'player_name']
+
+
+def series_scope(version, values):
+    # Compare the selected records, not unrelated rows elsewhere in the table.
+    # Distinct UNION arms may return unlike quantities under the same alias.
+    dims = {**version.get('filters', {}), **version.get('match', {}),
+            **{role:values[k] for role,k in version.get('role_columns', {}).items()},
+            **{k:v for k,v in dimension_values(version, values).items() if k not in ('year','season')}}
+    return tuple(sorted(dims.items()))
+
+
+def role_metrics(view, version):
+    """A conditional aggregate can establish two *different* scopes on one row."""
+    choices = version.get('role_bindings')
+    if not choices or view.role:
+        return [(view.role, view.metrics)]
+    if not view.metrics:
+        return [(role, []) for role in choices]
+    groups = {}
+    for metric in view.metrics:
+        roles = [role for role, binding in choices.items() if metric.column in binding['aggregate_columns']]
+        require(len(roles) == 1, 'metric not bound to one player role')
+        groups.setdefault(roles[0], []).append(metric)
+    return list(groups.items())
+
+
 def cards(view, run):
+    from .sql_lineage import row_version
     keys = view.handles()
     spec = {'kind':view.kind}
     records = {}
@@ -441,57 +541,80 @@ def cards(view, run):
         spec['metric'] = row['scope']['metric']
     else:
         mix = view.kind == 'mix'
-        metrics = view.metrics
-        if not mix and not metrics:
-            native, _ = table(run, keys[0])
-            units = native['version'].get('units', {})
-            metrics = [Metric(column=k) for k in native['columns'] if k in units]
-        require((mix and view.count and not metrics and not view.rows and len(keys) == 1)
-                or (not mix and 1 <= len(metrics) <= 6 and not view.count),
-                'mix needs a full table and count' if mix else 'missing or incompatible metric selection')
-        # One grouped relation for trends: don't silently join unrelated methods.
-        require(view.kind != 'trend' or len(metrics) == len(keys) == 1, 'trend needs one metric and one table')
-        require(len({m.column for m in metrics}) == len(metrics))
+        if mix:
+            require(view.count and not view.metrics and not view.rows and len(keys) == 1, 'mix needs a full table and count')
+        else:
+            require(not view.count, 'incompatible count selection')
         parts = []
+        scopes, methods = set(), set()
         for key in keys:
             t, source = table(run, key)
             if mix:
                 require(view.count in t['version'].get('pitch_counts', []) and 'pitch_type' in t['version']['dimensions'],
                         'mix needs pitch_type and a verified pitch row count')
-            if view.kind == 'trend':
-                dims = set(t['version'].get('dimensions', ()))
-                require(bool(dims & {'year', 'season'}))
-                require(all(len({row[t['columns'].index(k)] for row in t['rows']}) == 1
-                            for k in dims - {'season', 'year', 'pitcher', 'batter'}))
             indices = view.rows or range(len(t['rows']))
             limit = 18 if mix else 10 if view.kind == 'trend' else 10 * MAX_VIEWS - len(records)
             require(len(indices) == len(set(indices)) and 0 < len(indices) <= limit, 'invalid row selection or card limit')
-            for i in indices:
-                values = dict(zip(t['columns'], t['rows'][i], strict=True))
-                pitch = values.pop('pitch_type') if mix else None
-                record = player(t, values, view.role, source)
-                if mix:
-                    require(not parts or record == first)
-                    first = record
-                    require(pitch is None or isinstance(pitch, str) and re.fullmatch('[A-Z0-9]{1,4}', pitch))
-                    parts.append({'pitch':pitch, 'rows':integer(values[view.count], 1)})
-                    continue
-                version = t.get('version', {})
-                ranks = version.get('rank_columns', [])
-                rank = view.rank or (ranks[0] if len(ranks) == 1 else None)
-                if rank:
-                    require(rank in ranks, 'unverified rank column')
-                    record['rank'] = integer(values[rank], 1)
-                # A verified rank belongs on the badge, not in the measured
-                # stat list. Never promote a count, literal or row position.
-                fields = [m for m in metrics if not (view.kind == 'players' and m.column == rank and not m.unit and not m.n)]
-                require(fields, 'missing measured metric')
-                record['metrics'] = {f'm{j}': measure(m, values, version) for j, m in enumerate(fields)}
-                records[f'{key}:{i}'] = record
+            for role, selected in role_metrics(view, t['version']):
+                for i in indices:
+                    values = dict(zip(t['columns'], t['rows'][i], strict=True))
+                    pitch = values.pop('pitch_type') if mix else None
+                    version = row_version(t, values, role)
+                    if not mix:
+                        metrics = selected or [Metric(column=k) for k in default_columns(t, version)[:6]]
+                        version = measurement_scope(version, [m.column for m in metrics])
+                    record = player(t, values, role, source, version)
+                    require(record['year'] is not None or view.kind=='players', 'pooled row is not a season')
+                    if mix:
+                        require(not parts or record == first)
+                        first = record
+                        require(pitch is None or isinstance(pitch, str) and re.fullmatch('[A-Z0-9]{1,4}', pitch))
+                        parts.append({'pitch':pitch, 'rows':integer(values[view.count], 1)})
+                        continue
+                    require(metrics and len({m.column for m in metrics}) == len(metrics), 'missing or duplicate metric selection')
+                    if view.kind == 'trend':
+                        require(len(metrics) == 1, 'trend needs one metric')
+                        require(version.get('season_column') or set(version.get('dimensions', ())) & {'year', 'season'}
+                                or len(t['years']) == 1, 'trend needs a verified season')
+                        if len(keys) > 1:
+                            # source=auto can execute the SAME query on disjoint engines.
+                            # A shared alias or physical unit alone is not equivalence.
+                            col = metrics[0].column
+                            label = version.get('measure_labels', {}).get(col)
+                            unit = version.get('units', {}).get(col)
+                            require(t['source'] in ('postgres','parquet') and t.get('code') and not t.get('inputs') and label and unit,
+                                    'trend needs comparable native measurements')
+                            methods.add((t['code'], col, label, unit))
+                            require(len(methods) == 1, 'different measurement methods')
+                        scopes.add(series_scope(version, values))
+                        require(len(scopes) == 1, 'different trend populations')
+                    ranks = version.get('rank_columns', [])
+                    rank = view.rank or (ranks[0] if len(ranks) == 1 else None)
+                    if rank:
+                        require(rank in ranks, 'unverified rank column')
+                        record['rank'] = integer(values[rank], 1)
+                    # A verified rank belongs on the badge, not in the measured
+                    # stat list. Never promote a count, literal or row position.
+                    fields = [m for m in metrics if not (view.kind == 'players' and m.column == rank and not m.unit and not m.n)]
+                    require(fields, 'missing measured metric')
+                    record['metrics'] = {f'm{j}': measure(m, values, version) for j, m in enumerate(fields)}
+                    suffix = ':' + role if t['version'].get('role_bindings') else ''
+                    records[f'{key}:{i}{suffix}'] = record
         if mix:
             require(len({r['pitch'] for r in parts}) == len(parts))
             total = sum(p['rows'] for p in parts)
             records[key] = dict(first, listed=True, breakdown=[dict(p, usage_pct=100*p['rows']/total) for p in parts])
+        if (view.kind == 'players' and len(records)>1 and len({r['player'] for r in records.values()})==1
+                and all(r['year'] is not None for r in records.values())):
+            # One role's annual series can share a portrait even when a
+            # separate card was requested for the other role. Keep explicitly
+            # requested annual cards or a two-role comparison distinct.
+            roles={r['role'] for r in records.values()}
+            requests=[n for n in run.task.visuals if n['kind']=='players']
+            separate=sum(n['count'] for n in requests)
+            if len(roles)==1:
+                separate-=sum(1 for n in requests for m in n.get('members',()) if m.get('role') and m['role'] not in roles)
+            if separate<2:spec['profile']=True
         if view.kind == 'trend':
             spec['metric'] = 'm0'
             records = dict(sorted(records.items(), key=lambda r: r[1]['year']))
@@ -503,7 +626,8 @@ def cards(view, run):
                         {k:v for k,v in scopes[0].items() if k != 'year'} for s in scopes))
             years = [s['year'] for s in scopes]
         else:
-            require(len({(r['player'],r['role'],r['filters'],r['period']) for r in records.values()}) == 1)
+            require(len({(r['player'],r['role'],r['filters'],r['period'],r['team']) for r in records.values()}) == 1,
+                    'different trend subjects or scopes')
             require(all(r['metrics']['m0']['value'] is not None for r in records.values()), 'missing trend value')
             years = [r['year'] for r in records.values()]
         require(len(years) >= 2 and years == sorted(set(years)), 'trend needs distinct ordered seasons')
@@ -529,8 +653,21 @@ def locations(view, run):
     return {'kind':'locations', 'refs':list(records), 'display':view.display}, records
 
 
+def player_aliases(pid):
+    """Expand a verified MLBAM ID only by unambiguous local asset aliases."""
+    from .domain import normal
+    ref = f'player:{pid}'
+    try:
+        names, index, _ = identity.directory()
+    except (ValueError, OSError, KeyError, TypeError):
+        return []
+    return [s for s in names.get(ref, ()) if index.get(normal(s).rstrip('.')) == ref]
+
+
 def bound_scope(run, spec, ref, record):
     """Resolve a compiled record's scope without interpreting a caption or exposing more data."""
+    if spec['kind'] == 'identity':
+        return {'subjects':identity.labels(ref, record)}
     if spec['kind'] in ('park', 'board'):
         scope = {'year':spec.get('season')}
         if 'venue' in spec:
@@ -541,13 +678,14 @@ def bound_scope(run, spec, ref, record):
         return scope
     if obs := record.get('observation'):
         s = obs['scope']
-        return dict(year=s.get('year'), role=s.get('role'), subjects=[str(obs['player_id']), s.get('player')],
+        return dict(year=s.get('year'), role=s.get('role'), subjects=[str(obs['player_id']), s.get('player'), *player_aliases(obs['player_id'])],
                     game_type='R' if s.get('competition') == 'regular' else None,
                     pitch_type=s.get('pitch'), stand=s.get('batter_side'), p_throws=s.get('pitcher_hand'))
     key, _, index = ref.partition(':')
     tab = run.memory['native_tables'][key]
-    values = dict(zip(tab['columns'], tab['rows'][int(index or 0)], strict=True))
-    version = tab['version']
+    values = dict(zip(tab['columns'], tab['rows'][int(index.partition(':')[0] or 0)], strict=True))
+    from .sql_lineage import row_version
+    version = row_version(tab, values, record.get('role'))
     if spec['kind'] == 'locations':
         meta = version['spatial']
         # A pooled IN/set of seasons does not establish any one constituent group.
@@ -560,12 +698,13 @@ def bound_scope(run, spec, ref, record):
         role, = roles
         pid = int(scope[role])
     else:
-        scope = {**version.get('filters', {}), **{k:values[k] for k in version.get('dimensions', []) if k in values}}
+        version = measurement_scope(version, [m['column'] for m in record.get('metrics', {}).values()])
+        scope = {**version.get('filters', {}), **dimension_values(version, values)}
         if spec['kind'] == 'mix':
             scope.pop('pitch_type', None)  # the first row is not the scope of the repertoire
         role, pid = record['role'], record['player']
         scope['year'] = record['year']
-    labels = [str(pid), f'MLBAM {pid}', tab.get('labels', {}).get(str(pid))]
+    labels = [str(pid), f'MLBAM {pid}', tab.get('labels', {}).get(str(pid)), *player_aliases(pid)]
     labels.extend(s['name'] for s in version.get('subjects', []) if s['role'] == role and s['mlbam'] == pid)
     for query, candidates in tab.get('entities', {}).items():
         labels.extend(c['name'] for c in candidates if c['mlbam'] == pid)
@@ -577,33 +716,78 @@ def bound_scope(run, spec, ref, record):
 
 def selectors(run):
     """Small, actually bindable suggestions. Never infer a role/metric from a name."""
+    from .sql_lineage import row_version
     result = []
+    profiles, split_methods = {}, {}
+
+    def offer(**selector):
+        try:
+            view = SPEC.validate_python(selector)
+            spec, records = (locations if isinstance(view, Locations) else cards)(view, run)
+            batch = pages(spec, records, None)
+            require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch))
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+            return {}
+        result.append(selector)
+        return records
+
     for ref, _ in run.assessment.table_lines:
         try:
             t, _ = table(run, ref)
         except (ValueError, KeyError):
             continue
         version = t.get('version', {})
-        candidates = []
         if version.get('spatial'):
-            candidates.append({'kind':'locations'})
-        else:
-            if version.get('units'):
-                candidates.append({'kind':'players'})
-                if len(t['years']) > 1:
-                    candidates.append({'kind':'trend', 'metrics':[next(iter(version['units']))]})
-            elif columns := [c for c in version.get('aggregate_columns', []) if c in t['columns']]:
-                candidates.append({'kind':'players', 'metrics':columns[:6]})
-            if counts := version.get('pitch_counts'):
-                candidates.append({'kind':'mix', 'count':counts[0]})
-        for choice in candidates:
-            selector = {'ref':ref, **choice}
-            try:
-                view = SPEC.validate_python(selector)
-                (locations if isinstance(view, Locations) else cards)(view, run)
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+            offer(ref=ref, kind='locations')
+            continue
+        if counts := version.get('pitch_counts'):
+            offer(ref=ref, kind='mix', count=counts[0])
+        if not (version.get('variants') or default_columns(t, version)):
+            continue
+        # A row with two players is a matchup, not a license to guess a role.
+        # When the query actually carries both, provide both perspectives.
+        roles = [{}]
+        if {'pitcher','batter'} <= set(version.get('dimensions', ())) | set(version.get('role_columns', {})):
+            roles = [{'role':role} for role in ('pitcher','batter')]
+        # A tagged UNION can include NULL-season subtotals. Explicitly offer
+        # the annual records, never silently edit a Composer row selection.
+        annual={}
+        if any(v.get('pooled_key') for v in version.get('variants', ())):
+            pooled=[i for i,row in enumerate(t['rows']) if row_version(t,dict(zip(t['columns'],row,strict=True))).get('pooled_key')]
+            if pooled:offer(ref=ref,kind='players',rows=pooled)
+            rows=[i for i in range(len(t['rows'])) if i not in pooled]
+            if not rows:continue
+            annual={'rows':rows}
+        for binding in roles:
+            records = offer(ref=ref, kind='players', **binding, **annual)
+            if not records:
                 continue
-            result.append(selector)
+            ids = {r['player'] for r in records.values()}
+            if len(ids) == 1 and not binding and not annual:
+                profiles.setdefault(next(iter(ids)), []).append(ref)
+            groups = {}
+            for handle, r in records.items():
+                i = int(handle.split(':')[1])
+                values = dict(zip(t['columns'], t['rows'][i], strict=True))
+                scope = r['player'], r['role'], series_scope(row_version(t, values, r['role']), values)
+                groups.setdefault(scope, {})[i] = r['metrics']
+            for scope, measures in groups.items():
+                columns = tuple(m['column'] for m in next(iter(measures.values())).values())
+                if len(groups) == 1 and not binding and t.get('code'):
+                    split_methods.setdefault((t['code'],scope,columns), []).append(ref)
+                trend_role = {'role':scope[1]} if version.get('role_bindings') else binding
+                for j, column in enumerate(columns):
+                    rows = [i for i,m in measures.items() if m[f'm{j}']['value'] is not None]
+                    if 2 <= len(rows) <= 10:
+                        subset = {'rows':rows} if len(rows) != len(t['rows']) else {}
+                        offer(ref=ref, kind='trend', metrics=[column], **trend_role, **subset)
+    for refs in profiles.values():
+        if len(refs) > 1:
+            offer(refs=refs, kind='players')
+    for (_, _, columns), refs in split_methods.items():
+        if len(refs) > 1:
+            for column in columns:
+                offer(refs=refs, kind='trend', metrics=[column])
     return result
 
 
@@ -634,7 +818,7 @@ def pages(spec, records, after):
 
 def selection(raw):
     # Never echo unknown keys, free text, metric aliases or model-provided values.
-    if not isinstance(raw,dict) or raw.get('kind') not in ('players','trend','mix','park','board','locations'):
+    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations'):
         return 'unknown'
     kind = raw['kind']
     if kind == 'board' and raw.get('view') in ('field','zone','infield','action','full'):
@@ -683,7 +867,74 @@ def unique(pairs):
     return data
 
 
-def compile_views(run, suffix, question, *, offset=0):
+def normalize(raw):
+    """Equivalent spellings only. Never infer a runner, action, metric or record."""
+    if not isinstance(raw,dict):return raw
+    item=raw.copy()
+    if isinstance(item.get('after'),str) and re.fullmatch('[1-9][0-9]{0,2}',item['after']):
+        item['after']=int(item['after'])
+    if item.get('kind') in ('players','trend') and 'metric' in item and 'metrics' not in item:
+        item['metrics']=[item.pop('metric')]
+    if item.get('kind') in ('players','trend','locations','identity','mix') and isinstance(item.get('refs'),str):
+        item['refs']=[item['refs']]
+    if item.get('kind')=='identity' and 'refs' not in item and isinstance(item.get('ref'),str):
+        item['refs']=[item.pop('ref')]
+    if item.get('kind') in ('field','zone') and 'view' not in item:
+        item.update(view=item['kind'],kind='board')
+    if item.get('kind')=='board':
+        if item.get('view') in ('infield','full','action') and item.get('focus',item['view'])==item['view']:
+            item.update(focus=item['view'],view='field')
+        if isinstance(item.get('marks'),list):
+            marks=[]
+            for mark in item['marks']:
+                if isinstance(mark,dict) and mark.get('type') in ('move','throw','arrow','line','route'):
+                    if 'from' in mark and 'to' in mark and 'points' not in mark:
+                        mark=mark.copy()
+                        mark['points']=[mark.pop('from'),mark.pop('to')]
+                marks.append(mark)
+            item['marks']=marks
+    return item
+
+
+def repairable_shape(item):
+    # Never discard an unrecognized constraint (a runner, subset, etc.) as
+    # decoration. Only known layout hints are safe extra top-level keys.
+    contract={'board':Board,'identity':Identity,'park':Park,'locations':Locations}.get(item['kind'],Cards)
+    extras=item.keys()-contract.model_fields.keys()
+    return extras <= {'layout','compact','width','height','size','align','spacing','padding','margin'}
+
+
+def same_component(old, new):
+    """A layout fix cannot change a play, selection family or dated park."""
+    if not isinstance(new,dict) or new.get('kind')!=old['kind'] or not repairable_shape(old):return False
+    if old.get('after')!=new.get('after') and (old.get('after') is None or
+            type(old.get('after')) is int and 1<=old['after']<=128):return False
+    if old['kind']=='board':
+        # A cosmetic repair cannot rewrite any labels, geometry, chronology,
+        # line styles, or the legend tying colors to a particular action.
+        if old.get('mode','illustrative')!=new.get('mode','illustrative'):return False
+        keys=('view','park','occupied','title','text','legend')
+        if any(old.get(k)!=new.get(k) for k in keys):return False
+        def scene(board):
+            marks=board.get('marks')
+            if not isinstance(marks,list) or not all(isinstance(m,dict) for m in marks):return None
+            return [{k:v for k,v in m.items() if k!='ink' or board.get('legend')} for m in marks]
+        return scene(old) is not None and scene(old)==scene(new)
+    if old['kind']=='park':return old.get('park')==new.get('park')
+    if old['kind']=='identity':return old.get('refs')==new.get('refs')
+    # A syntax correction may change the spelling of a selector, not the
+    # measurement, subset, role, count, rank, scale or requested display.
+    if 'ref' in old and 'refs' in old:return False  # do not choose between conflicting handles
+    def scope(item):
+        metrics=item.get('metrics',[])
+        if not isinstance(metrics,list):metrics=[metrics]
+        return (item.get('refs',[item.get('ref')]),
+                [dict(column=m) if isinstance(m,str) else m for m in metrics],
+                [item.get(k) for k in ('role','rows','display','count','rank')])
+    return scope(old)==scope(new)
+
+
+def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0):
     """Independently fail closed. Never transmit a model-authored record body."""
     from .product_composer import publishable
     items = []
@@ -709,6 +960,9 @@ def compile_views(run, suffix, question, *, offset=0):
         run.event('visual_selection', selection=name)
         try:
             require(0 < len(line.encode()) <= 6500, 'selector byte limit')
+            normalized=normalize(raw)
+            if normalized!=raw:run.event('visual_normalized',selection=selection(normalized))
+            raw=normalized
             view = SPEC.validate_python(raw)
             if isinstance(view, (Board, Park)):
                 # Check decoded strings (including unicode escapes), not the JSON spelling.
@@ -719,12 +973,14 @@ def compile_views(run, suffix, question, *, offset=0):
                     labels = [view.title, view.text, *(m.label for m in view.marks), *(l.label for l in view.legend)]
                     require(publishable(run, ' '.join(labels)), 'copy protection')
                 spec, records = drawing(view, question)
+            elif isinstance(view, Identity):
+                spec, records = identities(view, run)
             elif isinstance(view, Locations):
                 spec, records = locations(view, run)
             else:
                 spec, records = cards(view, run)
             batch = pages(spec, records, view.after + offset if view.after else None)
-            require(len(items)+len(batch) <= MAX_VIEWS, 'not enough remaining component slots')
+            require(existing+len(items)+len(batch) <= MAX_VIEWS, 'not enough remaining component slots')
             require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch), 'component byte limit')
             items.extend(batch)
             for item in batch:
@@ -732,7 +988,16 @@ def compile_views(run, suffix, question, *, offset=0):
             if isinstance(view, Board) and view.park and 'venue' not in spec:
                 run.event('visual_skipped', reason='park edition unavailable or year mismatch; generic field used')
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, RecursionError, OSError, ImportError) as exc:
-            run.event('visual_skipped', reason=name+': '+rejection(exc))
+            why=rejection(exc)
+            run.event('visual_skipped', reason=name+': '+why)
+            # Private to this composition, never store selectors in events,
+            # the packet or conversation. Unsafe/scope errors aren't formatting.
+            if (failures is not None and isinstance(raw,dict) and raw.get('kind') in
+                    ('players','trend','mix','locations','board','park','identity') and
+                    isinstance(exc,ValidationError) and repairable_shape(raw) and why not in ('invalid coordinates or unknown anchor','invalid occupied',
+                        'invalid label','invalid view','invalid action','invalid type','invalid marks','invalid rows','invalid role')
+                    and len(line.encode())<=6500 and not re.search(r'[<>]|://|www\.',str(raw),re.I)):
+                failures.append({'selector':raw,'reason':why})
     if rest and rest not in ('```',':::'):
         run.event('visual_skipped', reason='selector limit exceeded')
     return {'v':1, 'request':run.id, 'items':items}

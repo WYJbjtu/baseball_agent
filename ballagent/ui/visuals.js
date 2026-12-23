@@ -72,6 +72,23 @@ globalThis.Scorebook=(()=>{
     // A photograph never determines the card's club, population, or period.
     const who=catalog.players.players?.[data.player], codes=context.codes;
     const options=(who?.assets || []).map(id=>catalog.players.assets?.[id]).filter(p=>p && String(data.player)===p.mlbam);
+    if(data.pooledYears){
+      // A pooled measurement has no single affiliation year. Prefer a dated
+      // photo from that period, not the most recent uniform in the library.
+      const dated=options.filter(p=>{
+        const year=Number(p.capture?.slice(0,4));
+        if(!data.pooledYears.includes(year))return false;
+        const known=affiliation({...data,year}).codes;
+        return !p.team || !known.length || known.includes(p.team);
+      });
+      return dated.sort((a,b)=>b.capture.localeCompare(a.capture))[0] || options.find(p=>p.neutral && !p.team) || null;
+    }
+    if(context.identity){
+      // An undated nameplate has no statistical or club scope. Prefer a
+      // neutral portrait, otherwise a dated archive photo with its own credit.
+      return options.find(p=>p.neutral && !p.team) || options.filter(p=>p.capture)
+        .sort((a,b)=>b.capture.localeCompare(a.capture))[0] || null;
+    }
     const distance=p=>p.capture?Math.abs(Number(p.capture.slice(0,4))-data.year):Infinity;
     const nearest=list=>list.sort((a,b)=>distance(a)-distance(b))[0];
     if(codes.length===1){
@@ -84,6 +101,41 @@ globalThis.Scorebook=(()=>{
     return nearest(options.filter(p=>p.neutral && !p.team)) ||
       (!codes.length && new Set(dated.map(p=>p.team)).size===1 && dated[0]) || null;
   }
+  function photoCredit(player,side){
+    const credit=el('span','photo-credit');
+    credit.append(['Photo',player.team || (player.neutral?'neutral':''),player.capture || 'date unknown'].filter(Boolean).join(' · ')+' · ',
+      link(player.credit,player.source),' / ',link(player.license,player.licenseUrl),' (crop)');
+    credit.title=player.title+' · '+player.changes;
+    side.querySelector('img')?.addEventListener('error',()=>credit.remove());
+    return credit;
+  }
+  function identities(data,refs){
+    const group=el('div','identities');
+    for(const [i,d] of data.entries()){
+      const card=el('section','identity-tag'),bio=el('div','bio');
+      requireValue(short(d.name,90) && d.name);
+      if(d.team){
+        const t=club(d.team);
+        requireValue(t && refs[i]==='team:'+t.code && !d.player && t.name===d.name);
+        const code=el('strong','monogram',t.code);
+        code.style.backgroundColor=color(t.color);code.style.borderBottomColor=color(t.accent);
+        card.style.setProperty('--club',color(t.color));card.append(code);
+        bio.append(el('div','kicker','Club'),el('h3','',d.name));
+      }else{
+        requireValue(positive(d.player) && refs[i]==='player:'+d.player);
+        const player=resolvePortrait(d,{identity:true});
+        card.append(portrait(player && {...player,name:d.name}));
+        bio.append(el('div','kicker','Player'),el('h3','',d.name));
+        if(player?.file){
+          const credit=el('div','attribution');credit.append(photoCredit(player,card));bio.append(credit);
+        }
+      }
+      card.append(bio);group.append(card);
+    }
+    return group;
+  }
+  const scopeLabel=filters=>(filters || '').split(' · ').map(k=>
+    k==='hit_into_play'?'Balls in play (incl. HR)':Object.hasOwn(pitchNames,k)?pitchNames[k]:k).join(' · ');
   function metricInfo(key,m){
     if(Object.hasOwn(metrics,key))return [...metrics[key],metrics[key][1]?2:0];
     requireValue(/^m[0-5]$/.test(key) && short(m.label,64) && short(m.unit,12) && Number.isInteger(m.places) && m.places>=0 && m.places<=5);
@@ -100,41 +152,52 @@ globalThis.Scorebook=(()=>{
     if(m.n!=null && key!=='pitch_rows')box.append(el('dd','sample',`n = ${number(m.n)}`));
     return box;
   }
-  function playerCard(data,spec){
-    requireValue(positive(data.player) && positive(data.year) && short(data.name,90) && short(data.role) && short(data.period));
+  function measures(data,spec){
+    const stats=el('dl','measures');
+    const keys=spec.metrics || Object.keys(data.metrics);
+    requireValue(Array.isArray(keys) && keys.length>0 && keys.length<=6);
+    for(const key of keys)stats.append(metric(key,data.metrics[key]));
+    return stats;
+  }
+  function playerCard(data,spec,series){
+    const pooled=data.year===null && !series && Array.isArray(data.pooledYears) && data.pooledYears.length>0 &&
+      data.pooledYears.every((year,i,years)=>positive(year) && (!i || year>years[i-1]));
+    requireValue(positive(data.player) && (positive(data.year) || pooled) && short(data.name,90) && short(data.role) && short(data.period));
     const who=catalog.players.players?.[data.player], wiki=catalog.identities[data.player];
     const name=wiki?.[0] || who?.name || data.name;
     const card=el('section','player'), side=el('div','identity'), bio=el('div','bio');
-    const clubYear=affiliation(data), {codes}=clubYear, team=codes.length===1 && club(codes[0]);
+    const clubYear=pooled?{identity:true,codes:data.team?[data.team]:[],scoped:true}:affiliation(data), {codes}=clubYear, team=codes.length===1 && club(codes[0]);
     const player=resolvePortrait(data,clubYear);
-    if(team)card.style.setProperty('--club',color(team.color));
+    if(team && !series)card.style.setProperty('--club',color(team.color));
     side.append(portrait(player && {...player,name}));
-    const meta=el('div','kicker',data.role);
-    if(codes.length){
+    const meta=el('div','kicker',series?'Player profile':data.role);
+    if(codes.length && !series){
       const teamLink=link(codes.join(' + '),clubYear.url);
       teamLink.title=clubYear.scoped?'Club in this result':`${data.year} affiliation · not a sample filter`;
       meta.append('  /  ',teamLink,clubYear.scoped?' · result':' · season');
     }
     const title=el('h3','',name);
-    if(positive(data.rank))title.prepend(el('span','rank',String(data.rank).padStart(2,'0')+' '));
-    bio.append(meta,title,el('p','scope',[data.year,data.period,data.filters].filter(Boolean).join(' · ')));
+    if(positive(data.rank) && !series)title.prepend(el('span','rank',String(data.rank).padStart(2,'0')+' '));
+    bio.append(meta,title);
+    const years=pooled?`Pooled · ${data.pooledYears.join(', ')}`:data.year;
+    if(!series)bio.append(el('p','scope',[years,data.period,scopeLabel(data.filters)].filter(Boolean).join(' · ')));
     side.append(bio);card.append(side);
-    const stats=el('dl','measures');
-    const keys=spec.metrics || Object.keys(data.metrics);
-    requireValue(Array.isArray(keys) && keys.length>0 && keys.length<=6);
-    for(const key of keys)stats.append(metric(key,data.metrics[key]));
-    card.append(stats);
+    if(series){
+      // Only the portrait is shared. Every period retains its own role,
+      // denominator, units and citation, even for two tables from one year.
+      card.classList.add('player-profile');
+      for(const row of series){
+        requireValue(row.player===data.player && positive(row.year) && ['pitcher','batter'].includes(row.role));
+        const line=el('div','profile-line'), heading=el('div');
+        heading.append(el('div','kicker',[row.year,row.role,row.team,positive(row.rank) && `#${row.rank}`].filter(Boolean).join(' · ')),
+          el('div','scope',[row.period,scopeLabel(row.filters)].filter(Boolean).join(' · ')),el('div','attribution',row.source));
+        line.append(heading,measures(row,spec));card.append(line);
+      }
+    }else card.append(measures(data,spec));
     if(data.note)card.append(el('p','note',data.note));
-    const source=el('div','attribution',data.source || 'Source unavailable');
-    if(player?.file){
-      const credit=el('span','photo-credit');
-      credit.append(`Photo · ${player.team || 'neutral'} · ${player.capture || 'date unknown'} · `,
-        link(player.credit,player.source),' / ',link(player.license,player.licenseUrl),' (crop)');
-      credit.title=player.title+' · '+player.changes;
-      source.append('  ',credit);
-      side.querySelector('img')?.addEventListener('error',()=>credit.remove());
-    }
-    card.append(source);return card;
+    const source=el('div','attribution',series?'':data.source || 'Source unavailable');
+    if(player?.file)source.append('  ',photoCredit(player,side));
+    if(source.hasChildNodes())card.append(source);return card;
   }
   function mix(data){
     const cells=data.breakdown;
@@ -158,7 +221,7 @@ globalThis.Scorebook=(()=>{
     const [label,unit,places]=metricInfo(key,first.metrics[key]),vals=data.map(d=>d.metrics[key].value);
     const hi=Math.max(...vals),lo=Math.min(...vals),delta=hi-lo||1;
     const fig=el('figure','trend');
-    const title=[catalog.identities[first.player]?.[0] || catalog.players.players?.[first.player]?.name || first.name,first.filters,label,unit].filter(Boolean).join(' · ');
+    const title=[catalog.identities[first.player]?.[0] || catalog.players.players?.[first.player]?.name || first.name,first.role,first.team,scopeLabel(first.filters),label,unit].filter(Boolean).join(' · ');
     fig.append(el('figcaption','kicker',title));
     const span=data.at(-1).year-first.year,width=Math.max(390,Math.min(2400,span*85+100));
     const plot=Boards.svg('svg',{viewBox:`0 0 ${width} 174`,role:'img','aria-label':`${title}. `+data.map((d,i)=>`${d.year}: ${vals[i]}`).join(', ')});
@@ -172,7 +235,13 @@ globalThis.Scorebook=(()=>{
       Boards.svg('text',{x,y:148,'text-anchor':'middle'},data[i].year),
       Boards.svg('text',{x,y:168,'text-anchor':'middle','font-size':13},data[i].metrics[key].n==null?'':`n=${number(data[i].metrics[key].n)}`)));
     const viewport=el('div','trend-scroll');viewport.append(plot);
-    fig.append(viewport,el('div','attribution',`${first.period} · ${[...new Set(data.map(d=>d.source))].join(', ')}`));return fig;
+    const sources=new Map();
+    for(const d of data){
+      if(!sources.has(d.source))sources.set(d.source,[]);
+      sources.get(d.source).push(d.year);
+    }
+    const basis=Array.from(sources,([source,years])=>sources.size===1?source:`${years.join(', ')}: ${source}`);
+    fig.append(viewport,el('div','attribution',[first.period,...basis].join(' · ')));return fig;
   }
   function axes(art,heat,personal){
     // Label the reference box, not the outer edges of the density window.
@@ -288,12 +357,17 @@ globalThis.Scorebook=(()=>{
       if(spec.kind==='park')return profile(spec);
       requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=10);
       const data=spec.refs.map(ref=>{requireValue(typeof ref==='string' && Object.hasOwn(artifacts,ref));return artifacts[ref];});
+      if(spec.kind==='identity')return identities(data,spec.refs);
       if(spec.kind==='locations')return locations(data,spec);
       if(spec.kind==='mix')return mix(data[0]);
       if(spec.kind==='trend')return trend(data,spec.metric);
       requireValue(spec.kind==='players');
-      const group=el('div',spec.compact?'lineup compact':'lineup');
-      for(const row of data)group.append(playerCard(row,spec));return group;
+      const group=el('div',spec.compact && !spec.profile?'lineup compact':'lineup');
+      if(spec.profile){
+        const latest=data.reduce((a,b)=>a.year>b.year?a:b);
+        group.append(playerCard(latest,spec,data));
+      }else for(const row of data)group.append(playerCard(row,spec));
+      return group;
     }catch{return el('small','unavailable','Visual unavailable · check the underlying data.');}
   }
   async function attach(card,observations){
@@ -346,9 +420,9 @@ globalThis.Scorebook=(()=>{
           const slot=el('div','native');anchor.after(slot);slots.set(anchor,slot);
         }
         slots.get(anchor).append(view);
-        const refs=['players','locations'].includes(spec.kind)?spec.refs:null;
+        const refs=['identity','players','locations'].includes(spec.kind)?spec.refs:null;
         card.onVisual?.(kind,refs?.length??1,null,refs,index);
-        if(spec.kind==='players')portraits(card,view);
+        if(['identity','players'].includes(spec.kind))portraits(card,view);
       }catch{card.onVisual?.(kind,0,'invalid binding or placement');}
     }
   }

@@ -1,7 +1,7 @@
 """Build the native assessment and appendix independently of Composer's interpretation."""
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
-from .assessment import check_local_identities, citation_targets, defective_refs, review_notes
+from .assessment import check_local_identities, citation_targets, defective_refs, review_notes, table_dispositions
 from .domain import CitedSubject, EVENTS, MEASURES, Missing, Observation, Result, Scope, Verdict, mentioned, normal
 from .runtime import Run
 from .stores import MemoryService
@@ -231,7 +231,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                     run.event('time_revision',requirement=label,prior=sorted(req.temporal),basis=basis)
                     req.temporal.clear()
             run.task.add(part,'judge',temporal=basis)
-    temporal_rejections=set();withheld={};scope_problems={}
+    temporal_rejections=set();withheld={};scope_problems={};rejected_tables=set()
     eligible={i for i,p in enumerate(passages) if p.knowledge and kr.ready(run) and kr.source_allowed(run,p) and
               (run.knowledge_local or p.knowledge['source'] in kr.sources(run)) and kr.literal_scope(question,p.knowledge,request_wide=True) and kr.intact(p.native())}
     allowed_local=set()
@@ -280,6 +280,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         findings[part]=[r for r in ptrs if admissible(r)]
         if run.product_meter and len(findings[part])!=len(ptrs):
             rejected=set(ptrs)-set(findings[part])
+            rejected_tables.update(rejected & run.tables.keys())
             scope_problems[part]=next((withheld[r] for r in rejected if r in withheld),'reference outside permitted source, identity or time scope')
     problems=defects | scope_problems | check_local_identities(findings,passages)
     source_targets=citation_targets(verdict,labels,run.task)
@@ -495,7 +496,10 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             problems.setdefault(part,'only part of the requested outcome established')
     run.task.evaluate(findings,measured_refs,{f'p{i}' for i in disputed},incomplete,context_only,accepted_refs-measured_refs,problems,source_targets,
                       notes=notes,repair=getattr(verdict,'repair',None),contextual=contextual)
-    if run.product_meter:run.task.assessments[-1]['tables_seen']=len(run.tables)
+    if run.product_meter:
+        reviewed=run.task.assessments[-1]
+        reviewed['tables_seen']=len(run.tables)
+        if run.tables:reviewed['table_use']=table_dispositions(run,rejected=rejected_tables)
     gaps=run.task.gaps
     report_gaps=[g for g in gaps if g in findings and not accepted_refs.intersection(findings[g]) and not (measured_refs and g==question)]
     if run.inspect_research:
@@ -505,7 +509,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                 if ref not in withheld:
                     withheld[ref]='not selected by Judge' if ref not in refs else 'source or dependency check failed'
     run.event('assessment', accepted=indices, tables=tables, cited=cited, disputed=disputed, held_dependent=held,
-              **({'withheld':withheld} if run.inspect_research else {}),
+              **({'withheld':withheld,'table_use':run.task.assessments[-1].get('table_use',{})} if run.inspect_research else {}),
               verified_pick=bool(selection and focus is not None), invalid_comparison=verdict.difference is None, gaps=[run.task.offset(q) for q in gaps])
     lines = [render(results[i]) for i in indices]
     basis_lines=[j for j,i in enumerate(indices) if isinstance(results[i],Observation)]

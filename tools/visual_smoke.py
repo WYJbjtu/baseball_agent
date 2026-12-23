@@ -193,6 +193,25 @@ def smoke(browser, out, cancelled, prior):
         !pick(453286,2021) && pick(453286,2021,'WSH')?.team==='WSH' && !pick(453286,2021,'LAD') &&
         pick(605141,2019)?.team==='BOS' && !pick(999999,2023) && !pick(605483,2022);
     }''')
+    # Editorial identity, measured seasonal profile and pooled card are
+    # distinct display contracts. These are synthetic renderer fixtures.
+    assert page.evaluate('''()=>{
+      const player=660271, name='Shohei Ohtani';
+      const identity=Scorebook.render({v:1,kind:'identity',refs:['player:660271','team:LAD']},
+        {'player:660271':{player,name},'team:LAD':{team:'LAD',name:'Los Angeles Dodgers'}});
+      const fixture={player,name,year:2021,role:'pitcher',period:'Regular season',source:'fixture',
+        metrics:{m0:{label:'Example',unit:'mph',places:1,value:90,n:70}}};
+      const profile=Scorebook.render({v:1,kind:'players',refs:['a','b'],profile:true},
+        {a:fixture,b:{...fixture,year:2022}});
+      const pooled=Scorebook.render({v:1,kind:'players',refs:['a']},
+        {a:{...fixture,year:null,pooledYears:[2021,2022,2023]}});
+      return identity.querySelectorAll('.identity-tag').length===2 && !identity.querySelector('.measure') &&
+        identity.querySelector('.monogram')?.textContent==='LAD' && !!identity.querySelector('.photo-credit a') &&
+        profile.querySelectorAll('.portrait').length===1 && profile.querySelectorAll('.profile-line .sample').length===2 &&
+        pooled.textContent.includes('Pooled · 2021, 2022, 2023') && !pooled.textContent.includes('LAD') &&
+        !!pooled.querySelector('.photo-credit a');
+    }''')
+    print('Identity, seasonal profile, scoped portrait and pooled sample passed')
     # Exercise missing derivatives, malicious labels and rejection of ungrounded motion.
     assert page.evaluate('''()=>{
       const s={v:1,kind:'board',mode:'illustrative',view:'zone',title:'<script>',marks:[{type:'label',at:[0,0],ink:'navy',label:'<img src=x>'}]};

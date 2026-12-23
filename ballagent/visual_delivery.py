@@ -21,14 +21,14 @@ class VisualMember(Strict):
 
 
 class VisualNeed(Strict):
-    kind: Literal['players', 'trend', 'mix', 'locations', 'heat', 'density', 'scatter',
+    kind: Literal['identity', 'players', 'trend', 'mix', 'locations', 'heat', 'density', 'scatter',
                   'park', 'field', 'zone', 'board', 'chart', 'python']
     quote: str = Field(min_length=1, max_length=2400)
     count: int = Field(default=1, ge=1, le=2048)
     members: list[VisualMember] = Field(default_factory=list, max_length=60)
 
 
-INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote from this question. Do not infer a required visual from a comparison, example, suggestion or delegated choice. players = cards, trend = season line, mix = repertoire, locations = measured plate distribution (prefer heat, density or scatter if specified), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. Use subject only for a literal player name, ID or venue in this question or a continued earlier user request. Include only user-specified scope: exact numeric year, role, game_type (R regular), pitch_type code, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
+INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote from this question. Do not infer a required visual from a comparison, example, suggestion or delegated choice. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line, mix = repertoire, locations = measured plate distribution (prefer heat, density or scatter if specified), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For multiple trends, prefer a separate entry per series, count 1 with its own subject, role and years. Use subject only for a literal player name, ID, club or venue in this question or a continued earlier user request. Include only user-specified scope: exact numeric year, role, game_type (R regular), pitch_type code, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
 
 
 def record(run, question, needs, *, prior=(), continuing=False):
@@ -89,7 +89,13 @@ def _units(run, *, scoped=False):
         for index, item in enumerate(plan['items']):
             spec = item['spec']
             name = component(spec)
-            separate = spec['kind'] in ('players', 'locations')
+            separate = spec['kind'] in ('identity', 'players', 'locations')
+            if name == 'trend':
+                # Repeating a chart at a second anchor isn't a second series.
+                series = tuple((k, r.get('metrics', {}).get('m0', {}).get('column')) for k, r in item['records'].items())
+                if (name, series) in seen:
+                    continue
+                seen.add((name, series))
             for ref in spec['refs'] if separate else [None]:
                 if ref is not None:
                     if (name, ref) in seen:
@@ -156,8 +162,18 @@ def _coverage(run):
         members = need.get('members', [])
         # A single common scope applies across a requested quantity. Trend
         # points must occur together, not on unrelated charts.
-        groups = [members] if need['kind'] == 'trend' or len(members) <= 1 else [[m] for m in members]
-        repeat = len(groups) == 1 and not any('subject' in m for m in members)
+        trend = need['kind'] == 'trend'
+        groups = [members] if trend or len(members) <= 1 else [[m] for m in members]
+        if trend and need['count'] > 1:
+            # One request may enumerate all points for two distinct roles or
+            # subjects. Never spread one series' required years across charts.
+            by_series = {}
+            for member in members:
+                key = tuple(sorted((k,v) for k,v in member.items() if k != 'year'))
+                by_series.setdefault(key, []).append(member)
+            if len(by_series) == need['count']:
+                groups = list(by_series.values())
+        repeat = len(groups) == 1 and (trend or not any('subject' in m for m in members))
         for j in range(max(len(groups), min(need['count'], len(units)))):
             group = groups[0] if repeat else groups[j] if j < len(groups) else []
             kinds = FAMILIES.get(need['kind'], (need['kind'],))
@@ -212,6 +228,7 @@ def report(run):
     reviewed, offered, admitted = [], [], []
     catalog = False
     acquired = []
+    normalized = attempted = repaired = 0
     for e in run.events:
         event = e['event']
         if event == 'analysis_result':
@@ -229,6 +246,12 @@ def report(run):
             admitted = e.get('tables', [])
         elif event == 'native_delivery' and e.get('provisional'):
             rejected.append('review incomplete; provisional tables not drawable')
+        elif event == 'visual_normalized':
+            normalized += 1
+        elif event == 'visual_repair':
+            attempted += e['attempted']
+        elif event == 'visual_repaired':
+            repaired += 1
         elif event == 'visual_selection':
             selected.append(e['selection'])
         elif event == 'visual_compiled':
@@ -242,4 +265,5 @@ def report(run):
     return dict(requested=required, accepts=accepts, available=available, catalog=catalog,
                 acquired=acquired, judge=reviewed, admitted=admitted,
                 composer=offered, selected=selected, compiled=compiled, rejected=rejected,
+                normalized=normalized, repair_attempted=attempted, repaired=repaired,
                 delivered=sent, missing=deficit, matched_items=matched)

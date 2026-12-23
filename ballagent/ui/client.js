@@ -207,7 +207,9 @@ function visualInspector(card,receipt,disposition){
   }
   line(receipt.catalog?'Available':'Available (catalog not sent)',receipt.available.join(' · '));
   line('Composer',receipt.selected.join(' · '));line('Compiled',receipt.compiled.join(', '));
+  if(receipt.normalized)line('Normalized selections',String(receipt.normalized));
   if(receipt.rejected.length)line('Rejected',receipt.rejected.join(' · '));
+  if(receipt.repair_attempted)line('Repaired selections',`${receipt.repaired} of ${receipt.repair_attempted}`);
   line('Terminal',counts(receipt.delivered));
   const rendered=new Map(),issues=new Map(),browser=line('Browser','pending'),failure=document.createElement('small');
   box.append(failure);

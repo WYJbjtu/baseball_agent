@@ -106,7 +106,7 @@ def invocation(config, role, run, data):
         direct={'thinking':{'type':'disabled'}}
         if config.model=='deepseek-flash' and (role=='judge' or data.get('analysis_tables')):
             direct['temperature']=0.2
-        if data.get('format_errors') or run.finishing():return direct
+        if data.get('format_errors') or data.get('failed_selections') or run.finishing():return direct
         if role=='judge':
             tables=data.get('analysis_tables',[])
             if (data.get('inspection_complete') or data.get('visual_refs') or tables and data.get('passages')
@@ -114,7 +114,11 @@ def invocation(config, role, run, data):
                     or data.get('pick') or len(data.get('passages',[]))>1):return params
             return direct
         if data.get('conflicts_not_findings') or len(data.get('visual_refs',[]))>1:return params
-        if data.get('visual_refs') or data.get('inspection_complete'):
+        # Mapping several scopes into an article or a requested diagram needs
+        # a consistency check even when no sandbox raster was attached.
+        objectives=data.get('reading_not_evidence',{}).get('objectives') or ()
+        if (data.get('visual_refs') or data.get('inspection_complete') or data.get('requested_graphics')
+                or len(objectives)>1 or data.get('scope_caveats_not_evidence')):
             return {**params,'reasoning_effort':'low'}
         return direct
     return params

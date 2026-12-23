@@ -14,6 +14,7 @@ import threading
 
 from . import archive, pg
 from .runtime import Stop
+from .sql_lineage import MEASURES, display_bindings, variants
 
 FIELDS = json.loads((Path(__file__).with_name('knowledge_assets')/'fields.json').read_bytes())
 # Optional analytical dimensions. Only the intersection with the verified
@@ -26,6 +27,8 @@ CLUB_FIELDS = {
     'is_starter':'source starter indicator; check categories before use',
 }
 COLUMNS = tuple(dict.fromkeys([*FIELDS, 'sz_top','sz_bot','zone','balls','strikes','description','inning','game_type',*CLUB_FIELDS]))
+FILTER_FIELDS = {'game_type','pitch_type','stand','p_throws','pitching_team','batting_team','balls','strikes','inning','game_date','description'}
+DIMENSIONS = {'pitch_type','game_type','pitcher','batter','player_name','player_id','game_pk','game_date','inning','p_throws','stand','zone','balls','strikes','events','description'} | (set(CLUB_FIELDS)-{'at_bat_number','pitch_number'})
 ID = re.compile(r'[a-zA-Z_][a-zA-Z_0-9]{0,62}\Z', re.ASCII)
 MAX_ROWS = 2048
 SAFE_NODES = set('''Select From Where With CTE Table TableAlias Subquery Join Group Having Order Ordered Limit Offset
@@ -138,14 +141,12 @@ def private_result(tree,inputs):
     """Track unaggregated pitch views through transparent, in-statement projections.
 
     A filter-only CTE is not an exported extract. Each consumer must still aggregate
-    on permitted dimensions. Renamed, transformed and externally registered raw
-    inputs stay private; an aggregate elsewhere in the statement is not a waiver.
+    on permitted dimensions. A registered extract needs a separate aggregate
+    release proof; an aggregate elsewhere in a statement is not a waiver.
     """
     from sqlglot import exp
     from sqlglot.optimizer.scope import Scope,traverse_scope
-    if any(t.get('local_only') for t in inputs.values()):return True
-    dimensions={'pitch_type','game_type','pitcher','batter','player_name','player_id','game_pk','game_date','inning','p_throws','stand','zone','balls','strikes','events','description'}
-    dimensions.update(set(CLUB_FIELDS)-{'at_bat_number','pitch_number'})
+    if any(t.get('local_only') for t in inputs.values()):return not aggregate_release(tree,inputs)
     filtered={};consumed=set()
     renamed=any(alias.columns for alias in tree.find_all(exp.TableAlias))
     def calendar_key(e):
@@ -196,7 +197,7 @@ def private_result(tree,inputs):
                 # Never let a relabelled measurement masquerade as a dimension.
                 term=aliases[term.name]
             for col in term.find_all(exp.Column):
-                if col.name in dimensions or col.table in safe:continue
+                if col.name in DIMENSIONS or col.table in safe:continue
                 owner=sources.get(col.table) if col.table else next(iter(sources.values())) if len(sources)==1 else None
                 if not isinstance(owner,Scope) or col.name not in filtered.get(owner,()):return True
     return bool(filtered.keys()-consumed)
@@ -215,14 +216,18 @@ def method_notes(tree):
     from sqlglot import exp
     fields={n.name.lower() for n in tree.find_all(exp.Column)}
     notes=[]
+    if tree.find(exp.Limit,exp.Offset):
+        notes.append('LIMIT/OFFSET in the method. A complete preview covers only returned rows, not all qualifiers. Check selection, sort and ties; report population size only from a separate pre-limit count.')
     if 'launch_speed' in fields and not any(
             isinstance(term,exp.EQ) and isinstance(term.this,exp.Column) and term.this.name.lower()=='description'
             and term.expression==exp.Literal.string('hit_into_play') for term in where_terms(tree)):
         notes.append("launch_speed includes fouls. Check for description='hit_into_play' on fair contact, including within CTEs or conditional aggregates. Hard-hit numerator and denominator need the same measured-EV population.")
     if 'estimated_ba_using_speedangle' in fields:
         notes.append('Only contacts with an estimate can be compared: restrict actual hits and expected hits to identical eligible rows; SUM(probability) is a count, AVG(probability) a rate.')
-    if 'events' in fields and tree.find(exp.Count):
+    if 'events' in fields and tree.find(exp.Count,exp.Sum):
         notes.append('Pitch rows are not PA. Exclude truncated_pa from completed PA; AB, PA and tracked contact differ.')
+        if any(isinstance(e.this,exp.Column) and e.this.name.lower()=='events' for e in tree.find_all(exp.In)):
+            notes.append('Event lists select a subset. An enumerated list can omit terminal events such as catcher_interf. Do not call a selected-event count all PA or use it for K%, BB% or BF without verifying coverage. Keep independently valid measures.')
     if 'description' in fields and tree.find(exp.Div):
         notes.append('Check event-rate denominators against the actual expression, not aliases. Whiff% is misses per swing; misses per pitch measure swinging-strike rate. Name any event exclusions.')
     if fields & {'inning','game_pk'} and fields & {'pitcher','player_name','batter'}:
@@ -270,88 +275,65 @@ def ratio_columns(tree):
     return pairs
 
 
-def display_bindings(tree):
-    """Trace simple column projections, *not* inferred aliases or populations.
+def aggregate_input(tree, inputs):
+    """Only direct projections of native fields can become aggregate inputs.
 
-    In particular, COUNT(*) cannot certify the measured n for AVG(x) unless
-    the very same aggregation excludes null x. Keep the value even if its n
-    cannot be established. Forward computed ranks, never synthesize row order.
+    No derived values (not even renamed fields), external tables, limiting,
+    windows, arbitrary joins or Python. Keep enough scope to assess the result
+    without exporting the private query, a row or an alias from that query.
     """
     from sqlglot import exp
-    from sqlglot.optimizer.scope import traverse_scope
-    scopes = {}
-    measures = {'release_speed':('pitch speed','mph'), 'release_spin_rate':('spin','rpm'),
-                'launch_speed':('exit speed','mph'), 'hit_distance_sc':('hit distance','ft'),
-                'plate_x':('plate x','ft'), 'plate_z':('plate z','ft'), 'launch_angle':('launch angle','°')}
-    meta = {}
-    physical = False
-    for scope in traverse_scope(tree):
-        select = scope.expression
-        meta = scopes[scope] = {}
-        if not isinstance(select, exp.Select) or scope.outer_columns or len(scope.selected_sources) != 1:
-            continue
-        source = next(iter(scope.selected_sources.values()))[1]
-        previous = scopes.get(source, {})
-        physical = isinstance(source, exp.Table) and source.name == 'pitches' and not any(
-            a.columns for a in select.find_all(exp.TableAlias))
-        nonnull = set()
-        for term in where_terms(select):
-            test = term.this if isinstance(term, exp.Not) else term
-            if (isinstance(test, exp.Is) and bool(test.args.get('negate')) != isinstance(term, exp.Not)
-                    and isinstance(test.expression, exp.Null) and isinstance(test.this, exp.Column)):
-                nonnull.add(test.this.name)
-        for field in select.expressions:
-            name, value = field.alias_or_name, field.unalias()
-            if isinstance(value, exp.Window) and isinstance(value.this, (exp.Rank, exp.DenseRank)):
-                meta[name] = ('rank',)
-            elif isinstance(value, exp.Column) and value.name in previous:
-                info = previous[value.name]
-                # A projection can rename a mean, but batter AS pitcher (or
-                # inning AS year) cannot change the role of a dimension.
-                if info[0] != 'dimension' or value.name == name:
-                    meta[name] = info
-            elif isinstance(value, exp.Star) and not any(value.args.values()):
-                meta.update(previous)
-            elif physical and isinstance(value, exp.Column) and value.name == name:
-                meta[name] = ('dimension',)
-            elif physical and name in ('year', 'season'):
-                key = value.this if isinstance(value, exp.Cast) else value
-                arg = (key.this if isinstance(key, exp.Year) else key.expression if isinstance(key, exp.Extract)
-                       and key.this.name.upper() == 'YEAR' else None)
-                if isinstance(arg, exp.Column) and arg.name == 'game_date':
-                    meta[name] = ('dimension',)
-            elif isinstance(value, (exp.Avg, exp.Min, exp.Max)) and isinstance(value.this, exp.Column):
-                meta[name] = ('measurement', scope, value.this.name, value.this.name in nonnull, physical, value.key)
-            elif isinstance(value, exp.Count) and isinstance(value.this, (exp.Column, exp.Star)):
-                meta[name] = ('count', scope, value.this.name, physical)
-            elif value.find(exp.AggFunc) and not value.find(exp.Subquery):
-                meta[name] = ('derived',)
-    out = {'dimensions': [], 'aggregate_columns': []}
-    for name, info in meta.items():
-        if info[0] == 'dimension':
-            out['dimensions'].append(name)
-        elif info[0] == 'count':
-            out['aggregate_columns'].append(name)
-            out.setdefault('count_columns', []).append(name)
-            if info[3]:
-                out.setdefault('pitch_samples', []).append(name)
-                if info[2] == '*' and len(scopes) == 1:
-                    out.setdefault('pitch_counts', []).append(name)
-        elif info[0] == 'rank':
-            out.setdefault('rank_columns', []).append(name)
-        elif info[0] == 'derived':
-            out['aggregate_columns'].append(name)
-        elif info[0] == 'measurement':
-            out['aggregate_columns'].append(name)
-            _, owner, column, required, direct, op = info
-            if direct and column in measures:
-                title, unit = measures[column]
-                out.setdefault('units', {})[name] = unit
-                out.setdefault('measure_labels', {})[name] = ('mean' if op == 'avg' else op) + ' ' + title
-            counts = [k for k, v in meta.items() if v == ('count', owner, column, direct)
-                      or required and v == ('count', owner, '*', direct)]
-            out.setdefault('samples', {})[name] = counts
-    return out
+    if (inputs or not isinstance(tree,exp.Select) or len(list(tree.find_all(exp.Table)))!=1
+            or tree.find(exp.Table).name!='pitches' or any(a.columns for a in tree.find_all(exp.TableAlias))
+            or any(k not in ('expressions','from_','where','distinct','order') and v for k,v in tree.args.items())
+            or tree.find(exp.Subquery,exp.Window,exp.AggFunc) or tree.args.get('distinct') and tree.args['distinct'].args.get('on')):
+        return {}
+    if not all(isinstance(e,exp.Column) and e.name in COLUMNS for e in tree.expressions):return {}
+    fields=[e.name for e in tree.expressions]
+    if not all(isinstance(t,exp.EQ) and isinstance(t.this,exp.Column) and isinstance(t.expression,exp.Literal)
+               and t.this.name in FILTER_FIELDS | {'pitcher','batter'}
+               and (t.expression.is_int or t.expression.is_string) and (t.this.name not in ('pitcher','batter') or t.expression.is_int)
+               for t in where_terms(tree)):return {}
+    return {'aggregate_input':fields,'input_grain':'distinct keys' if tree.args.get('distinct') else 'pitch'}
+
+
+def aggregate_release(tree, inputs):
+    """One checked aggregate over an attested native extract, never general SQL declassification."""
+    from sqlglot import exp
+    if (len(inputs)!=1 or not isinstance(tree,exp.Select) or len(list(tree.find_all(exp.Table)))!=1
+            or tree.find(exp.Table).name not in inputs or any(a.columns for a in tree.find_all(exp.TableAlias))
+            or any(k not in ('expressions','from_','group','order') and v for k,v in tree.args.items())
+            or tree.find(exp.Subquery,exp.Window)):return False
+    tab=next(iter(inputs.values()));v=tab.get('version',{})
+    if (tab.get('source') not in ('parquet','postgres') or tab.get('inputs') or not v.get('aggregate_input')
+            or v['aggregate_input']!=tab['columns'] or v.get('input_grain') not in ('pitch','distinct keys')):return False
+    # The engine may disambiguate duplicate aliases. They must never change
+    # which non-null count controls release of a measured mean.
+    names=[field.alias_or_name.casefold() for field in tree.expressions]
+    if len(set(names))!=len(names):return False
+    if order:=tree.args.get('order'):
+        for item in order.expressions:
+            term=item.this
+            if term.is_int and 0<int(term.this)<=len(names):continue
+            if not isinstance(term,exp.Column) or term.name.casefold() not in names:return False
+    group=tree.args.get('group')
+    if group and any(k!='expressions' and x for k,x in group.args.items()):return False
+    keys=set()
+    for e in group.expressions if group else []:
+        if e.is_int and 0<int(e.this)<=len(tree.expressions):e=tree.expressions[int(e.this)-1]
+        if not isinstance(e,exp.Column) or e.name not in DIMENSIONS or e.name not in tab['columns']:return False
+        keys.add(e.name)
+    means=set();counts=set()
+    for field in tree.expressions:
+        if isinstance(field,exp.Column) and field.name in keys:continue
+        value=field.unalias()
+        if isinstance(value,exp.Count) and isinstance(value.this,(exp.Star,exp.Column)) and not value.expressions:
+            counts.add(value.this.name)
+        elif (isinstance(value,exp.Avg) and isinstance(value.this,exp.Column) and value.this.name in MEASURES
+              and v['input_grain']=='pitch' and field.alias):means.add(value.this.name)
+        else:return False
+        if field.alias in tab['columns']:return False
+    return bool(counts) and means<=counts
 
 
 def plain_aggregate(tree):
@@ -409,30 +391,44 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     known_ids.update(int(s) for s in re.findall(r'(?<!\d)\d{5,9}(?!\d)',work.question))
     if run.established_subject:
         name,i=run.established_subject;known_ids.add(run.passages[i].identity(name))
-    scope_info=display_bindings(tree) if source!='artifacts' else {}
-    if source!='artifacts':
-        if notes:=method_notes(tree):scope_info['population_checks']=notes
-        if pairs:=ratio_columns(tree):scope_info['ratio_columns']=pairs
-        if not spatial_meta and not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
-    # Carry a prepared directory identity only for an unambiguous, single-relation
-    # positive filter. Don't infer the subject of joins, ORs, subqueries or awards.
-    if (isinstance(tree,exp.Select) and len(list(tree.find_all(exp.Select)))==1
-            and len(list(tree.find_all(exp.Table)))==1 and tree.find(exp.Table).name=='pitches'
-            and not tree.args.get('joins') and not tree.args.get('with_')
-            and not any(alias.columns for alias in tree.find_all(exp.TableAlias))):
-        for term in where_terms(tree):
+    def bind(select):
+        scope_info=display_bindings(select)
+        def add_subject(info,role,pid):
+            names={v['name'] for group in run.entity_candidates.values() for v in group if v['mlbam']==pid} or {k for k,v in work.prior_ids.items() if v==pid}
+            if len(names)==1:info.setdefault('subjects',[]).append({'role':role,'name':next(iter(names)),'mlbam':pid})
+            elif pid in known_ids and pid>0:
+                # A supplied ID can label a card, not establish a future turn's named subject.
+                info.setdefault('display_ids',{})[role]=pid
+        # A prepared identity requires a single-relation positive filter.
+        if (not isinstance(select,exp.Select) or len(list(select.find_all(exp.Select)))!=1
+                or len(list(select.find_all(exp.Table)))!=1 or select.find(exp.Table).name!='pitches'
+                or select.args.get('joins') or select.args.get('with_')
+                or any(alias.columns for alias in select.find_all(exp.TableAlias))):return scope_info
+        for term in where_terms(select):
             if (isinstance(term,exp.EQ) and isinstance(term.this,exp.Column) and isinstance(term.expression,exp.Literal)
-                    and term.this.name in ('game_type','pitch_type','stand','p_throws','pitching_team','batting_team','balls','strikes','inning','game_date')):
+                    and term.this.name in FILTER_FIELDS):
                 value=term.expression
                 if value.is_int or value.is_string:
                     scope_info.setdefault('filters',{})[term.this.name]=int(value.this) if value.is_int else value.this
             if isinstance(term,exp.EQ) and isinstance(term.this,exp.Column) and term.this.name in ('pitcher','batter') and term.expression.is_int:
-                pid=int(term.expression.this);names={v['name'] for group in run.entity_candidates.values() for v in group if v['mlbam']==pid} or {k for k,v in work.prior_ids.items() if v==pid}
-                if len(names)==1:scope_info.setdefault('subjects',[]).append({'role':term.this.name,'name':next(iter(names)),'mlbam':pid})
-                elif pid in known_ids and pid > 0:
-                    # An explicit scoped ID can label a card, but is not a
-                    # resolved identity for the next conversational turn.
-                    scope_info.setdefault('display_ids',{})[term.this.name]=pid
+                add_subject(scope_info,term.this.name,int(term.expression.this))
+        for role,info in scope_info.get('role_bindings',{}).items():
+            pid=info.pop('display_ids')[role]
+            add_subject(info,role,pid)
+            # A conditional pitcher's sample can still be restricted to a
+            # specific batter (and conversely). Keep the matchup on the card.
+            for subject in scope_info.get('subjects',[]):
+                if subject['role']!=role:info.setdefault('subjects',[]).append(subject)
+            for other,bound in scope_info.get('display_ids',{}).items():
+                if other!=role:info.setdefault('display_ids',{})[other]=bound
+            info['filters']={**scope_info.get('filters',{}),**info['filters']}
+        return scope_info
+    scope_info={}
+    if source!='artifacts':
+        scope_info=variants(tree,bind) or bind(tree)
+        if notes:=method_notes(tree):scope_info['population_checks']=notes
+        if pairs:=ratio_columns(tree):scope_info['ratio_columns']=pairs
+        if not spatial_meta and not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
     for n in tree.walk():
         if isinstance(n,(exp.EQ,exp.In,exp.Like,exp.ILike)) and isinstance(n.this,exp.Column) and n.this.name.lower()=='player_name' and any(isinstance(v,exp.Literal) for v in [n.expression,*n.expressions]):
             raise ToolError('resolve_entity first, then filter on the stable pitcher or batter MLBAM ID; player_name is only a label')
@@ -444,7 +440,16 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     # Native pitch extracts stay worker-local. Only a grouped projection of
     # private inputs can be a processor-facing result. SQL still has full use
     # of intermediate records for joins, CTEs and downstream local work.
+    private_input=any(t.get('local_only') for t in inputs.values())
     local=private_result(tree,inputs)
+    if source!='artifacts' and local:
+        scope_info.update(aggregate_input(tree,inputs))
+    if source=='artifacts' and private_input and not local:
+        tab=next(iter(inputs.values()));parent=tab['version']
+        scope_info=display_bindings(tree,extract=parent)
+        for k in ('subjects','display_ids','filters','input_grain','population_checks'):
+            if k in parent:scope_info[k]=parent[k]
+        scope_info['aggregate_source']={'source':tab['source'],'years':tab['years'],'fields':parent['aggregate_input']}
     cols=schema(source,years,work) if source!='artifacts' else {}
     required=set()
     if spatial_meta:
@@ -508,6 +513,19 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         except duckdb.Error as exc:
             # Binder labels help repair schema errors. Conversion/data errors may
             # contain a private cell or local path; return only their class.
-            msg=str(exc).splitlines()[0][:210] if isinstance(exc,duckdb.BinderException) and not local else type(exc).__name__
+            msg=str(exc).splitlines()[0][:210] if isinstance(exc,duckdb.BinderException) and not local and not private_input else type(exc).__name__
             raise ToolError('DuckDB: '+msg) from None
+    if private_input and not local:
+        # A group of one would copy its dimension values without reducing
+        # any rows. Require an actual count witnessing aggregation, and never
+        # let a singleton average expose the sole non-null measurement.
+        counts=[i for i,e in enumerate(tree.expressions) if isinstance(e.unalias(),exp.Count)]
+        if tree.args.get('group') and any(max(row[i] for i in counts)<2 for row in out['rows']):local=True
+        # Recheck each actual AVG by projection position. Display metadata is
+        # optional and must never be part of the private-data release proof.
+        for field in tree.expressions:
+            mean=field.unalias()
+            if not isinstance(mean,exp.Avg):continue
+            witness=next((i for i in counts if tree.expressions[i].unalias().this.name==mean.this.name),None)
+            if witness is None or any(row[witness]==1 for row in out['rows']):local=True
     return out|{'local_only':local},command,{**scope_info,'years':years,'inventory_ref':(run.source_catalog or {}).get('archive',{}).get('inventory_ref')}

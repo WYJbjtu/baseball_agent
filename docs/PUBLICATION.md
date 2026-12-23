@@ -16,6 +16,10 @@ The follow-up starts from public `5f94ba651ad97c245bac3321321b6c9e393d0303`. New
 
 The next reviewed update starts at public `37ceb63614d307de5834e1d1c8bc2ca5976cce74`. New shareable paths are `ballagent/semantic.py`, `tests/test_semantic.py`, `tests/test_partial_synthesis.py`, `tests/test_visual_scope.py` and the [engineering report](engineering/SEMANTIC_INTERPRETER.md). The remainder are changes to existing public code, synthetic tests, setup examples and documentation. The report summarizes observations and aggregate estimates; private comparisons, actual conversations, provider responses, runner scripts, diagnostics and operational records are not export inputs. The development revision belongs in the public commit trailer only.
 
+## Investigation completion and editorial delivery
+
+This reviewed update starts at public `2947a22dbfbc1cef46a087ced97ff196284557a4`. New shareable paths: `ballagent/identity.py`, `ballagent/sql_lineage.py`, `tests/test_identity.py`, `tests/test_investigation_completion.py`, `tests/test_player_profiles.py`, `tests/test_workbench_lineage.py` and the [investigation review](engineering/INVESTIGATION_COMPLETION.md). Other changes are to existing public runtime, browser, offline smoke-test and documentation files. No new packaged data or media. The reviewed report contains public baseball examples and aggregate verification observations, not request text, saved responses, traces, screenshots, methods from live sessions or account records. Export the reviewed changes only; the development revision is a trailer, not a Git ancestor.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

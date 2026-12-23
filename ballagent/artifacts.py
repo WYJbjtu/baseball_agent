@@ -8,6 +8,7 @@ import struct
 import statistics
 
 from .sql_tools import ToolError
+from .sql_lineage import id_columns
 
 
 def size(value):
@@ -108,8 +109,11 @@ def figure(tab):
     return {'format':'png','width':width,'height':height,'sha256':sha256(raw).hexdigest()}
 
 
-def profile(columns, rows, *, distribution=False, budget=4000):
+def profile(columns, rows, *, distribution=False, budget=4000, tab=None):
     """Compute before paging. Extremum row indices are relative to this result, not a source census."""
+    # Mixed branches can share an output name (and even mph) without sharing
+    # a quantity. An overall extremum or average would have no defined meaning.
+    if tab and heterogeneous(tab):return {}
     summary = {}
     for i, name in enumerate(columns):
         pairs = [(v, j) for j, row in enumerate(rows) if (v := row[i]) is not None]
@@ -157,10 +161,20 @@ def structured_sample(columns, row, budget, offset):
     return sample
 
 
+def heterogeneous(tab):
+    v=tab.get('version',{})
+    return bool(v.get('variants') or v.get('binding_warning'))
+
+
 def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=(), where=None, summarize=False,nested_offset=0):
+    version=tab.get('version',{})
     if tab.get('local_only'):
-        return {'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
-                'access':'local-only intermediate; aggregate directly on pitches before returning data'}
+        private={'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
+                 'access':'local-only intermediate; aggregate directly on pitches before returning data'}
+        if fields:=version.get('aggregate_input'):
+            private.update(aggregate_input=fields,input_grain=version['input_grain'],
+                           access='local only; can use source=artifacts for dimension groups, counts and paired measured means')
+        return private
     fields = tab['columns']
     where = where or {}
     columns = list(columns or fields)
@@ -190,13 +204,19 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
             out['structured_sample']=structured_sample(columns,rows[offset],budget,nested_offset)
         elif limit:out['row_too_wide']='project columns or compute a smaller result'
     if summarize:
-        out['all_matching_rows_summary'] = profile(columns, rows, distribution=True)
+        out['all_matching_rows_summary'] = profile(columns, rows, distribution=True, tab=tab)
     if tab.get('labels'):
-        indices = [columns.index(c) for c in ('pitcher','batter') if c in columns]
+        indices = [columns.index(c) for c in id_columns(tab) if c in columns]
         out['directory_labels'] = {str(r[i]):tab['labels'][str(r[i])] for r in sample for i in indices if str(r[i]) in tab['labels']}
     if tab.get('png'):
         out['figure'] = figure(tab)
-    if checks:=tab.get('version',{}).get('population_checks'):out['population_checks']=checks
+    if not method:
+        # Keep the native quantity with the values, even if methods are paged
+        # out. A tagged union is interpreted by matching a branch on each row.
+        bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns','filters','role_columns','season_column',
+                  'subjects','display_ids','variants','role_bindings','binding_warning','aggregate_source','input_grain') if version.get(k)}
+        if bindings:out['native_bindings']=bindings
+    if checks:=version.get('population_checks'):out['population_checks']=checks
     if spatial:=tab.get('version',{}).get('spatial'):out['spatial']=spatial
     if method:
         out.update(method=tab['code'], version=tab.get('version',{}))
@@ -216,18 +236,47 @@ def ratios(tab,rows):
         yield i,j,[quotient(r[i],r[j]) for r in rows]
 
 
+def endpoint_checks(tab, column, pairs):
+    """Signed changes within one verified set of keys; not a test or a trend claim."""
+    version=tab.get('version',{})
+    season=version.get('season_column')
+    if not season or column not in version.get('aggregate_columns',()):return []
+    fields=tab['columns']
+    keys=set(version.get('dimensions',())) | set(version.get('role_columns',{}).values()) | set(version.get('dimension_columns',{}).values())
+    keys.discard(season)
+    # Never drop an unknown grouping column or infer grain from row order.
+    if set(fields)-keys-{season}-set(version['aggregate_columns']):return []
+    groups={}
+    for i,value in pairs:
+        row=dict(zip(fields,tab['rows'][i],strict=True))
+        y=row[season]
+        if y not in tab['years']:return []
+        by_year=groups.setdefault(tuple(row[k] for k in sorted(keys)),{})
+        if y in by_year:return []
+        by_year[y]=(i,value)
+    checks=[]
+    for points in groups.values():
+        if len(points)<2:continue
+        first,last=min(points),max(points)
+        i,a=points[first];j,b=points[last]
+        if math.isfinite(b-a):checks.append({'from_row':i,'to_row':j,'years':[first,last],'last_minus_first':b-a})
+    return checks
+
+
 def comparisons(tables):
     """Numerical aids, not semantic equivalence. Row positions refer to the full result."""
     aids=[]
     def numeric(tab):
+        version=tab.get('version',{})
         for i,key in enumerate(tab['columns']):
-            if key in ('pitcher','batter','player_id','year','season','game_pk'):continue
+            if key in ('pitcher','batter','player_id','year','season','game_pk',version.get('season_column'),
+                       *version.get('role_columns',{}).values(),*version.get('dimensions',()),*version.get('dimension_columns',{}).values()):continue
             values=[(n,r[i]) for n,r in enumerate(tab['rows']) if r[i] is not None]
             if values and all(type(x) in (int,float) and math.isfinite(x) for _,x in values):yield key,values
         for i,j,values in ratios(tab,tab['rows']):
             if all(x is not None and math.isfinite(x) for x in values):
                 yield f"{tab['columns'][i]} / {tab['columns'][j]}",list(enumerate(values))
-    visible={k:t for k,t in tables.items() if not t.get('local_only') and t['rows']}
+    visible={k:t for k,t in tables.items() if not t.get('local_only') and t['rows'] and not heterogeneous(t)}
     for ref,t in visible.items():
         if not 2<=len(t['rows'])<=24:continue
         for name,pairs in numeric(t):
@@ -235,6 +284,8 @@ def comparisons(tables):
             groups={}
             for i,value in sorted(pairs,key=lambda p:-p[1]):groups.setdefault(value,[]).append(i)
             item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
+            if len(t['rows'])>2 and (checks:=endpoint_checks(t,name,pairs)):
+                item['within_group_changes']=checks
             if len(t['rows'])==2:
                 a,b=pairs[0][1],pairs[1][1]
                 if math.isfinite(b-a):item['row1_minus_row0']=b-a
@@ -244,8 +295,20 @@ def comparisons(tables):
     if len(visible)==2 and all(len(t['rows'])==1 for t in visible.values()):
         (ra,a),(rb,b)=visible.items();left=dict(numeric(a))
         changes={}
+        av,bv=a.get('version',{}),b.get('version',{})
+        same_method=a.get('code') and a['code']==b.get('code') and a.get('inputs')==b.get('inputs')
         for k,p in numeric(b):
             if k not in left:continue
+            # A shared alias is not a shared statistic. For derived measures
+            # require the same operation and inputs, not just matching units.
+            label=av.get('measure_labels',{}).get(k)
+            if label or k in bv.get('measure_labels',{}):
+                if label!=bv.get('measure_labels',{}).get(k) or av.get('units',{}).get(k)!=bv.get('units',{}).get(k):continue
+            elif not same_method:
+                # For typed tables without SQL, the checked ratio itself may
+                # be the only native operation. Its operand positions must agree.
+                if (a.get('code') or b.get('code') or k in a['columns'] or a['columns']!=b['columns']
+                        or av.get('ratio_columns')!=bv.get('ratio_columns')):continue
             x,y=left[k][0][1],p[0][1]
             if not math.isfinite(y-x):continue
             changes[k]={'difference':y-x}
@@ -321,10 +384,10 @@ def review_views(tables,budget,focus=()):
         if cap<150:continue
         # Keep a small comparison together when it fits the same byte budget.
         # A prefix ordered by season can otherwise hide an entire period.
-        compact=primary and len(t['rows'])<=48 and size(t['rows'])<=cap
+        compact=len(t['rows'])<=48 and size(t['rows'])<=cap
         page=preview(ref,t,limit=len(t['rows']) if compact else 10 if primary else 2,budget=cap)
         if not page['complete'] and primary:
-            page['full_table_summary']=profile(t['columns'],t['rows'],budget=min(1200,cap))
+            page['full_table_summary']=profile(t['columns'],t['rows'],budget=min(1200,cap),tab=t)
         page.update({k:v for k,v in old.items() if k in ('version','method','method_ref','method_omitted')})
         cost=size(page)-size(old)
         if cost<=room:views[ref]=page;room-=cost
@@ -353,7 +416,7 @@ def evidence_views(tables, budget=24000, *, method=True):
         for amount in (min(48000 if t['source']=='python' else 16000,max(0,remaining//2)), 3000, 0):
             view = preview(ref,t,limit=limit,method=method,budget=amount)
             if not view['complete']:
-                if stats is None:stats = profile(t['columns'],t['rows'],distribution=True,budget=3200)
+                if stats is None:stats = profile(t['columns'],t['rows'],distribution=True,budget=3200,tab=t)
                 view['full_table_summary'] = stats
                 indices = sorted({v[key] for v in stats.values() for key in ('first_min_row','first_max_row') if key in v})
                 extremes = {}
@@ -364,7 +427,7 @@ def evidence_views(tables, budget=24000, *, method=True):
                     extremes[i]=row
                 if extremes:view['extrema_rows']=extremes
                 if t.get('labels'):
-                    for col in ('pitcher','batter'):
+                    for col in id_columns(t):
                         if col not in t['columns']:continue
                         j=t['columns'].index(col)
                         view['directory_labels'].update({str(row[j]):t['labels'][str(row[j])] for row in extremes.values() if str(row[j]) in t['labels']})
@@ -388,6 +451,7 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
     seen = set();included={}
     result = []
     todo = [r for r in refs if r in tables]
+    selected=set(todo)
     while todo:
         ref = todo.pop(0)
         if ref in seen:
@@ -397,7 +461,14 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
         if t.get('local_only'):
             continue
         item = {k:t[k] for k in ('source','years','inputs')} | {'ref':ref}
-        if spatial:=t.get('version',{}).get('spatial'):item['spatial']=spatial
+        version=t.get('version',{})
+        if spatial:=version.get('spatial'):item['spatial']=spatial
+        if ref not in selected:
+            # Preserve hidden input semantics for Python and SQL derivatives.
+            # Direct evidence already has these bindings in the preview.
+            bindings={k:version[k] for k in ('measure_labels','measure_filters','variants','role_bindings','aggregate_source','filters','input_grain') if version.get(k)}
+            if bindings and size(bindings)<=budget:
+                item['native_bindings']=bindings;budget-=size(bindings)
         if deduplicate and t['code'] in included:
             item['method_ref']=included[t['code']]
         elif size(t['code']) <= budget:
@@ -421,11 +492,17 @@ def display(ref, tab, budget):
     data = [f"{ref} ({tab['source']}, years {tab['years']}, {v['total_rows']} result rows" +
             (f", inputs {', '.join(tab['inputs'])}" if tab['inputs'] else '') +
             (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]
+    version=tab.get('version',{})
+    if labels:=version.get('measure_labels'):data.append('Measurements: '+', '.join(f'{k} = {v} ({version["units"][k]})' for k,v in labels.items()))
+    if warning:=version.get('binding_warning'):data.append(warning)
+    for branch in version.get('variants',()):
+        labels=branch.get('measure_labels',{})
+        if labels:data.append('For '+json.dumps(branch['match'])+': '+', '.join(f'{k} = {v} ({branch["units"][k]})' for k,v in labels.items()))
     if spatial:=tab.get('version',{}).get('spatial'):
         data.extend(spatial[k] for k in ('coordinates','vertical','population','grid','density'))
     def display_row(row):
         cells = list(map(cell,row))
-        for name in ('pitcher','batter'):
+        for name in id_columns(tab):
             if name in tab['columns']:
                 i = tab['columns'].index(name)
                 if label := tab.get('labels',{}).get(cells[i]):cells[i] += f' ({label})'
@@ -437,7 +514,7 @@ def display(ref, tab, budget):
         data.append(f"Preview only: {len(v['rows'])} of {v['total_rows']}. Unshown groups may exist.")
         if 'structured_sample' in v:
             data.append('Partial row, exact path/value pairs: '+json.dumps(v['structured_sample']['path_values'],ensure_ascii=False,separators=(',',':')))
-        stats = profile(tab['columns'], tab['rows'], budget=min(3200,budget))
+        stats = profile(tab['columns'], tab['rows'], budget=min(3200,budget), tab=tab)
         # Include actual extremal rows, not just a value to match to the first visible name.
         extremes = {s[k] for s in stats.values() for k in ('first_min_row','first_max_row') if k in s}
         data.append('Full result summary (zero-based row indices; first occurrence, not proof of uniqueness): ' +

@@ -20,8 +20,11 @@ class Prompts:
             from .planning import brief
             return brief(self.work,self.initial,None,r.context.direction,web_gap,analysis_gap)
         if r.product_meter:
-            budget=min(settings(role).context_bytes*2//3,24000 if role=='judge' else 12000)
-            tables=review_views(r.tables,budget,r.analysis_focus)
+            budget=min(settings(role).context_bytes*2//3,48000 if role=='judge' else 12000)
+            # A new Analytics nomination doesn't demote an independent part
+            # of the question to a two-row preview on the next review.
+            focus=(*r.analysis_focus, *(ref for req in r.task.requirements for ref in req.refs if ref in r.tables))
+            tables=review_views(r.tables,budget,focus)
         else:tables=evidence_views(r.tables)
         provenance={f'p{i}':web.PROVIDERS[p.fetched_from] for i,p in enumerate(r.passages) if p.fetched_from in web.PROVIDERS}
         return {**self.initial,**({'passage_representations':provenance} if provenance else {}),
@@ -42,8 +45,9 @@ class Prompts:
                     'source_constraints':{'exclude_local_material':r.context.local_material_excluded,
                                           'publisher_scope':r.context.publisher_scope,'collection':r.context.required_collection}}
         if r.product_meter:
-            from .planning import summaries
+            from .planning import summaries, table_index
             return {'phase':phase,'question':r.task.question,'objective_status':r.task.status,'requirements':r.task.view(),
+                    'analysis_inventory':table_index(r),'open_outcomes':[f'o{i}' for i,req in enumerate(r.task.requirements) if req.quote in r.task.gaps],
                     'resumed_user_requests':r.task.originals,'assessment_not_evidence':summaries(r),
                     'plans':r.context.revisions,'waiting':self.work.pending(),'limitations':limits,'can_replan':bool(room),
                     'established_subject':r.established_subject,'available_sources':web.available(r),'budget':r.budget(),
@@ -65,7 +69,9 @@ class Prompts:
     def build(self,role,data,schema):
         # No accumulated agent messages. Reject over-cap inputs rather than truncating
         # a required filter, body passage or attribution silently at a token boundary.
-        if self.run.product_meter and role=='semantic_interpreter':
+        if self.run.product_meter and (role=='semantic_interpreter' or schema.__name__=='VisualRepair'):
+            # The one optional repair has its own closed payload. Do not
+            # expand it with Wiki guidance, a reading or the research plan.
             return self.project(role,data,schema)
         if self.run.product_meter:
             data={**data,**semantic.projection(self.run,role)}
@@ -73,14 +79,17 @@ class Prompts:
                 data['feasible_deliverable_not_evidence']=self.run.context.deliverable
         if self.run.product_meter and role in ('orchestrator','planner'):
             data={**data,'presentation_capabilities_not_evidence':{
-                'composer_only':'Built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup or analysis needed to illustrate. Not evidence for factual claims.',
-                'native_tables':'Player cards, season trends, pitch usage bars, plate grids/density/binned scatter (execute_sql zone). Custom plots: Analytics Python.'}}
+                'composer_only':'Player and team identities from established names and the local asset library, built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup, metric or analysis needed to illustrate. Not evidence for factual claims.',
+                'native_tables':'Composer renders player cards, season trends, pitch usage bars and plate distributions (execute_sql zone) AFTER research. If the measurements exist, do not commission their rendering or a replacement plot from Analytics. Analytics Python is for custom plots.'}}
         if self.run.product_meter and role in ('planner','analytics','judge','composer'):
             from .visual_delivery import requested
             if needs:=requested(self.run):
                 data={**data,'requested_visuals_minimum':needs}
-                if self.run.task.visuals and role in ('planner','analytics','judge','composer'):
-                    data['requested_graphics']=self.run.task.visuals
+                if self.run.task.visuals:data['requested_graphics']=self.run.task.visuals
+                if role=='judge':
+                    # The same scope can matter to evidence assessment without
+                    # requiring the downstream editor to have run already.
+                    data['delivery_stage']='Before composition. Assess the data for the requested subjects, measures and splits. Native graphics do not exist yet by design. Their absence is NEVER a reason for a partial finding or a calculation. A layout-only instruction is context.'
         if role=='planner' and self.run.product_meter:
             # The strategy brief already contains the clock, effective constraints,
             # current capability inventory and any *requested* retrieval response.
@@ -111,6 +120,17 @@ class Prompts:
             if dependency:data={**data,'external_fact_required_before_analysis':dependency}
             if self.run.analysis_focus and role in ('judge','planner'):
                 data={**data,'suggested_output_refs_not_approval':self.run.analysis_focus}
+            if role in ('analytics','web_research') and self.run.task.assessments:
+                # Carry concrete gaps across the fresh-call boundary. Judge
+                # feedback is untrusted diagnostic context, not a second task.
+                from .planning import summaries
+                feedback=summaries(self.run)
+                gaps={f'o{i}':r.quote for i,r in enumerate(self.run.task.requirements) if r.quote in self.run.task.gaps}
+                if gaps:
+                    notes=[n for n in feedback.get('notes',[]) if n['outcome'] in gaps and n['status']!='supported']
+                    data={**data,'review_gaps':{'open':gaps,'notes_not_evidence':notes[:8]}}
+                    if role=='analytics' and feedback.get('repair_suggestion'):
+                        data['review_gaps']['suggestion_not_assignment']=feedback['repair_suggestion']
             if role in ('analytics','judge'):
                 from .domain import EVENTS,COMPETITIONS
                 data={**data,'event_code_sets':EVENTS,'competition_codes':COMPETITIONS}
@@ -189,7 +209,7 @@ class Prompts:
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
             raise FinalizationReserve('context_capacity')
         r=self.run
-        if config and role in ('judge','composer'):
+        if config and role in ('judge','composer') and schema.__name__!='VisualRepair':
             r.event('visual_context', role=role, tables=[v['ref'] for v in data.get('analysis_tables',[])
                     if 'ref' in v and not v.get('access')], catalog='presentation_options_not_evidence' in data)
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),
