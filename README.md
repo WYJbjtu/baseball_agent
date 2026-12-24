@@ -75,7 +75,7 @@ Use a durable **private** directory for real operations. Installation alone neve
 
 ## Inspect and extend
 
-The **Semantic Interpreter** reads the user's intent, expected depth and constraints separately from choosing how to investigate. The seven roles are not seven mandatory stages: an explanation can go straight from coordination to writing. For investigations, Planner revises what is feasible, Judge assesses the evidence, and Composer can report a useful partial result without treating an indirect measure as the requested one. See the [semantic handoff report](docs/engineering/SEMANTIC_INTERPRETER.md) and [investigation and presentation review](docs/engineering/INVESTIGATION_COMPLETION.md) for real-turn comparisons, costs and limitations.
+The **Semantic Interpreter** reads the user's intent, expected depth and constraints separately from choosing how to investigate. The seven roles are not seven mandatory stages: an explanation can go straight from coordination to writing. For investigations, Planner revises what is feasible, Judge assesses the evidence, and Composer can report a useful partial result without treating an indirect measure as the requested one. See the [semantic handoff report](docs/engineering/SEMANTIC_INTERPRETER.md), [investigation and presentation review](docs/engineering/INVESTIGATION_COMPLETION.md) and [research yield and statistical delivery review](docs/engineering/RESEARCH_YIELD.md) for real-turn comparisons, costs and limitations.
 
 | Area | Start here |
 |---|---|

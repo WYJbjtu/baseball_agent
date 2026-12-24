@@ -39,6 +39,58 @@ def directory():
     return names, index, re.compile('|'.join(patterns))
 
 
+def native_keys(tree):
+    """Follow unchanged ID and club columns, not an alias or coincident value.
+
+    These edges allow directory labels, not a claim about eligibility, a
+    player's role, an affiliation, or whether a measurement may be released.
+    Return None if ambiguous names also invalidate metric bindings.
+    """
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+    from .foundation_catalog import RELATIONS
+    from .sql_tools import COLUMNS, PLAYER_IDS
+    clubs={'team','opponent','batting_team','pitching_team','home_team','away_team'}
+    keys=PLAYER_IDS | clubs
+    # Explicit relation column lists change which physical column owns a name.
+    if any(a.columns for a in tree.find_all(exp.TableAlias)):return {}
+    bound={};projected={}
+    for scope in traverse_scope(tree):
+        select=scope.expression
+        projected=bound[scope]={}
+        if not isinstance(select,exp.Select) or scope.outer_columns:continue
+        owners={}
+        for alias,(_,source) in scope.selected_sources.items():
+            if isinstance(source,exp.Table):
+                fields=COLUMNS if source.name=='pitches' else RELATIONS.get(source.name,())
+                owners[alias]={k:k for k in fields if k in keys}
+            else:owners[alias]=bound.get(source,{})
+        if not owners:continue
+        sole=next(iter(owners.values())) if len(owners)==1 else {}
+        fields=select.expressions
+        names=[f.output_name.casefold() for f in fields if f.output_name]
+        # DuckDB may silently suffix duplicate names in a subquery. A copied
+        # expression and an invented literal must never compete for one slot.
+        if len(names)!=len(set(names)):return None
+        if stars:=[f for f in fields if f.is_star]:
+            # SELECT *, RANK() ... preserves the original projected keys.
+            if {k.casefold() for k in sole}.intersection(names):return None
+            if len(stars)==1 and isinstance(stars[0],exp.Star) and not any(stars[0].args.values()):
+                projected.update(sole)
+            continue
+        for field in fields:
+            col=field.unalias()
+            if not isinstance(col,exp.Column):continue
+            owner=owners.get(col.table,{}) if col.table else sole
+            original=owner.get(col.name)
+            name=field.alias_or_name
+            if original and (name==original or name.casefold() not in keys
+                             or name=='player_id' and original in PLAYER_IDS):
+                projected[name]=original
+    return {key:group for key,types in [('identity_columns',PLAYER_IDS),('club_columns',clubs)]
+            if (group:={k:v for k,v in projected.items() if v in types})}
+
+
 def labels(ref, record):
     names = directory()[0].get(ref, [])
     if 'team' in record:
@@ -95,11 +147,16 @@ def options(run):
                         offer('team:'+label)
                     elif (ref := index.get(normal(label).rstrip('.'))) and ref.startswith('player:' if key=='mvp' else 'team:'):
                         offer(ref)
+        admitted=[]
         for ref, _ in run.assessment.table_lines:
             try:
                 native, _ = table(run, ref)
             except (KeyError, ValueError):
                 continue
+            admitted.append((ref,native))
+        # A large discovery cohort must not fill the editorial budget before
+        # the selected case. Focus affects ordering only, never admission.
+        for _,native in sorted(admitted,key=lambda t:(t[0] not in run.analysis_focus,len(t[1]['rows']))):
             version = native.get('version', {})
             for s in version.get('subjects', []):
                 offer(f"player:{s['mlbam']}", s['name'])
@@ -112,7 +169,10 @@ def options(run):
                 values = dict(zip(native['columns'],row,strict=True))
                 for k in sorted(columns):
                     if type(pid := values.get(k)) is int:
-                        offer(f'player:{pid}')
+                        offer(f'player:{pid}', native.get('labels',{}).get(str(pid)))
+                for k in version.get('club_columns',{}):
+                    code=values.get(k)
+                    if isinstance(code,str):offer('team:'+ALIASES.get(code,code))
                 if version.get('variants') or version.get('role_bindings'):
                     for role in ('pitcher','batter'):
                         for subject in row_version(native,values,role).get('subjects', []):

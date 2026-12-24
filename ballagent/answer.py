@@ -290,6 +290,13 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             scope_problems[part]=next((withheld[r] for r in rejected if r in withheld),'reference outside permitted source, identity or time scope')
     problems=defects | scope_problems | check_local_identities(findings,passages)
     source_targets=citation_targets(verdict,labels,run.task)
+    if run.product_meter:
+        # A delta concerning another outcome need not repeat a previously
+        # checked source association. Revalidate it below, never its old status.
+        for label,part in labels.items():
+            if (part in source_targets and label not in verdict.withdraw and label not in verdict.source_coverage
+                    and part in prior.get('citation_targets',{})):
+                source_targets[part]=prior['citation_targets'][part]
     # A model-proposed citation shortcut cannot pay an independent factual requirement.
     for label,targets in verdict.source_coverage.items():
         # Self-attribution adds no evidence, but doesn't retract the Judge's
@@ -505,6 +512,8 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     if run.product_meter:
         reviewed=run.task.assessments[-1]
         reviewed['tables_seen']=len(run.tables)
+        reviewed['passages_seen']=len(passages)
+        if source_targets:reviewed['citation_targets']=source_targets
         if run.tables:reviewed['table_use']=table_dispositions(run,rejected=rejected_tables)
     gaps=run.task.gaps
     report_gaps=[g for g in gaps if g in findings and not accepted_refs.intersection(findings[g]) and not (measured_refs and g==question)]
@@ -602,10 +611,16 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     if tables:
         run.memory=run.memory or {'question':question,'observations':[]}
         from .lab import retain_tables
-        run.memory['native_tables']=retain_tables(run,tables)
+        # Save admitted deliverables ahead of large supporting populations,
+        # without losing complete dependency closures or changing citations.
+        order=dict.fromkeys([*(ref for ref in run.analysis_focus if ref in tables),
+                             *(ref for req in run.task.requirements for ref in run.task.supporting_refs(req) if ref in tables),
+                             *tables])
+        saved=run.memory['native_tables']=retain_tables(run,order)
         run.memory['analytical_focus']={'request':run.id,'assessment':run.task.assessments[-1]['id'],
                                         'tables':[preview(k,run.tables[k],limit=2 if len(tables)<=4 else 0,budget=650,method=False) |
-                                                  {'citation':citation,'version':{'subjects':run.tables[k].get('version',{}).get('subjects',[])}} for k,citation in table_lines]}
+                                                  {'citation':citation,'version':{'subjects':run.tables[k].get('version',{}).get('subjects',[])}}
+                                                  for k,citation in table_lines if k in saved]}
     if calculation_pair and (pair:=operand_pair(results,calculation_pair,indices)):
         calc={'operation':'difference','operands':[f'r{i}' for i in pair],'value':results[pair[0]].value-results[pair[1]].value,'metric':results[pair[0]].scope.metric}
         if calc not in run.calculations:run.calculations.append(calc);run.event('artifact',ref=f'c{len(run.calculations)-1}',artifact_type='difference',operands=calc['operands'])

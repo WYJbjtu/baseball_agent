@@ -70,7 +70,7 @@ def compile_query(sql, source, relations):
             raise ToolError('one SELECT or WITH SELECT required')
         nodes=list(tree.walk())
         if len(nodes)>700 or sum(isinstance(n,exp.Table) for n in nodes)>12:
-            raise ToolError('query complexity limit')
+            raise ToolError('query complexity limit: split into reusable grouped results; query tN or join distinct selected keys to the native relation')
         for n in nodes:
             if type(n).__name__ not in SAFE_NODES:
                 raise ToolError('unsupported SQL operation: '+type(n).__name__)
@@ -152,70 +152,21 @@ def result_table(cur, *, spatial_meta=None):
     return {'columns':cols,'rows':rows}
 
 
-def private_result(tree,inputs):
-    """Track unaggregated pitch views through transparent, in-statement projections.
+def release_blocker(tree, inputs, *, pitch_columns=()):
+    """Return only static feedback, never private methods, aliases or cells."""
+    if any(t.get('local_only') for t in inputs.values()):
+        if aggregate_release(tree, inputs):return None
+        if len(inputs)==1 and next(iter(inputs.values())).get('version',{}).get('aggregate_input'):
+            return ('Restricted extract: use a single artifacts SELECT without filters, joins, windows or '
+                    'transforms. Group unchanged dimensions, COUNT rows, pair every AVG(x) with COUNT(x).')
+        return ('Private input is not an attested projection. Recompute a grouped result in one authorized '
+                'native query; no general SQL or Python transformation can release this input.')
+    from .sql_release import native_blocker
+    return native_blocker(tree, inputs, pitch_columns)
 
-    A filter-only CTE is not an exported extract. Each consumer must still aggregate
-    on permitted dimensions. A registered extract needs a separate aggregate
-    release proof; an aggregate elsewhere in a statement is not a waiver.
-    """
-    from sqlglot import exp
-    from sqlglot.optimizer.scope import Scope,traverse_scope
-    if any(t.get('local_only') for t in inputs.values()):return not aggregate_release(tree,inputs)
-    filtered={};consumed=set()
-    renamed=any(alias.columns for alias in tree.find_all(exp.TableAlias))
-    def calendar_key(e):
-        # Only a named date part of the trusted calendar field may introduce
-        # another grouping key. A measurement aliased to 'season' is still raw.
-        if not isinstance(e,exp.Alias) or e.alias in COLUMNS:return False
-        part=e.this
-        return (isinstance(part,exp.Extract) and part.this.name.upper() in ('YEAR','MONTH','DAY','QUARTER')
-                and isinstance(part.expression,exp.Column) and part.expression.name=='game_date')
-    for sc in traverse_scope(tree):
-        sources={alias:obj for alias,(_,obj) in sc.selected_sources.items()}
-        physical={obj.name for obj in sources.values() if isinstance(obj,exp.Table)}
-        inherited={obj for obj in sources.values() if isinstance(obj,Scope) and obj in filtered}
-        if not physical.intersection(BASES) and not inherited:continue
-        consumed.update(inherited)
-        select=sc.expression
-        if not isinstance(select,exp.Select):return True
-        aggregate=any(isinstance(n,exp.AggFunc) and not n.find_ancestor(exp.Window) for n in sc.walk())
-        if not aggregate:
-            # A joined cohort can pass through unchanged keys, not row data.
-            # Trace every projected column to the physical pitches relation;
-            # DISTINCT isn't permission to export these keys. As with a single
-            # filtered relation, *all* consuming paths must still aggregate.
-            def pitch_key(col):
-                if not isinstance(col,exp.Column) or col.name not in ('game_pk','game_date','pitcher','batter'):return False
-                owner=sources.get(col.table)
-                return isinstance(owner,exp.Table) and owner.name=='pitches'
-            cohort=select.args.get('distinct') and all(pitch_key(e) for e in select.expressions)
-            if (not renamed and (sc.is_cte or sc.is_derived_table) and (len(sources)==1 or cohort) and not sc.outer_columns
-                    and not sc.subquery_scopes and not select.args.get('group')
-                    and all(isinstance(e,(exp.Column,exp.Star)) or calendar_key(e) for e in select.expressions)):
-                filtered[sc]={e.alias for e in select.expressions if calendar_key(e)}
-                continue
-            return True
-        group=select.args.get('group')
-        if not group:continue
-        if group.args.get('all'):return True
-        aliases={e.alias:e.this for e in select.expressions if isinstance(e,exp.Alias)}
-        safe={alias for alias,obj in sources.items() if (isinstance(obj,exp.Table) and obj.name in inputs) or (isinstance(obj,Scope) and obj not in filtered)}
-        for term in group.expressions:
-            if term.is_int:
-                pos=int(term.this)-1
-                if not 0<=pos<len(select.expressions):raise ToolError('GROUP BY position not in projection')
-                term=select.expressions[pos]
-            elif isinstance(term,exp.Column) and not term.table and term.name in aliases:
-                # Some dialects bind GROUP BY to an output alias when the
-                # underlying projection doesn't have a column with that name.
-                # Never let a relabelled measurement masquerade as a dimension.
-                term=aliases[term.name]
-            for col in term.find_all(exp.Column):
-                if col.name in DIMENSIONS or col.name in GROUP_FIELDS or col.table in safe:continue
-                owner=sources.get(col.table) if col.table else next(iter(sources.values())) if len(sources)==1 else None
-                if not isinstance(owner,Scope) or col.name not in filtered.get(owner,()):return True
-    return bool(filtered.keys()-consumed)
+
+def private_result(tree, inputs):
+    return bool(release_blocker(tree, inputs))
 
 
 def where_terms(tree):
@@ -428,6 +379,18 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     known_ids.update(int(s) for s in re.findall(r'(?<!\d)\d{5,9}(?!\d)',work.question))
     if run.established_subject:
         name,i=run.established_subject;known_ids.add(run.passages[i].identity(name))
+    # A literal can select an actual ID on a joined, processor-eligible
+    # shortlist. Not an identity inference from an alias or a membership
+    # claim: the exact input and filter remain in the assessed method.
+    from .assessment import defective_refs
+    bad=defective_refs(run)
+    for ref in used.intersection(inputs):
+        t=inputs[ref];v=t.get('version',{})
+        if ref in bad or t.get('local_only') or not v.get('identity_columns'):continue
+        for field in v['identity_columns']:
+            if field not in t['columns']:continue
+            pos=t['columns'].index(field)
+            known_ids.update(row[pos] for row in t['rows'] if type(row[pos]) is int and row[pos]>0)
     def bind(select):
         scope_info=display_bindings(select)
         def add_subject(info,role,pid):
@@ -474,7 +437,7 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         if isinstance(n,(exp.EQ,exp.In)) and isinstance(n.this,exp.Column) and n.this.name.lower() in PLAYER_IDS:
             vals=[n.expression] if isinstance(n,exp.EQ) else n.expressions
             if any(isinstance(v,exp.Literal) and v.this.isdecimal() and int(v.this) not in known_ids for v in vals):
-                raise ToolError('unbound MLBAM literal: resolve_entity or JOIN the actual selected input_artifact')
+                raise ToolError('unbound MLBAM literal: resolve_entity with the exact ID in query, or JOIN the actual selected tN keys and filter that input. A directory label does not establish eligibility.')
     native=used & ({'pitches'} | set(RELATIONS))
     if source!='artifacts' and not native:raise ToolError('use resolve_entity for directory searches')
     if native & RELATIONS.keys():
@@ -484,9 +447,12 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     # private inputs can be a processor-facing result. SQL still has full use
     # of intermediate records for joins, CTEs and downstream local work.
     private_input=any(t.get('local_only') for t in inputs.values())
-    local=private_result(tree,inputs)
-    if source!='artifacts' and local:
-        scope_info.update(aggregate_input(tree,inputs))
+    cols=schema(source,years,work) if source!='artifacts' else {}
+    feedback=release_blocker(tree,inputs,pitch_columns=cols)
+    local=bool(feedback)
+    if local:
+        if source!='artifacts':scope_info.update(aggregate_input(tree,inputs))
+        if not scope_info.get('aggregate_input'):scope_info['release_feedback']=feedback
     if source=='artifacts' and private_input and not local:
         tab=next(iter(inputs.values()));parent=tab['version']
         scope_info=display_bindings(tree,extract=parent)
@@ -494,7 +460,6 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             if k in parent:scope_info[k]=parent[k]
         scope_info['aggregate_source']={'source':tab['source'],'years':tab['years'],'fields':parent['aggregate_input']}
     if not local and (groups:=grouping_keys(tree)):scope_info['groupings_sql']=groups
-    cols=schema(source,years,work) if source!='artifacts' else {}
     required=set()
     if spatial_meta:
         if local:raise ToolError('zone requires a publishable aggregate')
@@ -555,6 +520,9 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             # contain a private cell or local path; return only their class.
             msg=str(exc).splitlines()[0][:210] if isinstance(exc,duckdb.BinderException) and not local and not private_input else type(exc).__name__
             raise ToolError('DuckDB: '+msg) from None
+    if source=='artifacts' and not private_input and not local:
+        from .sql_lineage import measured_projection
+        scope_info.update(measured_projection(tree,inputs,out))
     if private_input and not local:
         # A group of one would copy its dimension values without reducing
         # any rows. Require an actual count witnessing aggregation, and never
@@ -568,4 +536,7 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             if not isinstance(mean,exp.Avg):continue
             witness=next((i for i in counts if tree.expressions[i].unalias().this.name==mean.this.name),None)
             if witness is None or any(row[witness]==1 for row in out['rows']):local=True
+        if local:
+            scope_info['release_feedback']=('Private extract: a group did not demonstrate reduction or a mean '
+                                            'had just one measurement. Use fewer dimensions or a broader eligible sample.')
     return out|{'local_only':local},command,{**scope_info,'years':years,'inventory_ref':(run.source_catalog or {}).get('archive',{}).get('inventory_ref')}

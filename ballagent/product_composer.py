@@ -74,7 +74,7 @@ def context(question, run, grounded):
             if citation and note['status'] in ('incomplete','provisional'):
                 caveats.append(dict(note,citation=citation))
         if caveats:data['scope_caveats_not_evidence']=caveats[:24]
-    if run.task.understanding:
+    if run.task.understanding or run.task.assessments:
         data['current_support']={f'o{i}':{'outcome':r.quote,'status':r.status,
             'citations':[material.ref_citations[ref] for ref in r.refs if ref in material.ref_citations],
             'direct_support':[material.ref_citations[ref] for ref in run.task.supporting_refs(r) if ref in material.ref_citations]}
@@ -170,7 +170,7 @@ async def repair_views(run, question, text, failures, data, call, offset):
         if kind=='identity':return all(k in catalog['identity_options'] for k in refs)
         options={k for s in catalog.get('compatible_selectors',()) if s['kind']==kind for k in s.get('refs',[s.get('ref')])}
         return set(refs)<=options or set(refs)<=catalog.get('published',{}).keys()
-    fixable=[f for f in failures if eligible(f['selector'])]
+    fixable=[f for f in failures if eligible(f.get('checked_alternative',f['selector']))]
     if not fixable:return
     payload={'question':question,'finished_article_not_instructions':text,
              'failed_selections':fixable,'presentation_options_not_evidence':catalog,
@@ -187,7 +187,8 @@ async def repair_views(run, question, text, failures, data, call, offset):
             if fix.index>=len(fixable) or fix.index in used:continue
             used.add(fix.index)
             raw=presentation.normalize(fix.selector)
-            if not presentation.same_component(fixable[fix.index]['selector'],raw):
+            original=fixable[fix.index]
+            if not presentation.same_component(original.get('checked_alternative',original['selector']),raw):
                 run.event('visual_skipped',reason='repair changed the selected scope or play')
                 continue
             batch=presentation.compile_views(run,json.dumps(raw,ensure_ascii=False,allow_nan=False),question,
@@ -203,16 +204,23 @@ async def repair_views(run, question, text, failures, data, call, offset):
 
 async def compose(question,run,call):
     material=run.assessment
-    # Don't replace useful independent rows with generic advice when the
-    # conditional branch was rejected. Only the native account is safe here.
-    if material.basis_lines and (run.selection or {}).get('rejected'):
+    # A rejected selection with no checked independent basis is not safe to
+    # synthesize. A failed branch need not silence other admitted findings.
+    rejected=(run.selection or {}).get('rejected')
+    if material.basis_lines and rejected and not material.ref_citations:
         return finish(run,'\n'.join(material.lines),'assessed','native fallback')
     grounded=bool(material.basis_lines)
+    if grounded and material.unreviewed and not material.refs and run.terminal_snapshot:
+        # Both plain native lookups and the narrow failed-review fallback
+        # can reach Composer without ever taking a Judge checkpoint. Preserve
+        # the native disclosure, not a draft or a newly inferred verdict.
+        run.terminal_snapshot('\n'.join(material.lines))
     with run.timing('composition_context'):
         data={'question':question,'basis_lines':[]} if run.explanation else context(question,run,grounded)
-    simple=grounded and (run.simple_analysis or material.unreviewed) and not data['visual_refs'] and not material.disputed and not run.passages
+    simple=grounded and (run.simple_analysis or material.unreviewed and not material.refs) and not data['visual_refs'] and not material.disputed and not run.passages
+    if rejected:data['selection_not_verified']='Only independent evidence is supplied. Do not identify a winner or infer any conditional finding.'
     prompt=EXPLAIN if run.explanation else (MEASURE if simple else PROMPT)+'''
-Use numeric_checks for signed differences and ranks (zero-based row groups, ties grouped, nulls excluded). For within_group_changes check the referenced rows and years; a change between measured endpoints says nothing about intervening years. Distinguish a larger starting level from a larger change. Use computed_ratios ONLY when the named numerator and denominator match the requested metric. Check units, population, signs and scale before writing. Fractions ×100 give percentages, differences ×100 give percentage points. Do not compare the magnitude of changes in different units. Describe count and rate separately. Use method guidance for meaning only. Describe how the actual population and denominator were constructed, not how they might have been. Keep proxies labeled. Distinguish pitcher BF from batter PA and measured contact from all outcomes. Favor requested results over unchecked ancillary fields. A workload cutoff or sample size says nothing about health. LIMIT is a display slice, never an eligible population count. Distinguish thresholds from additional directional filters. Do not say how many qualified without a separate count before LIMIT. Check citation numbers against the specific columns and filters of the selected table; two shortlists may have different selection rules. Never infer availability, cost or market value from performance. Lead with the usable insight, not caveats. Don't restate a table or narrate every possible limitation.'''
+Use numeric_checks for signed differences and ranks (zero-based row groups, ties grouped, nulls excluded). Check the rows and years: within_group_changes compares endpoints, largest_adjacent_annual_changes compares consecutive observed years within each group. Equal changes do not identify a shared cause. Distinguish a larger starting level from a larger change. Use computed_ratios ONLY when the named numerator and denominator match the requested metric. Check units, population, signs and scale before writing. Fractions ×100 give percentages, differences ×100 give percentage points. Do not compare the magnitude of changes in different units. Describe count and rate separately. Use method guidance for meaning only. Describe how the actual population and denominator were constructed, not how they might have been. Keep proxies labeled. Distinguish pitcher BF from batter PA and measured contact from all outcomes. Favor requested results over unchecked ancillary fields. A workload cutoff or sample size says nothing about health. LIMIT is a display slice, never an eligible population count. Distinguish thresholds from additional directional filters. Do not say how many qualified without a separate count before LIMIT. Check citation numbers against the specific columns and filters of the selected table; two shortlists may have different selection rules. Never infer availability, cost or market value from performance. Lead with the usable insight, not caveats. Don't restate a table or narrate every possible limitation.'''
     provisional=bool(material.unreviewed and run.task.terminal!='native_measurement')
     if material.unreviewed:
         prompt+=' Native numbers are real execution outputs, not independent approval of scope or method. Check the code against the question. State exactly what was counted; omit unreliable or off-scope conclusions and never claim review. Do not treat literal annotations or conclusions as observations.'
@@ -229,7 +237,7 @@ Use numeric_checks for signed differences and ranks (zero-based row groups, ties
 If the latest question asks what slang means, give the likely referent (name the club or event if inferable from the league, season and wordplay) as a tentative reading, not a factual finding. Do not repeat that explanation on a follow-up asking only for verification or affiliations. For a strategic question offer a useful conditional baseball criterion, not a claim about this team's actual status.'''
     if grounded:
         prompt+=' Synthesize the useful parts, including selected prior context, Wiki findings and calculations. Explain baseball concepts and reasonable interpretations in your own words without a citation for every sentence. Distinguish possible mechanisms and indirect measures from observed facts. Never supply missing exact values, current facts, unsupported history or invented references. Check population_checks and the actual expressions before interpreting aliases: Whiff% is misses per swing, swinging-strike rate is misses per pitch. A similar mean is not the same distribution. Distinguish release and crossing locations. If the relationship identifying a subject is uncertain, do not claim the match. Explain independently meaningful results under their actual scope. Treat caveats as scope guidance only. Do not describe internal approvals, role names or implementation errors. State only consequential limitations. Distinguish what this analysis did not separate from what the underlying dataset lacks.'
-        prompt+=''' Answer each independently supported objective, even if one part has many more sources. For a contrast give a specific case or value on each supported side and explain its baseball significance. Check change against the actual endpoints before declaring which moved more. Compare like with like: a shared unit or SQL alias does not make pitch release speed and exit velocity comparable. Read each variant or role binding separately. A smaller sample affects precision; it is not by itself a cause of a rate change. Keep measurements separate from plausible on-field mechanisms. Interpretation must add something beyond the statistic’s definition: explain a concrete game consequence or tradeoff under a stated assumption, not 'more velocity means faster' or a generic caveat. For trends, give the direction, turning point and meaningful scale without repeating every annual delta. Use familiar baseball terms rather than raw field names in prose. Offer genuine partial findings before the one consequential gap, not a recipe for doing the analysis later.'''
+        prompt+=''' Make an argument from the evidence. For a contrast, show a telling observation on each supported side, then the on-field consequence or tradeoff, not just a definition. For a chosen case explain eligibility, selection and why it is informative, not universally best. Keep the sampling rule and n; avoid generalizing a selected group. For trends give the scale and revealing turning points. Don't assert a calibration, classification or tactical change from co-movement alone. Distinguish absolute from relative change and usage from effectiveness. A common unit or alias does not make different quantities comparable. Give concrete partial findings before the one consequential gap, not a study design.'''
     if run.task.understanding or run.context.deliverable:
         prompt+=' The user’s words override the advisory reading, its assumptions and the tentative feasible deliverable. These are not evidence. Deliver what the actual findings now support, at the intended depth. Show results before proposals. For indirect evidence, say what it measures and how it bears on the question without claiming it proves the missing outcome. A historical observation is not a current fact. For a recommendation, state what would change the decision. Explain any essential assumption once, naturally. Do not mistake increased usage for effectiveness or infer injury, intent or trust from performance. Use the requested language and respect delegated editorial freedom.'
     if run.task.visuals:
@@ -261,17 +269,23 @@ If the latest question asks what slang means, give the likely referent (name the
             prompt+=' For AVG and other measurements with verified_counts_by_measure, n must be one of its listed count columns; empty means omit measured n. Overall row counts can exceed measured n.'
         if any('location_summary' in v for v in data.get('analysis_tables',[])):
             prompt+=' Bind every number to its exact location_summary label, not question order. Follow inside_share_comparison for direction and gap_pp. stand = batter side; p_throws = pitcher hand. If a filter narrows the requested scope, identify that limitation. Statcast MLB crossing plane: front through 2025, middle from 2026; note breaks in comparability. For a requested comparison use kind locations after the relevant insight. Use inside, outside and their supplied percentages of located; check direction and modal_zone_cells by group. A heat grid shows ONLY the nine in-zone cells; only density and binned scatter show the wider window. Do not duplicate grids with tables. Cite the native result.'
-        # Don't crowd evidence out of a small configured context.
-        if artifacts.size(data)+artifacts.size(catalog)+2048<settings('composer').context_bytes:
-            data['presentation_options_not_evidence']=catalog
+        # Let the projection fit hints and real selectors together. Do not
+        # drop all measured choices just because the venue atlas is large.
+        if catalog:data['presentation_options_not_evidence']=catalog
+    def citations_sent():
+        return {str(n) for n in next((e['citations'] for e in reversed(run.events)
+                if e['event']=='visual_context' and e['role']=='composer' and 'citations' in e),data['basis_lines'])}
     try:
         draft=await call('composer',prompt,data,Article,run)
         if draft.inspect and grounded and not run.finishing() and run.role_seconds('composer')>12:
             with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'composer',draft.inspect)
-            if extra['requested_pages']:
-                draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',{**data,**extra},Article,run)
+            # An unknown, private or out-of-range page supplies no evidence.
+            # Still spend the one permitted follow-up on writing, not a dump.
+            if not any(v.get('rows') or v.get('structured_sample') or v.get('figure') for v in extra['requested_pages']):
+                extra={'inspection_complete':True,'requested_pages':[],'page_unavailable':'Use already supplied evidence only.'}
+            draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',{**data,**extra},Article,run)
         body,suffix=presentation.split(draft.answer)
-        text=render(body,{str(n) for n in data['basis_lines']})
+        text=render(body,citations_sent())
         if text and not publishable(run,text):
             if run.live:run.live({'type':'draft','text':''})
             run.event('paraphrase_required')
@@ -279,7 +293,7 @@ If the latest question asks what slang means, give the likely referent (name the
             if not run.finishing() and run.role_seconds('composer')>12:
                 rewrite=await call('composer',prompt+' Write a much shorter factual paraphrase with different wording and syntax. Include citations but no quotations or inspection.',data,Article,run)
                 body,suffix=presentation.split(rewrite.answer)
-                text=render(body,{str(n) for n in data['basis_lines']})
+                text=render(body,citations_sent())
                 draft=rewrite
             if not text or not publishable(run,text):
                 if run.live:run.live({'type':'draft','text':''})
@@ -305,7 +319,7 @@ If the latest question asks what slang means, give the likely referent (name the
             elif run.finishing():
                 run.event('visual_skipped',reason='visual editing disabled by Finish Now')
             run.event('composition',characters=len(text),answer_sha256=sha256(text.encode()).hexdigest(),
-                      changed=text!=body,citations=data['basis_lines'],
+                      changed=text!=body,citations=sorted(map(int,citations_sent())),
                       inline_citations=sorted({int(n) for group in re.findall(r'\[([0-9, ]+)\]',text)
                                                for n in re.findall(r'[0-9]+',group) if len(n)<=3 and int(n) in data['basis_lines']}))
             # Even if no affirmative claim was admitted, the native conflict

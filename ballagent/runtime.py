@@ -276,8 +276,13 @@ class Run:
             self.event('research_round',round=self.research_rounds,action=action)
         return True
 
-    def progress_marker(self):
-        # Repeating a query, a missing row or a context read is not new evidence.
+    def progress_marker(self, *, navigation=False):
+        # A newly readable lead can advance navigation. It cannot by itself
+        # advance the research answer. Count validated associations, not new
+        # handles, repeat verdicts, or losing and regaining the same support.
+        if self.product_meter and not navigation:
+            from .assessment import contributions
+            return frozenset(c for review in self.task.assessments for _,c in contributions(self,review)), self.established_subject
         from .domain import Observation
         return (frozenset(repr(r.native()) for r in self.results if isinstance(r,Observation)), frozenset(t['digest'] for t in self.tables.values() if t['rows'] and not t.get('local_only')), len(self.passages), len(self.documents),
                 sum(bool(d.blocks) for d in self.documents.values()),self.established_subject,

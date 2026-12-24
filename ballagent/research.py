@@ -332,7 +332,7 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
         if run.limits:
             if not run.acquiring():break
             if run.research_stop() and not (run.research_stop()=='research_limit' and (open_credit or ref is not None and window(run,ref,offset))):break
-            current=(run.progress_marker(),len(run.context.viewed))
+            current=(run.progress_marker(navigation=True),len(run.context.viewed))
             idle=idle+1 if current==marker else 0
             if idle>=run.limits.no_progress_rounds or duplicates>=2:
                 run.research_stalled=True;break
@@ -341,11 +341,17 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
         if not structured and not local and not run.web_left and last_gap and not any(d.blocks and not d.failure for d in run.documents.values()):break
         excerpts=window(run,ref,offset) if ref is not None and web.in_publishers(run,ref,allowed) else []
         from .artifacts import methods,preview
+        # Follow the current assignment and assessed subjects, not simply the
+        # last four jobs (which may all be private or failed extensions).
+        from .assessment import defective_refs
+        bad=defective_refs(run,disputed=(run.task.assessments[-1]['conflicts'] if run.task.assessments else ()))
+        refs=dict.fromkeys([*run.analysis_focus, *(k for req in run.task.requirements for k in req.refs), *reversed(run.tables)])
+        available=[k for k in refs if k in run.tables and k not in bad and run.tables[k]['rows'] and not run.tables[k].get('local_only')][:4]
         data={'objective':task,'selected_observation':subject,'available_sources':web.available(run),'publisher_origins':[h for h in web.readers(run) if not allowed or h in allowed],
               'channels':web.channels(run) if external else {},
               'searches':[{'source':d.source,'query':d.query,'refs':list(d.leads),'hits':d.hits} for d in run.discoveries],
               'index_metadata_not_evidence':list(run.index_leads.values())[-12:]+run.title_hints,
-              'analysis_results':[preview(r,t,limit=32,budget=3000) for r,t in list(run.tables.items())[-4:] if not t.get('local_only')],
+              'analysis_results':[preview(k,run.tables[k],limit=32,budget=3000) for k in available],
               'documents':[doc for doc in web.candidates(run) if web.in_publishers(run,doc['read'],allowed)],'document':ref,'window':[{'id':i,'paragraph':p.paragraph,'text':p.text} for i,p in enumerate(excerpts)],
               'retained_passages':[{'ref':f'p{i}',**p.native()} for i,p in list(enumerate(run.passages))[-6:]
                                    if not p.fetched_from or knowledge_runtime.source_allowed(run,p)],'limitation':last_gap,'budget':run.budget()}
@@ -387,7 +393,7 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
                     'Finish if no plausible readable source remains.')
             if data.get('recent_windows') and ref is not None and not excerpts:
                 data['strategy_note']='No text in this view. Try a shorter literal term, an uninspected offset without a query, another permitted body, or finish. Never repeat a miss.'
-        if run.tables:data['analysis_methods']=methods(run.tables,list(run.tables)[-4:],budget=4000)
+        if available:data['analysis_methods']=methods(run.tables,available,budget=4000,deduplicate=True)
         if input_passages:data['acquired_for_assignment']=list(input_passages)
         if request and request!=task:data['user_request']=request
         decisions_left=(run.limits.research_rounds-run.research_rounds if run.limits else

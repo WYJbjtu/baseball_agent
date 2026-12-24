@@ -258,6 +258,121 @@ globalThis.Scorebook=(()=>{
     if(span>data.length-1)basis.push('Dashed: intervening seasons not shown');
     fig.append(viewport,el('div','attribution',[first.period,...basis].join(' · ')));return fig;
   }
+  function statistical(data,spec){
+    const {metrics,display,periods,sources}=spec,lines=display==='lines',bars=display==='bars';
+    requireValue((lines || bars || display==='scatter') && metrics.length>0 && metrics.length<=6 &&
+      (lines || bars || metrics.length===2) && periods.length && periods.every(positive) && data.length<=120 &&
+      metrics.every(m=>short(m.label,300) && short(m.definition,300) && short(m.unit||'',12)) &&
+      data.every(d=>short(d.group,220) && (d.year==null?!lines:periods.includes(d.year)) && d.values.length===metrics.length &&
+        d.values.every(v=>(v.value===null || Number.isFinite(v.value)) && (v.n==null || Number.isSafeInteger(v.n) && v.n>=0))));
+    const fig=el('figure','statistical '+display),caption=el('figcaption');
+    const describe=s=>s.split(' · ').map(tag=>{
+      if(tag==='game type=R')return 'Regular season';
+      if(tag==='stand=L' || tag==='stand=R')return `Bats ${tag.at(-1)}`;
+      const pitch=tag.match(/^pitch type=([A-Z0-9]{1,4})$/)?.[1];
+      return pitch && Object.hasOwn(pitchNames,pitch)?`${pitchNames[pitch]} (${pitch})`:tag;
+    }).join(' · ');
+    const tags=obj=>describe(Object.entries(obj||{}).map(([k,v])=>`${k.replaceAll('_',' ')}=${v}`).join(' · '));
+    const title=m=>[m.label,m.unit].filter(Boolean).join(' · ');
+    const group=d=>{
+      const parts=d.group.split(' · '),code=parts.find(t=>t.startsWith('pitch type='));
+      // The native pitch name and code often describe the same category.
+      // Keep both when labels differ across records for the same code.
+      if(code && parts.some(t=>t.startsWith('pitch name=')) &&
+          new Set(data.filter(x=>x.group.split(' · ').includes(code)).map(x=>x.group.split(' · ').find(t=>t.startsWith('pitch name=')))).size===1)
+        return describe(parts.filter(t=>!t.startsWith('pitch name=')).join(' · '));
+      return describe(d.group);
+    };
+    const scope=d=>[d.rank && `#${d.rank}`,group(d),periods.length>1 && d.year].filter(Boolean).join(' · ') || (d.year?String(d.year):'Pooled');
+    const label=m=>[title(m),tags(m.split)].filter(Boolean).join(' · ');
+    const value=v=>number(v.value,Number.isInteger(v.value)?0:Math.abs(v.value)<1?4:2);
+    const full=v=>[value(v),sample(v)].filter(Boolean).join(' · ');
+    const years=periods.length>2 && periods.at(-1)-periods[0]===periods.length-1?`${periods[0]}–${periods.at(-1)}`:periods.join(', ');
+    const selected=data.length<spec.total?`${data.length} of ${spec.total} returned groups`:`${data.length} returned groups`;
+    const subtitle=(lines || bars)?(metrics.length===1?label(metrics[0]):title(metrics[0])):`y: ${label(metrics[1])}  /  x: ${label(metrics[0])}`;
+    caption.append(el('div','kicker',lines?'Season comparison':bars?'Group comparison':'Group relationship'),
+      el('strong','',subtitle),el('div','scope',[spec.grain.replaceAll('_',' '),`source years: ${years}`,tags(spec.scope),selected].filter(Boolean).join(' · ')));
+    fig.append(caption);
+    const points=data.flatMap(d=>d.values.map((v,i)=>({d,v,i,name:[group(d),tags(metrics[i].split)].filter(Boolean).join(' · ')})));
+    const values=points.filter(p=>p.v.value!=null).map(p=>p.v.value);
+    requireValue(values.length>=2);
+    const inks=['#172f50','#ad3729','#267361','#845387','#926116','#3972a3'];
+    let gaps=false;
+    if(bars){
+      const list=el('div','bars-list'),lo=Math.min(0,...values),span=Math.max(0,...values)-lo || 1;
+      for(const {d,v,i} of points){
+        const row=el('div','group-bar'),track=el('div','bar'),mark=el('div');
+        mark.style.backgroundColor=inks[i];mark.style.width=Math.abs(v.value??0)/span*100+'%';
+        mark.style.marginLeft=(Math.min(v.value??0,0)-lo)/span*100+'%';track.append(mark);
+        row.append(el('span','',[scope(d),tags(metrics[i].split)].filter(Boolean).join(' · ')),track,el('b','',value(v)),el('span','sample',sample(v)));
+        list.append(row);
+      }
+      fig.append(list);
+    }else{
+      const xvals=data.map(d=>lines?d.year:d.values[0].value),yvals=lines?values:data.map(d=>d.values[1].value);
+      requireValue(xvals.every(Number.isFinite) && yvals.every(Number.isFinite));
+      const range=arr=>{const a=Math.min(...arr),b=Math.max(...arr);return a===b?[a-1,b+1]:[a,b];};
+      const [left,right]=range(xvals),[bottom,top]=range(yvals);
+      const axis=(x,span)=>String(Number(x.toFixed(Math.min(10,Math.max(0,2-Math.floor(Math.log10(span)))))));
+      const X=v=>92+456*(v-left)/(right-left),Y=v=>205-180*(v-bottom)/(top-bottom);
+      const plot=Boards.svg('svg',{viewBox:'0 0 600 248',role:'img','aria-label':subtitle+'. Values and samples in the table below.'});
+      for(let i=0;i<5;i++){
+        const y=25+45*i;
+        plot.append(Boards.svg('path',{d:`M87 ${y}H558`,stroke:'#c9ccc6','stroke-dasharray':'3 3'}),
+          Boards.svg('text',{x:79,y:y+5,'text-anchor':'end'},axis(top-(top-bottom)*i/4,top-bottom)));
+      }
+      const xticks=lines?[...new Set(xvals)]:Array.from({length:5},(_,i)=>left+(right-left)*i/4);
+      let prior=-Infinity;
+      for(const tick of xticks){
+        const x=X(tick);
+        if(lines && tick!==right && (x-prior<48 || X(right)-x<48))continue;
+        plot.append(Boards.svg('text',{x,y:233,'text-anchor':'middle'},lines?String(tick):axis(tick,right-left)));prior=x;
+      }
+      const dot=(x,y,ink,tip)=>{
+        const point=Boards.svg('circle',{cx:x,cy:y,r:5,fill:ink,stroke:'#fffefa',opacity:lines?1:.76});
+        point.append(Boards.svg('title',{},tip));plot.append(point);
+      };
+      if(lines){
+        const groups=new Map(),legend=el('div','series-key');
+        for(const p of points){
+          const key=JSON.stringify([p.d.group,p.i]);
+          if(!groups.has(key))groups.set(key,[]);
+          if(p.v.value!=null)groups.get(key).push(p);
+        }
+        requireValue(groups.size<=inks.length);
+        for(const [j,series] of [...groups.values()].entries()){
+          requireValue(series.length>=2);
+          const ink=inks[j],last=series.at(-1),entry=el('span','',`${last.name || 'Observed'} · ${last.d.year}: ${value(last.v)}`);
+          entry.style.borderColor=ink;legend.append(entry);
+          let previous;
+          for(const {d,v,name} of series){
+            const x=X(d.year),y=Y(v.value);
+            requireValue(!previous || d.year>previous.year);
+            if(previous && d.year>previous.year+1)gaps=true;
+            if(previous)plot.append(Boards.svg('line',{x1:previous.x,y1:previous.y,x2:x,y2:y,stroke:ink,'stroke-width':2.8,
+              ...(d.year>previous.year+1?{'stroke-dasharray':'5 5'}:{})}));
+            dot(x,y,ink,`${d.year} ${name}: ${full(v)}`);previous={x,y,year:d.year};
+          }
+        }
+        fig.append(legend);
+      }else for(const d of data)dot(X(d.values[0].value),Y(d.values[1].value),inks[1],`${scope(d)}: ${d.values.map(full).join(' / ')}`);
+      const frame=el('div','trend-scroll');frame.append(plot);fig.append(frame);
+    }
+    const details=el('details'),table=el('table'),header=el('tr');
+    header.append(el('th','','Group'),...metrics.map(m=>el('th','',label(m))),el('th','','Source'));table.append(header);
+    for(const [i,d] of data.entries()){
+      const row=el('tr'),src=sources[spec.refs[i].split(':')[0]];
+      requireValue(short(src));
+      row.append(el('td','',scope(d)),...d.values.map(v=>el('td','',[v.value??'—',sample(v)].filter(s=>s!=='').join(' · '))),el('td','',src));table.append(row);
+    }
+    details.append(el('summary','','Values, samples & definitions'),table);
+    for(const m of metrics)details.append(el('small','',`${m.column}: ${m.definition}`));
+    for(const clause of spec.clauses)details.append(el('small','',clause));
+    const spans=Object.values(spec.coverage||{});
+    if(spans.length)details.append(el('small','',`Observed regular-season source spans, not a census: ${spans.map(s=>s.join(' – ')).join(', ')}`));
+    const note=[...Object.values(sources),gaps && 'Dashed: intervening seasons not shown',values.length<points.length && '—: missing measurement'].filter(Boolean).join(' · ');
+    fig.append(el('div','attribution',note),details);return fig;
+  }
   function axes(art,heat,personal){
     // Label the reference box, not the outer edges of the density window.
     const {left,bottom,width,height}=catalog.templates.zone;
@@ -370,10 +485,11 @@ globalThis.Scorebook=(()=>{
       requireValue(spec?.v===1);
       if(spec.kind==='board')return board(spec,artifacts);
       if(spec.kind==='park')return profile(spec);
-      requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=10);
+      requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=(spec.kind==='chart'?120:10));
       const data=spec.refs.map(ref=>{requireValue(typeof ref==='string' && Object.hasOwn(artifacts,ref));return artifacts[ref];});
       if(spec.kind==='identity')return identities(data,spec.refs);
       if(spec.kind==='locations')return locations(data,spec);
+      if(spec.kind==='chart')return statistical(data,spec);
       if(spec.kind==='mix')return mix(data[0]);
       if(spec.kind==='trend')return trend(data,spec.metric);
       requireValue(spec.kind==='players');
@@ -422,7 +538,8 @@ globalThis.Scorebook=(()=>{
       let kind='component';
       try{
         const spec=item.spec;
-        kind=spec.kind==='board'?spec.view:spec.kind==='locations'?spec.display:spec.kind;
+        kind=spec.kind==='board'?spec.view:spec.kind==='locations'?spec.display:spec.kind==='chart'?
+          {lines:'trend',bars:'bars',scatter:'relationship'}[spec.display]:spec.kind;
         if((spec.kind==='board' || spec.kind==='locations' || spec.kind==='park') && !catalog.templates?.zone ||
            (spec.kind==='park' || spec.venue!=null) && !catalog.parks?.parks){
           card.onVisual?.(kind,0,'drawing catalog unavailable');continue;
@@ -436,7 +553,8 @@ globalThis.Scorebook=(()=>{
         }
         slots.get(anchor).append(view);
         const refs=['identity','players','locations'].includes(spec.kind)?spec.refs:null;
-        card.onVisual?.(kind,refs?.length??1,null,refs,index);
+        const count=spec.kind==='chart'?spec.units??1:refs?.length??1;
+        card.onVisual?.(kind,count,null,refs,index);
         if(['identity','players'].includes(spec.kind))portraits(card,view);
       }catch{card.onVisual?.(kind,0,'invalid binding or placement');}
     }

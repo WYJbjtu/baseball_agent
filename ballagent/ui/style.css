@@ -224,6 +224,23 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
 .mix .attribution,.trend .attribution{margin-top:.65rem}
 .trend svg,.board{display:block;width:100%;max-width:660px;margin:auto;fill:var(--ink);font-family:var(--sans)}
 .trend-scroll{overflow-x:auto}
+.statistical{margin:1.25rem 0;border-block:2px solid var(--ink);padding:.9rem 0;overflow-wrap:anywhere}
+.statistical figcaption{display:grid;gap:.25rem;margin-bottom:.75rem}
+.statistical figcaption strong{font-size:1.13rem;line-height:1.3}
+.statistical .attribution{margin:.6rem 0}
+.statistical svg{display:block;width:100%;min-width:310px;max-width:675px;margin:auto;fill:var(--ink);font:15px var(--sans)}
+@media(max-width:510px){.statistical svg{font-size:18px}}
+.series-key{display:flex;flex-wrap:wrap;gap:.5rem 1rem;font-size:.88rem}
+.series-key span{border-left:5px solid;padding-left:.45rem}
+.statistical details,.bars-list{overflow:auto;max-height:25rem}
+.statistical :is(th,td){min-width:7rem;padding:.44rem .55rem}
+.statistical th{position:sticky;top:0}
+.group-bar{display:grid;align-items:center;gap:.7rem;grid-template-columns:1.1fr 1.7fr .55fr .9fr;font-size:.9rem;padding:.35rem 0;border-bottom:1px solid var(--line)}
+.group-bar b,.group-bar .sample{text-align:right}
+@container(max-width:500px){
+ .group-bar{grid-template-columns:1fr auto;gap:.15rem .55rem}
+ .group-bar .bar{grid-area:2/1}
+}
 .analysis .native{font:1rem/1.5 var(--sans);container-type:inline-size}
 .analysis .native .scope,.analysis .native .note,.analysis .native .legend{margin:0}
 .analysis .native .bio h3,.analysis .native .team h3{margin:.28rem 0 0}

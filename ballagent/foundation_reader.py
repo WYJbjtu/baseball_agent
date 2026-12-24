@@ -145,7 +145,15 @@ def overview(work,years):
         subset=[y for y in index if name in index[y]['relations']]
         if subset: relations[name]=grain if len(subset)==len(years) else {'grain':grain,'only':subset}
     logs={y:v['logs_span'] for y,v in index.items() if 'logs_span' in v}
-    return {'relations':relations,**({'logs_span_all_competitions':logs} if logs else {}),
+    # Selection attributes live on the decision, not in the name directory or
+    # season totals. Physical presence alone doesn't establish usable coverage.
+    attrs=('age_pit','age_bat','age_pit_legacy','age_bat_legacy','p_throws','stand')
+    missing={k:[y for y,v in index.items() if not v['non_null'].get(k)] for k in attrs}
+    selection={'pitcher':'pitcher → age_pit, p_throws, pitching_team',
+               'batter':'batter → age_bat, stand (side per decision), batting_team',
+               'age':'Dec 31; *_legacy Jun 30. Check missingness by ID and season.'}
+    if any(missing.values()):selection['no_observed_values']={k:v for k,v in missing.items() if v}
+    return {'relations':relations,'pitches_selection_keys':selection,**({'logs_span_all_competitions':logs} if logs else {}),
             'regular_span_not_census':{y:[r['first'],r['last']] for y,v in index.items() if (r:=v['observed'].get('R'))},
             'population':'Decisions include automatic awards and missing tracking. inspect_schema for field coverage by year.'}
 

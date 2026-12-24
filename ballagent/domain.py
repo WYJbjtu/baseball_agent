@@ -231,6 +231,15 @@ class Assignment(Acquisitions):
     deliverable: str | None = Field(default=None,max_length=600)
     _preference=field_validator('knowledge',mode='before')(optional_collection)
 
+    @field_validator('analysis','research',mode='before')
+    @classmethod
+    def single_objective(cls,value):
+        # Unwrap only the lossless form. Extra conditions (especially a
+        # source, scope or executable tool request) must never disappear.
+        if isinstance(value,dict) and value.keys()=={'objective'} and isinstance(value['objective'],str):
+            return value['objective']
+        return value
+
     @field_validator('publishers','lookups',mode='before')
     @classmethod
     def unused_list(cls,value):

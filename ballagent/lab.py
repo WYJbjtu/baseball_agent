@@ -55,16 +55,16 @@ PROMPT='''You are Analytics. Return ONE flat JSON tool call. Solve the assigned 
 • Grain: pitches are recorded decisions, not always throws. game_pk covers BOTH sides. Use listed parquet relations directly or JOIN at their actual keys. inspect_schema(source,years,query=relation,columns=[...]) gives fields, definitions and pitch coverage on demand. If present previous_pitch_type/previous_description link consecutive recorded rows within sequence_ok PA, including automatic awards. Group ALL scoped pitches by game and role ID before applying outing filters. observed_order is not a certified role; check logs when listed. Count states are pre-pitch, not unique sequence keys.
 • If the objective needs public facts not in the schema or supplied by the user (e.g. roster, stint, identity, game participants), use {"tool":"request_research","query":"short factual objective with scope, period and missing relationship"} to yield for Web Research. Do useful independent calculations first. Resume from actual passages and tables, distinguishing a supported subset from an entire team. If research failed, change approach using defensible user-supplied or observed anchors; don't fill unrelated league tables or repeat an impossible request.
 • execute_sql: years:[...], sql:"SELECT ... FROM pitches ...". PREFER source=auto. Years filter automatically. For years on different engines use auto with ONE portable aggregate (separate output per engine; use EXTRACT(YEAR FROM game_date) for season labels), or query each source separately with ONLY its years. Never request both years from one engine unless it covers both. Compute simple rates in the aggregate query; use Python over aggregate counts for more complex calculations. Regular season game_type='R'. Logical IDs: batter hits, pitcher throws; player_name labels only pitcher. PG players(player_id,player_name) for ID joins. description is pitch outcome; events is usually null. Use all relevant event_code_sets codes including compound outcomes. For observed completed PA/BF use events NOT IN ('truncated_pa','game_advisory') (also excludes NULL, retains catcher_interf); audit unfamiliar codes. Fair contact including HR: description='hit_into_play' (launch_speed includes fouls). Match measured samples on expected vs actual comparisons. Preserve role, grain, inclusion criteria, units and group keys in labels and code. Show numerator, eligible n and computed rate (floating numerator / NULLIF(denominator,0)); AVG and measured n for a mean. Observations are not official totals.
-• To make reusable aggregates, GROUP BY native dimensions directly on pitches or another listed relation. Put custom bands, flags and outcomes INSIDE aggregates (e.g. COUNT(*) FILTER (WHERE ...)), not row-level computed projections. Then transform grouped CTEs with windows, joins or further aggregation. A local-only result cannot be reported: aggregate in the first SELECT reading native relations. Directly JOIN compatible grains there; no row-wise flag or window CTE first. ONLY when aggregate_input is shown, SQL source=artifacts can count or average native measurements on that one tN: group by unchanged approved dimensions (e.g. pitcher, pitch_type), COUNT(*) AS rows_seen, pair every AVG(x) AS mean_x with COUNT(x) AS measured_x. No row filters, joins, transformations or singleton means on this path. Otherwise re-query the relevant relations with aggregates and GROUP BY. Private inputs never support publishable Python, plots or forwarding to other engines. Group by stable IDs. Use MAX(player_name) only for groups keyed by pitcher, never to label a batter; keep pitcher or batter IDs in the table. Avoid integer division. NEVER round for display in SQL or Python results. Preserve full precision for later reuse, even in final tables; Composer handles display. For actual rounding as part of a definition or bins (not display), set rounding_purpose=defined_method or binning. Format plot labels with f-strings. For dated analyses remember that event labels describe recorded outcomes; truncated plate appearances are not completed ones.
-• For plate location distributions, binned scatter plots, zone heatmaps or density comparisons, use execute_sql with top-level zone:"fixed" (or "personal" for per-pitch sz_bot/sz_top) instead of Python. This returns a native chart-ready table (rendered later by Composer) plus counts, including inside. Use one grouped query even for more than six panels; keep all groups. Split by season across the 2025/26 Statcast change from front to middle of plate. Do NOT compute your own bins or include plate_x/z, sz_top/bot or non-null predicates in this mode. Example shape: {"tool":"execute_sql","years":[2022],"zone":"fixed","sql":"SELECT pitch_type, stand FROM pitches WHERE game_type='R' AND pitch_type IN ('FF','SL')","complete_on_success":true}. Filter by resolved pitcher or batter IDs where relevant. For vs left/right hitters split on stand (batting side), NOT p_throws (pitcher hand). Never add a hand filter on the other role without a user constraint. Select ONLY dimensions for the requested splits (pitcher, batter, pitch_type, stand, p_throws, balls, strikes, game_type, inning, EXTRACT(YEAR FROM game_date) AS season); SELECT COUNT(*) for one panel. Auto-grouped; simple WHERE with AND of = or IN, no aliasing, joins, order or limit. Server computes n, located (valid denominator), inside, cell1..cell9 counts (3×3 top left first), density histogram. Catcher view, x ±17/24 ft, fixed z 1.5–3.5 ft, half-open. This spatial tN supports heat, density and binned scatter (no PNG needed); retain its ref and finish if sufficient. A count of pitches inside or a table of averages cannot supply a location chart. These are centers, not trajectories, calls or intent. For other investigations, keep stable pitcher/batter IDs, season, game_type, pitch_type or other relevant group keys, sample counts and requested ranks in compact result columns where useful for cards, trends and repertoire charts. Always pair each AVG(x) with COUNT(x) as its own sample column. COUNT(*) is not a measured n for nullable speed or spin; avoid filtering one measurement on the presence of another.
+• Prefer a directly useful aggregate when feasible. For ambitious work, leave independently reportable comparisons available if a later extension fails. Use checked CTEs, joins and conditional aggregates at their actual grain; group by traceable dimensions. Windows alone don't aggregate raw observations. A successful local-only result is NOT reportable. Check access feedback; often you can instead aggregate in the same native statement before transforming grouped rows. ONLY when aggregate_input is shown, SQL source=artifacts can count or average native measurements on that one tN: group by unchanged approved dimensions (e.g. pitcher, pitch_type), COUNT(*) AS rows_seen, pair every AVG(x) AS mean_x with COUNT(x) AS measured_x. No row filters, joins, transformations or singleton means on this path. Otherwise re-query the relevant relations with aggregates and GROUP BY. Private inputs never support publishable Python, plots or forwarding to other engines. Group by stable IDs. Use MAX(player_name) only for groups keyed by pitcher, never to label a batter; keep pitcher or batter IDs in the table. Avoid integer division. NEVER round for display in SQL or Python results. Preserve full precision for later reuse, even in final tables; Composer handles display. For actual rounding as part of a definition or bins (not display), set rounding_purpose=defined_method or binning. Format plot labels with f-strings. For dated analyses remember that event labels describe recorded outcomes; truncated plate appearances are not completed ones.
+• For plate location distributions, binned scatter plots, zone heatmaps or density comparisons, use execute_sql with top-level zone:"fixed" (or "personal" for per-pitch sz_bot/sz_top) instead of Python. This returns a native chart-ready table (rendered later by Composer) plus counts, including inside. Use one grouped query even for more than six panels; keep all groups. Split by season across the 2025/26 Statcast change from front to middle of plate. Do NOT compute your own bins or include plate_x/z, sz_top/bot or non-null predicates in this mode. Example shape: {"tool":"execute_sql","years":[2022],"zone":"fixed","sql":"SELECT pitch_type, stand FROM pitches WHERE game_type='R' AND pitch_type IN ('FF','SL')","complete_on_success":true}. Filter by resolved pitcher or batter IDs where relevant. For vs left/right hitters split on stand (batting side), NOT p_throws (pitcher hand). Never add a hand filter on the other role without a user constraint. Select ONLY dimensions for the requested splits (pitcher, batter, pitch_type, stand, p_throws, balls, strikes, game_type, inning, EXTRACT(YEAR FROM game_date) AS season); SELECT COUNT(*) for one panel. Auto-grouped; simple WHERE with AND of = or IN, no aliasing, joins, order or limit. Server computes n, located (valid denominator), inside, cell1..cell9 counts (3×3 top left first), density histogram. Catcher view, x ±17/24 ft, fixed z 1.5–3.5 ft, half-open. This spatial tN supports heat, density and binned scatter (no PNG needed); retain its ref and finish if sufficient. A count of pitches inside or a table of averages cannot supply a location chart. These are centers, not trajectories, calls or intent. For other investigations, keep stable pitcher/batter IDs, season, game_type, pitch_type or other relevant group keys, sample counts and requested ranks in compact result columns where useful for cards, trends and repertoire charts. Pair each AVG(field) with COUNT(field) under the same condition as its measured sample. COUNT(*) is not a measured n for nullable speed or spin; avoid filtering one measurement on the presence of another.
 • Compute requested extrema, ranks (with explicit tie handling) and exact contrasts deterministically on full eligible populations before rounding. Use one aggregate or window if sufficient; for reusable ranked cohorts return one row per ID, selection metric and position. JOIN that membership to compute dependent profiles; distinguish within-group and overall ranks. All CTEs see only the supplied years. Reuse exact cohorts via JOIN t0 ON pitches.pitcher=t0.pitcher with input_artifacts:["t0"], never copy lists. tN names are ready-to-use relations, NOT placeholders or CTE names. If a member appears multiple times, use SELECT DISTINCT on the ID keys BEFORE joining to avoid multiplying counts. SQL source artifacts for SELECTs over full tables. inspect_artifact takes input_artifacts, optional columns, where:{column:value} exact filters, offset, limit, summarize:true for full matching stats. Partial rows cannot establish extremes or absence.
-• Preserve each role's identity, observation grain and denominator. For a two-way player use separate scoped aggregates (also_sql works) rather than merging unlike rates or velocities into one column. Never mix a hitter's exit speed with a pitcher's release speed under one speed alias, even in Python. For native player cards and trends keep a compact long result: one row per player, role and season with corresponding measured counts. Preserve that relation if later computing differences or pivoting to a wide result. Use a grouped SELECT with pitcher or batter (NOT renamed), EXTRACT(YEAR FROM game_date) AS season for multiple seasons, direct AVG(field) and COUNT(field) pairs. Match any conditions on both expressions. A request for an illustrated profile does not call for unrelated counting stats. For a named subject do not filter by player_name even if suggested in the assignment. For pitch usage bars group a single subject/season by pitch_type with COUNT(*). Return these tables, not a substitute PNG. No image needed for a park or teaching board. For custom research (e.g. regressions, different coordinates, non-native metrics or an explicit Python request), choose your own appropriate plot and calculations over publishable results.
+• Preserve each role's identity, observation grain and denominator. For a two-way player use separate scoped aggregates (also_sql works) rather than merging unlike rates or velocities into one column. Never mix a hitter's exit speed with a pitcher's release speed under one speed alias, even in Python. For native charts keep group and period columns alongside measurements and their actual counts. Long and wide tables can work; match conditions on means and counts. Preserve that relation if computing further comparisons. For delegated choices investigate an informative eligible case, not just the candidate list. Use directory_labels or resolve_entity to name a selected ID; a missing label doesn't rule a player out. A request for an illustrated profile does not call for unrelated counting stats. For a named subject do not filter by player_name even if suggested in the assignment. For pitch usage bars group a single subject/season by pitch_type with COUNT(*). Return these tables, not a substitute PNG. No image needed for a park or teaching board. For custom research (e.g. regressions, different coordinates, non-native metrics or an explicit Python request), choose your own appropriate plot and calculations over publishable results.
 • execute_python: input_artifacts:["t0"], code:"import pandas as pd\\ndf=pd.DataFrame(t0['rows'],columns=t0['columns'])\\nresult=df.describe().reset_index()". Full tables bound as variables and inputs['t0']. Read EVERY selected tN['rows'] directly. Never reconstruct data from literal values, even from an earlier conversation; for a comparison load the prior native result too. NumPy, SciPy, pandas and Matplotlib; no host files/network/shell. Assign result to scalar, dict, list of records or DataFrame. For plots set figure=fig INSIDE code (never a top-level JSON field) with clear units, short readable English labels, generous plot margins and non-overlapping legend. Allow for phone width; keep annotations inside the figure. The runtime captures the plot automatically. Never call savefig or show; there are no paths or files. Return numerical findings in result alongside the plot, not a caption or file name. Use None for missing values; NaN and Infinity (including pandas diff first cells) cannot cross JSON. If an image is attached, check readability, axes, scale and units, look for interesting patterns or mistakes and revise where useful. inspect_artifact with visual:true requests another plot by input_artifacts. Confirm any visual impression with actual calculations before reporting numbers.
 • Reuse tables at the correct grain. If grouping keys or denominators were lost, compute the missing contrast on the underlying authorized source. Address specific review gaps. Offer meaningful alternatives under their own names, not as measurements of missing variables. Plate location isn't movement. Whiff% is misses per swing; SwStr% per pitch.
 • Return compact numeric results: calculate the dominant contrasts, turning points or exceptions dynamically from the data. No embedded narrative, pre-written conclusions or hard-coded measurements in result. For a custom non-location scatterplot, include actual paired aggregate coordinates and labels for salient extremes. For follow-ups reuse prior methods and tables for the requested extension. For models include interpretable effect sizes or predicted contrasts at realistic values as useful. Keep measured n and missing counts, denominator, weighting and selection explicit; separate within-player changes from between-player associations. Preserve numeric p-values (no formatting or rounding). Do not mix overlapping populations. Revise locally on errors. Prefer one compact computation over many similar queries. When the core calculation and requested graphics exist, return {"tool":"finish"} immediately. Do not repeat, reformat, rank or augment already sufficient results.'''
 
 
-PROMPT+=''' For a final SQL or non-visual Python computation that will answer the objective if successful, set complete_on_success:true on that call. Prefer a single aggregate computing all requested metrics together; return the final result rather than rechecking or formatting it. Do not use this for intermediate or exploratory queries. For the same measure across engines use one source=auto call with ALL years; the runtime executes the sources independently and returns separate tables. For two different independent SELECTs you may include also_sql:{source,years,sql,input_artifacts?}. Neither may reference the other's output. Combine subjects in one grouped query where possible. Never repeat a registered scan to inspect its rows. When a figure and the requested calculations are already present, check the image, then finish unless there is a material error.'''
+PROMPT+=''' For a final SQL or non-visual Python computation that will answer the objective if successful, set complete_on_success:true on that call. Nominate useful independent outputs with input_artifacts on finish. Avoid rechecking or reformatting known results. Do not use this for intermediate or exploratory queries. For the same measure across engines use one source=auto call with ALL years; the runtime executes the sources independently and returns separate tables. For two different independent SELECTs you may include also_sql:{source,years,sql,input_artifacts?}. Neither may reference the other's output. Combine subjects in one grouped query where possible. Never repeat a registered scan to inspect its rows. When a figure and the requested calculations are already present, check the image, then finish unless there is a material error.'''
 
 
 def catalog(run):
@@ -145,13 +145,19 @@ def display_names(work,table):
     run=work.run
     if table.get('local_only'):return {}
     fields=table['columns']
-    indices=[fields.index(c) for c in id_columns(table) if c in fields and not (c=='pitcher' and 'player_name' in fields)]
+    indices=[fields.index(c) for c in id_columns(table) if c in fields]
     ids={r[i] for r in table['rows'] for i in indices if type(r[i]) is int and 0<r[i]<2**31}
     if not ids:return {}
-    if table['source']=='parquet' and (names:=local_names(work)):
-        labels={str(k):names[k] for k in ids if k in names}
-        if labels:run.event('register_identity')
-        return labels
+    if table['source']=='parquet':
+        try:names=local_names(work)
+        except (KeyError,ValueError,TypeError,OSError):
+            # A missing or unverified optional lookup is not a failed aggregate.
+            run.event('identity_labels_unavailable')
+            return {}
+        if names:
+            labels={str(k):names[k] for k in ids if k in names}
+            if labels:run.event('register_identity')
+            return labels
     if (run.pg_inventory or {}).get('state')!='reader verified' or run.db_left<4:return {}
     try:
         with pg.reader(run) as cur:
@@ -164,6 +170,24 @@ def display_names(work,table):
     except Stop:
         if run.restricted:raise
         return {}  # name enrichment must not discard a completed measurement
+
+
+def candidate_sample(table,limit=3):
+    """A few observed keys in result order, not a ranking or eligibility ruling."""
+    if (table.get('local_only') or table['source'] not in ('parquet','postgres')
+            or 'dimensions' not in table.get('version',{})):return []
+    columns=id_columns(table)
+    if not columns:return []
+    candidates=[];seen=set()
+    for i,row in enumerate(table['rows']):
+        for field,pid in zip(table['columns'],row,strict=True):
+            if field not in columns or type(pid) is not int or not 0<pid<2**31 or pid in seen:continue
+            seen.add(pid)
+            item={'row':i,'column':field,'mlbam':pid}
+            if name:=table.get('labels',{}).get(str(pid)):item['label']=name
+            candidates.append(item)
+            if len(candidates)>=limit:return candidates
+    return candidates
 
 
 def routes(run,years):
@@ -198,7 +222,14 @@ def dispatch(a,work,entities):
     # Freeze bindings against the *same* registry, before executing either
     # proposal. A forward reference cannot become valid by chance.
     with run.timing('dependency_binding'):
-        prepared=[tool(item,work,entities,True) for item in actions]
+        prepared=[]
+        for item in actions:
+            try:prepared.append(tool(item,work,entities,True))
+            except ToolError as exc:
+                # Unknown handles can be accidental forward references. Reject
+                # the pair before dispatch; independent AST errors are local.
+                if len(actions)==1 or str(exc).startswith('unknown request artifact'):raise
+                prepared.append({'error':f'{item.source}: {exc}'})
         jobs={job.key:job for job in prepared if isinstance(job,Native)}
     if len(jobs)>run.tools_left:
         # An affordable independent sibling can still be useful at the limit.
@@ -210,6 +241,8 @@ def dispatch(a,work,entities):
         else:
             with run.timing('artifact_registration'):ref=register(value,work,entities)
             run.analysis_attempts[key]=(ref,None)
+            if jobs[key].reuse and not value.get('local_only') and value['rows']:
+                work.metadata[jobs[key].reuse]=ref
     outputs=[];errors=[]
     for job in prepared:
         if isinstance(job,Native):
@@ -222,6 +255,21 @@ def dispatch(a,work,entities):
         elif view['ref'] not in {v['ref'] for v in outputs}:outputs.append(view)
         else:run.event('analysis_reuse',ref=view['ref'],tool=a.tool)
     if not outputs:raise ToolError('; '.join(errors)[:300])
+    if run.task.visuals:
+        from . import statistical, visual_delivery
+        needs=visual_delivery.requested(run)
+        # Advisory shape only. Compiler eligibility is determined later,
+        # after assessment, retention and the editor's actual selection.
+        for view in outputs:
+            ref=view['ref'];tab=run.tables[ref]
+            if view.get('access') or not tab['rows'] or not tab['version'].get('statistical'):continue
+            shapes={}
+            for option in statistical.proposals({ref:tab},needs):
+                kind=visual_delivery.component(option)
+                if kind in needs or 'chart' in needs:shapes.setdefault(kind,[]).append(option['metrics'])
+            if shapes:
+                view['potential_native_visuals']=shapes
+                view['presentation_note']='Composer can select compatible measured groups if admitted. No need to re-query or draw a duplicate in Python.'
     if len(outputs)==1 and not errors:return outputs[0]
     reuse=('Keep usable results. For local-only outputs, recompute a reportable aggregate directly on the relevant source years.'
            if any(v.get('access') for v in outputs) else
@@ -234,6 +282,27 @@ class Native:
     source: str
     key: tuple
     compute: Callable
+    reuse: tuple | None = None
+
+
+def aggregate_shape(tree):
+    """Normalize *only* unused terminal aggregate aliases for reuse.
+
+    Never execute the normalized tree. An alias referenced anywhere may affect
+    binding in DuckDB (including ORDER BY and other expressions). Older tables
+    keep their actual names, statement, scope and authority.
+    """
+    from sqlglot import exp
+    if not isinstance(tree,exp.Select) or any(e.is_star for e in tree.expressions):return None
+    names=[e.alias_or_name.casefold() for e in tree.expressions]
+    if len(names)!=len(set(names)):return None
+    reserved={c.name.casefold() for c in tree.find_all(exp.Column)} | set(sql_tools.COLUMNS)
+    positions=[i for i,e in enumerate(tree.expressions) if e.alias and e.alias.casefold() not in reserved
+               and isinstance(e.unalias(),(exp.Count,exp.Avg,exp.Sum,exp.Min,exp.Max))]
+    if not positions:return None
+    copy=tree.copy()
+    for i in positions:copy.expressions[i].replace(copy.expressions[i].unalias().copy())
+    return tuple(positions),copy.sql(identify=True,comments=False)
 
 
 def precision_check(action,tree):
@@ -273,6 +342,10 @@ def schema_views(work):
         views['parquet']={'sample_years':list(archive),'pitches':common,
                           'checks':awareness.coverage_checks('parquet',archive,common),
                           **foundation_reader.overview(work,list(archive))}
+        if 'player_seasons' in views['parquet'].get('relations',{}):
+            views['parquet']['subject_keys']='player_id maps to pitcher or batter by role. Reuse selected IDs via JOIN; a missing name is not an empty population.'
+            if foundation_names.enabled(run):
+                views['parquet']['subject_keys']+=' Native grouped IDs can receive directory_labels; identity only, not eligibility.'
         if any(len(c)!=len(common) for c in archive.values()):
             views['parquet']['additional_by_year']={y:sorted(set(c)-set(common)) for y,c in archive.items()}
     if cat.get('postgres',{}).get('state')=='reader verified':
@@ -375,17 +448,27 @@ def tool(a,work,entities,defer=False):
         sql=a.tool=='execute_sql'
         bound=tuple(sorted({v['mlbam'] for group in entities.values() for v in group if sql and str(v['mlbam']) in a.sql}))
         method=(a.source,tuple(sorted(a.years)),canonical,bound,run.established_subject) if sql else a.code
-        key=(a.tool,method,tuple(inputs),a.rounding_purpose,a.zone)
-        if key in run.analysis_attempts:
-            ref,error=run.analysis_attempts[key]
-            run.event('analysis_reuse',ref=ref,tool=a.tool)
-            return {'error':error} if error else preview(ref,run.tables[ref])
+        key=(a.tool,method,tuple(sorted(inputs)) if sql else tuple(inputs),a.rounding_purpose,a.zone)
+        from .assessment import defective_refs
+        def cached(ref,error=None,**detail):
+            run.event('analysis_reuse',ref=ref,tool=a.tool,**detail)
+            if error:return {'error':error}
+            if ref in defective_refs(run):
+                return {'error':'This method produced a defective result. Correct the method or its inputs, not just the output labels.'}
+            return preview(ref,run.tables[ref])
+        if key in run.analysis_attempts:return cached(*run.analysis_attempts[key])
+        shape=aggregate_shape(tree) if sql and not a.zone and not inputs else None
+        reuse=(a.source,tuple(sorted(a.years)),shape,bound,run.established_subject,a.rounding_purpose) if shape else None
+        if reuse and (ref:=work.metadata.get(reuse)):
+            view=cached(ref,reason='only aggregate aliases changed')
+            if 'error' not in view:view['reuse']='Only output labels changed. Use this actual ref and its existing column names.'
+            return view
         def compute():
             try:return calculate(a,work,inputs,lineage)
             except (Stop,ValueError,ImportError,OSError,KeyError,sqlite3.Error,TypeError,OverflowError) as exc:
                 if run.restricted or str(exc)=='deadline':raise
                 return ToolError(str(exc)[:300] if isinstance(exc,(ToolError,Stop,ImportError)) else 'invalid or unavailable input: '+type(exc).__name__)
-        return Native(a.source if sql else 'python',key,compute)
+        return Native(a.source if sql else 'python',key,compute,reuse)
     ref=register(calculate(a,work,inputs,lineage),work,entities)
     return preview(ref,run.tables[ref])
 
@@ -411,6 +494,7 @@ def calculate(a,work,inputs,lineage):
         import sys
         from importlib import metadata
         version={'runtime':'bubblewrap/seccomp','python':sys.version.split()[0],'packages':{}}
+        if private:version['release_feedback']='Python over private inputs stays local. Aggregate the authorized native source in SQL first, then run Python on the eligible result.'
         for package in ('numpy','pandas','scipy','matplotlib'):
             try:version['packages'][package]=metadata.version(package)
             except metadata.PackageNotFoundError:pass
@@ -432,6 +516,11 @@ def register(table,work,entities):
     run=work.run;ref=f't{len(run.tables)}';source=table['source']
     table['entities']={k:list(v) for k,v in entities.items() if v}
     table['labels']=display_names(work,table) if source in ('postgres','parquet') and run.acquiring() else {}
+    if table['version'].get('projection_of'):
+        original=run.tables[table['inputs'][0]]
+        cols=[table['columns'].index(k) for k in id_columns(table) if k in table['columns']]
+        ids={str(row[j]) for row in table['rows'] for j in cols}
+        table['labels']={k:v for k,v in original.get('labels',{}).items() if k in ids}
     if any(e['event']=='register_identity' for e in run.events):table['version']['register_identity']=True
     run.tables[ref]=table
     run.acquired(ref,'unassessed analysis')
@@ -496,8 +585,12 @@ def rank_inputs(run):
 
 
 async def analyze(objective,work,call):
+    from .role_settings import settings
     run=work.run;rank_inputs(run)
     entities=run.entity_candidates
+    from .assessment import defective_refs
+    conflicts=set(run.task.assessments[-1]['conflicts'] if run.task.assessments else ())
+    invalid=defective_refs(run,disputed=conflicts) | conflicts
     # Cache the assignment's INPUT state. Its outputs may themselves enable
     # the next calculation. Neither a new assessment ID nor an unchanged
     # advisory repair opens another attempt. Native SQL/Python reuse is stricter.
@@ -507,7 +600,7 @@ async def analyze(objective,work,call):
                        if r['status'] not in ('supported','context'))
     def inputs():
         return ('analysis',' '.join(objective.casefold().split()).strip('.?!'),len(run.results),len(run.passages),
-                frozenset(t['digest'] for t in run.tables.values() if t['rows'] and
+                frozenset((t['digest'],t['code']) for k,t in run.tables.items() if k not in invalid and t['rows'] and
                           (not t.get('local_only') or t.get('version',{}).get('aggregate_input'))),
                 run.established_subject,work.fact_dependency,tuple(k for k,v in entities.items() if v),repair,open_support)
     basis=inputs()
@@ -520,9 +613,6 @@ async def analyze(objective,work,call):
     schemas=schema_views(work)
     run.context.logical_fields={k:v['pitches'] for k,v in schemas.items()}
     requested=False;considered_method=False
-    from .assessment import defective_refs
-    conflicts=set(run.task.assessments[-1]['conflicts'] if run.task.assessments else ())
-    invalid=defective_refs(run,disputed=conflicts) | conflicts
     source_passages=[(j,p) for j,p in enumerate(run.passages) if f'p{j}' not in invalid and knowledge_runtime.source_allowed(run,p)]
     if anchor:=run.external_prerequisite or work.fact_dependency:
         from .state import key as outcome_key
@@ -540,9 +630,17 @@ async def analyze(objective,work,call):
             recent.insert(0,item)
         inventory=[]
         visible={v['ref'] for item in recent if isinstance(r:=item['result'],dict) for v in r.get('separate_results',[r]) if 'ref' in v}
-        for k,t in reversed(run.tables.items()):
-            if k in visible:inventory.append({'ref':k,'see':'recent_tools'})
-            else:inventory.append(preview(k,t,limit=0 if len(inventory)>=6 else 6,budget=1050))
+        priority=dict.fromkeys([*reversed(list(run.tables)[start:]), *run.analysis_focus,
+                                *(k for req in run.task.requirements for k in req.refs if k in run.tables), *reversed(run.tables)])
+        room=min(24000,settings('analytics').context_bytes//3)
+        for k in priority:
+            t=run.tables[k]
+            if k in visible:inventory.append({'ref':k,'see':'recent_tools'});continue
+            view=preview(k,t,limit=0 if len(inventory)>=6 else 6,budget=1050)
+            if size(view)>room and not t.get('local_only'):
+                view={'ref':k,'source':t['source'],'total_rows':len(t['rows']),'inspect_for_scope_and_values':True}
+            if use:=review.get('table_use',{}).get(k):view['assessment']=use
+            inventory.append(view);room-=size(view)
         data={'objective':objective if objective!=work.question else 'original question','question':work.question,'prior_ids':work.prior_ids,
               'earlier':getattr(work,'earlier',{}),'previous_scopes':getattr(work,'prior_scopes',[]),'established_subject':run.established_subject,
               'source_passages':[{'ref':f'p{j}','text':p.text,'title':p.title,'representation':p.fetched_from,'published_not_event_date':p.index_published} for j,p in source_passages[-20:]],
@@ -550,21 +648,23 @@ async def analyze(objective,work,call):
               'entities':entities,'recent_tools':recent,'steps_left':run.limits.analytics_steps-i}
         if invalid:data['invalid_inputs_do_not_reuse']=sorted(invalid)
         if run.tables:
-            data['decision']='Check actual groups, periods, denominators and review gaps. Use existing relations if sufficient; reaggregate authorized pitches when a lost dimension prevents the requested comparison. Finish with useful publishable refs once the findings exist.'
+            data['decision']='Check actual groups, periods, denominators and review gaps. Reuse existing results; compute only material missing contrasts. Finish with the useful reportable refs, even if a harder extension failed.'
+        if run.task.understanding and run.task.understanding.delegated:
+            data['selection_context']={k:sample for k in list(priority)[:4] if k not in invalid and (sample:=candidate_sample(run.tables[k]))}
         if run.role_seconds('analytics')<run.finalization_seconds*.3 and run.tables:data['time_note']='Finish as soon as the core results are ready. Avoid optional work.'
         if stalled:
             data['recovery']='No new usable result. Correct the failed operation or change method. Do not repeat it.'
             result=steps[-1]['result']
             if isinstance(result,dict) and any(v.get('access') and not v.get('aggregate_input')
                                                for v in result.get('separate_results',[result])):
-                data['recovery']=('Use the listed relation at the desired grain. Aggregate directly FROM that relation or its JOIN '
-                    'without intermediate row-level aliases, CASE or window CTEs. GROUP BY native dimensions; put conditions '
-                    'inside aggregate FILTER or separate tagged SELECTs (UNION ALL). Transform grouped results in an outer query.')
+                data['recovery']='Check access feedback. Aggregate directly over native dimensions, using conditional FILTER counts and means. Derive further statistics from eligible groups, not a private extract.'
+            elif stalled>1:
+                data['recovery']='The obstacle persists. Reconsider grain, dimensions, period or statistical method. A justified subset needs explicit selection, size and limitations. Do not silently change the user’s constraints.'
         if work.run.tables and not steps:
             if retained:=[ref for ref,t in run.tables.items() if 'retained_from' in t.get('version',{})]:
                 data['reuse']='For the same cohort, query the existing relations '+', '.join(retained)+' directly. Do not re-rank it. SELECT DISTINCT on the key first for repeated IDs.'
             from .artifacts import methods
-            data['input_methods']=methods(run.tables,list(run.tables)[-3:],budget=4000)
+            data['input_methods']=methods(run.tables,list(priority)[:4],budget=5000,deduplicate=True)
         if steps:
             last_step=steps[-1]
             if last_step['tool']=='inspect_artifact' and last_step['args'].get('visual'):
@@ -581,7 +681,8 @@ async def analyze(objective,work,call):
         run.event('timing',stage='analytics_context',elapsed_us=round((monotonic()-build)*1_000_000))
         action=await call('analytics',PROMPT,data,Action,run)
         if action.tool=='finish':
-            nominated=tuple(dict.fromkeys(k for k in action.input_artifacts if k in run.tables and not run.tables[k].get('local_only')))
+            nominated=tuple(dict.fromkeys(k for k in action.input_artifacts if k in run.tables and k not in invalid
+                                          and run.tables[k]['rows'] and not run.tables[k].get('local_only')))
             if nominated:run.analysis_focus=nominated
             finished=True;break
         if action.tool=='request_research':
@@ -628,21 +729,26 @@ async def analyze(objective,work,call):
         if memoize and 'ref' in result:step['ref']=result['ref']
         if not progress:step['feedback']=last
         steps.append(step)
+        sibling_errors=result.get('errors',[]) if isinstance(result,dict) else []
         run.event('analytics_tool',tool=action.tool,source=action.source,status='ok' if progress else last,stalled=stalled,
+                  **({'sibling_errors':sibling_errors} if sibling_errors else {}),
                   **({'args':args,'output':result if action.tool in ('resolve_entity','inspect_schema','inspect_artifact','execute_sql','execute_python') else None} if run.diagnostics else {}))
         if memoize and action.complete_on_success and not result.get('error') and not result.get('errors'):
             views=result.get('separate_results',[result])
             if all(v['total_rows'] and not v.get('access') and not v.get('figure') for v in views):
                 run.analysis_focus=tuple(v['ref'] for v in views)
-                finished=True;break
-        if progress:failures.clear()
+                failures.clear();finished=True;break
+        if sibling_errors:
+            last=sibling_errors[-1];failures.append(last)
+            if last not in run.context.analysis_feedback:run.context.analysis_feedback.append(last)
+        elif progress:failures.clear()
         else:
             failures.append(last)
             if last not in run.context.analysis_feedback:run.context.analysis_feedback.append(last)
         if stalled>=max(5,run.limits.no_progress_rounds) or stalled>=3 and len(set(failures[-3:]))==1:break
     useful=any(t['rows'] and not t.get('local_only') for t in list(run.tables.values())[start:])
     existing=any(t['rows'] and not t.get('local_only') and ref not in invalid for ref,t in run.tables.items())
-    gap=None if not requested and (useful or existing and finished and not failures) else last
+    gap=None if not requested and not failures and (useful or existing and finished) else last
     work.metadata[basis]=gap
     # A successful handoff is not a new input by itself. Only an unfinished
     # intermediate, new evidence or a changed review can resume this assignment.

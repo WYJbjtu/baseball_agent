@@ -22,13 +22,13 @@ class VisualMember(Strict):
 
 class VisualNeed(Strict):
     kind: Literal['identity', 'players', 'trend', 'mix', 'locations', 'heat', 'density', 'scatter',
-                  'park', 'field', 'zone', 'board', 'chart', 'python']
+                  'park', 'field', 'zone', 'board', 'chart', 'bars', 'relationship', 'python']
     quote: str = Field(min_length=1, max_length=2400)
     count: int = Field(default=1, ge=1, le=2048)
     members: list[VisualMember] = Field(default_factory=list, max_length=60)
 
 
-INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote from this question. Do not infer a required visual from a comparison, example, suggestion or delegated choice. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line, mix = repertoire, locations = measured plate distribution (prefer heat, density or scatter if specified), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For multiple trends, prefer a separate entry per series, count 1 with its own subject, role and years. Use subject only for a literal player name, ID, club or venue in this question or a continued earlier user request. Include only user-specified scope: exact numeric year, role, game_type (R regular), pitch_type code, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
+INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote from this question. Do not infer a required visual from a comparison, example, suggestion or delegated choice. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line (one chart can show multiple groups), bars = category bar chart, relationship = numeric scatter plot, mix = repertoire, locations = measured plate distribution (heat, density or scatter ONLY for plate locations), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For one multi-line comparison use one trend, count 1 with all its members. Request separate trends only when explicitly asked. Use subject ONLY for a named player, ID, club or venue, copied literally. For population series omit subject and role. A pitch, statistic or population is NOT a named entity: use pitch_type alone for a pitch code. Include only user-specified scope: numeric year, player role, game_type (R regular), pitch_type, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
 
 
 def record(run, question, needs, *, prior=(), continuing=False):
@@ -54,7 +54,7 @@ def record(run, question, needs, *, prior=(), continuing=False):
         spec = dict(kind=need.kind, quote=need.quote, count=need.count)
         if members and need.kind not in ('chart', 'python'):
             spec['members'] = members
-            if need.kind != 'trend':
+            if need.kind not in ('trend','bars','relationship'):
                 spec['count'] = max(need.count, len(members))
         if spec not in active:
             active.append(spec)
@@ -78,6 +78,8 @@ def component(spec):
         return spec['view']
     if kind == 'locations':
         return spec['display']
+    if kind == 'chart':
+        return {'bars':'bars','lines':'trend','scatter':'relationship'}[spec['display']]
     return kind
 
 
@@ -90,9 +92,17 @@ def _units(run, *, scoped=False):
             spec = item['spec']
             name = component(spec)
             separate = spec['kind'] in ('identity', 'players', 'locations')
+            if spec['kind']=='chart':
+                from .statistical import units
+                per_line=name=='trend' and requested(run).get('trend',0)>1
+                for signature,scopes in units(run,item,per_line,scoped):
+                    if (name,signature) not in seen:
+                        seen.add((name,signature))
+                        yield name,index,scopes
+                continue
             if name == 'trend':
                 # Repeating a chart at a second anchor isn't a second series.
-                series = tuple((k, r.get('metrics', {}).get('m0', {}).get('column')) for k, r in item['records'].items())
+                series = tuple(sorted((k, r.get('metrics', {}).get('m0', {}).get('column')) for k, r in item['records'].items()))
                 if (name, series) in seen:
                     continue
                 seen.add((name, series))
@@ -126,7 +136,7 @@ def delivered(run):
 
 
 FAMILIES = {'locations': ('heat', 'density', 'scatter'), 'board': ('field', 'zone'),
-            'chart': ('trend', 'mix', 'heat', 'density', 'scatter', 'python')}
+            'chart': ('trend', 'mix', 'heat', 'density', 'scatter', 'bars', 'relationship', 'python')}
 
 
 def missing(required, sent):
@@ -163,7 +173,7 @@ def _coverage(run):
         # A single common scope applies across a requested quantity. Trend
         # points must occur together, not on unrelated charts.
         trend = need['kind'] == 'trend'
-        groups = [members] if trend or len(members) <= 1 else [[m] for m in members]
+        groups = [members] if need['kind'] in ('trend','bars','relationship') or len(members) <= 1 else [[m] for m in members]
         if trend and need['count'] > 1:
             # One request may enumerate all points for two distinct roles or
             # subjects. Never spread one series' required years across charts.
@@ -225,7 +235,7 @@ def report(run):
     """Project only bounded producer-defined enums and handles. Never forward exceptions."""
     required, sent = requested(run), delivered(run)
     available, selected, compiled, rejected = [], [], [], []
-    reviewed, offered, admitted = [], [], []
+    reviewed, offered, admitted, selectors = [], [], [], []
     catalog = False
     acquired = []
     normalized = attempted = repaired = 0
@@ -238,10 +248,11 @@ def report(run):
             available = e['options']
         elif event == 'visual_context':
             if e['role'] == 'judge':
-                reviewed = e['tables']
+                reviewed = list(dict.fromkeys([*reviewed,*e['tables']]))
             else:
                 offered = e['tables']
                 catalog = e['catalog']
+                selectors = e.get('selectors',[])
         elif event == 'assessment':
             admitted = e.get('tables', [])
         elif event == 'native_delivery' and e.get('provisional'):
@@ -262,7 +273,8 @@ def report(run):
         return None
     accepts = {kind: list(FAMILIES.get(kind, (kind,))) for kind in required}
     deficit, _, matched = _coverage(run)
-    return dict(requested=required, accepts=accepts, available=available, catalog=catalog,
+    return dict(requested=required, accepts=accepts, available=list(dict.fromkeys(available)), catalog=catalog,
+                selector_options=selectors,
                 acquired=acquired, judge=reviewed, admitted=admitted,
                 composer=offered, selected=selected, compiled=compiled, rejected=rejected,
                 normalized=normalized, repair_attempted=attempted, repaired=repaired,

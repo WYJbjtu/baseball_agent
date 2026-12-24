@@ -128,3 +128,34 @@ test('local research inspector is collapsed, text only, and exports just this re
   inspector.children.find(el=>el.name==='button').click();
   assert.equal(filename,'baseball-research.json');assert.deepEqual(JSON.parse(await blob.text()),receipt);
 });
+
+test('statistical renderer keeps exact groups, units, source and missingness without player assets',()=>{
+  class Element {
+    children=[];style={};text='';
+    constructor(tag){this.tag=tag;}
+    setAttribute(){}
+    append(...children){this.children.push(...children);}
+    set innerHTML(_){throw Error('unsafe HTML');}
+    set textContent(s){this.text=s;}
+    get textContent(){return this.text+this.children.map(x=>x.textContent).join(' ');}
+  }
+  const ctx=vm.createContext({document:{createElement:k=>new Element(k),createElementNS:(_,k)=>new Element(k)}});
+  for(const source of ['boards','visuals'])vm.runInContext(fs.readFileSync(path.join(__dirname,`../ballagent/ui/${source}.js`),'utf8'),ctx);
+  const records=Object.fromEntries(Array.from({length:12},(_,i)=>['t0:'+i,{
+    year:2018+Math.floor(i/2),group:i%2?'SI':'FF',values:[{value:93.125+i/4,n:12345+i}]}]));
+  const spec={v:1,kind:'chart',grain:'pitches',periods:[2018,2019,2020,2021,2022,2023],total:12,sources:{t0:'[1] t0 · parquet'},
+    refs:Object.keys(records),metrics:[{label:'mean pitch speed',column:'v',definition:'AVG(release_speed)',unit:'mph'}],clauses:["WHERE game_type = 'R'"]};
+  for(const display of ['lines','bars','scatter']){
+    if(display==='scatter'){
+      spec.metrics.push({label:'mean spin',column:'s',definition:'AVG(release_spin_rate)',unit:'rpm'});
+      Object.values(records).forEach((row,i)=>row.values.push({value:2100+i,n:456}));
+    }
+    const view=ctx.Scorebook.render({...spec,display},records);
+    assert.equal(view.className,'statistical '+display);
+    for(const text of ['FF','SI','mph','93.125','12,345','[1] t0 · parquet','AVG(release_speed)'])assert.ok(view.textContent.includes(text),text);
+  }
+  records['t0:0'].values[0]={value:null,n:0};
+  assert.equal(ctx.Scorebook.render({...spec,display:'scatter'},records).className,'unavailable');
+  spec.metrics.pop();Object.values(records).forEach(row=>row.values.pop());
+  assert.match(ctx.Scorebook.render({...spec,display:'bars'},records).textContent,/missing measurement/);
+});

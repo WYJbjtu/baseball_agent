@@ -9,25 +9,110 @@ from .model import FinalizationReserve
 from .role_settings import settings
 
 
+def fit_evidence(run, role, data, capacity):
+    """Last-resort paging. Keep the request, constraints and qualifications;
+    fit whole citation bundles, never clipped rows, methods or source excerpts.
+    The artifact store and the appendix are independent of this projection.
+    """
+    from .artifacts import size, methods, preview, location_view
+    writing=role=='composer'
+    source_key='evidence_lines' if writing else 'passages'
+    optional={'analysis_tables',source_key,'numeric_checks','methods','method_ref','current_support',
+              'visual_refs','presentation_options_not_evidence','knowledge_guidance_not_evidence',
+              'playbook_not_evidence','research_activity_not_evidence','source_catalog_not_evidence',
+              'observed_logical_fields','recent_analytical_limitations','specialist_requests_not_evidence',
+              'retrieval_fit_not_support','acquisition_state','feasible_deliverable_not_evidence'}
+    packet={k:v for k,v in data.items() if k not in optional}
+    if writing:packet['basis_lines']=[]
+    packet.update(analysis_tables=[],visual_refs=[],projection_limited='Selected evidence only. Omitted material is not missing data. Cite only supplied evidence; check actual methods and scope.')
+    packet[source_key]=[]
+    if writing:packet['methods']=[]
+    # A requested inspection takes priority over an automatic preview.
+    requested={v['ref'] for v in packet.get('requested_pages',())}
+    focus=set(run.analysis_focus) | requested
+    primary={next(iter(run.task.supporting_refs(r) or r.refs),None) for r in run.task.requirements}
+    views={v['ref']:v for v in data.get('analysis_tables',[]) if not v.get('access')}
+    sent=set();room=capacity-size(packet)-128
+    sources=list(data.get(source_key,()))
+    if not writing:
+        # The Judge's integer source references are original passage indices,
+        # never positions within this page.
+        sources=[dict(row,index=int(row['ref'][1:])) for row in sources]
+        if fresh:=data.get('review_delta',{}).get('new_passages'):
+            sources.sort(key=lambda row:row['ref'] not in fresh)
+    # Don't let a run of small tables crowd out every source defining the
+    # subject. Reserve the actual cost of one fitting citation, not a quota.
+    reserve=next((size(row)+12 for row in sources if size(row)+12<=room),0)
+    room-=reserve
+    for ref in sorted(reversed(views),key=lambda k:(k not in requested,k not in focus,k not in primary)):
+        old=views[ref];tab=run.tables[ref]
+        # Even the compact version preserves measured n, filters and grouping
+        # metadata. The full original query is not a model-authored summary.
+        view=preview(ref,tab,limit=3,budget=min(1600,max(0,room//3)))
+        view.update({k:old[k] for k in ('citation','prior_turn') if k in old})
+        if view.get('spatial'):view=location_view(tab,view,min(5000,room))
+        if writing:
+            chain=methods(run.tables,[ref],budget=max(0,room-size(view)-256))
+            chain=[m for m in chain if m['ref'] not in sent]
+        else:
+            chain=[]
+            if size(tab['code'])+size(view)+32<=room:view['method']=tab['code']
+            else:view['method_omitted']=True
+        cost=size(view)+size(chain)+32
+        if cost>room or not (view.get('rows') or view.get('structured_sample') or view.get('location_summary') or ref in requested):continue
+        packet['analysis_tables'].append(view);room-=cost
+        if ref in data.get('visual_refs',()):packet['visual_refs'].append(ref)
+        if writing:
+            packet['basis_lines'].append(view['citation'])
+            packet['methods'].extend(chain);sent.update(m['ref'] for m in chain)
+    room+=reserve
+    for row in sources:
+        cost=size(row)+12
+        if cost>room:continue
+        packet[source_key].append(row);room-=cost
+        if writing:packet['basis_lines'].append(row['citation'])
+    if writing:
+        if data.get('basis_lines') and not packet['basis_lines']:return data  # genuinely no room
+        packet['basis_lines'].sort()
+        refs={v['ref'] for v in packet['analysis_tables']}
+        catalog=data.get('presentation_options_not_evidence',{})
+        choices=[s for s in catalog.get('compatible_selectors',()) if set(s.get('refs',[s.get('ref')]))<=refs]
+        compact={'compatible_selectors':choices[:8]}
+        if choices and size(compact)+64<=room:packet['presentation_options_not_evidence']=compact
+    elif not packet['analysis_tables'] and not packet[source_key] and not packet.get('results'):
+        return data
+    run.event('evidence_paged',role=role,tables=len(packet['analysis_tables']),other=len(packet[source_key]))
+    return packet
+
+
 class Prompts:
     def __init__(self,run,work,initial):
         self.run,self.work,self.initial=run,work,initial
 
-    def evidence(self,web_gap,analysis_gap,role='judge'):
+    def evidence(self,web_gap,analysis_gap,role='judge',*,revisit=False):
         r=self.run
         from .artifacts import evidence_views,review_views
         if r.product_meter and role=='planner':
             from .planning import brief
             return brief(self.work,self.initial,None,r.context.direction,web_gap,analysis_gap)
+        delta={}
         if r.product_meter:
+            from .assessment import review_tables
+            selection=review_tables(r,revisit=revisit)
             budget=min(settings(role).context_bytes*2//3,48000 if role=='judge' else 12000)
-            # A new Analytics nomination doesn't demote an independent part
-            # of the question to a two-row preview on the next review.
-            focus=(*r.analysis_focus, *(ref for req in r.task.requirements for ref in req.refs if ref in r.tables))
-            tables=review_views(r.tables,budget,focus)
+            # Preserve the primary comparison and its reusable basis, without
+            # serializing old, closed investigations on every incremental read.
+            focus=(*r.analysis_focus, *(ref for req in r.task.requirements for ref in req.refs if ref in selection))
+            tables=review_views(selection,budget,focus)
+            if r.task.assessments:
+                prior=r.task.assessments[-1]
+                delta['review_delta']={'new_tables':list(r.tables)[prior.get('tables_seen',0):],
+                                       'new_passages':[f'p{i}' for i in range(prior.get('passages_seen',0),len(r.passages))],
+                                       'earlier_tables_inspect_by_ref':{k:use for k,use in prior.get('table_use',{}).items() if k not in selection},
+                                       'existing_conflicts':prior['conflicts']}
         else:tables=evidence_views(r.tables)
         provenance={f'p{i}':web.PROVIDERS[p.fetched_from] for i,p in enumerate(r.passages) if p.fetched_from in web.PROVIDERS}
-        return {**self.initial,**({'passage_representations':provenance} if provenance else {}),
+        return {**self.initial,**delta,**({'passage_representations':provenance} if provenance else {}),
                 'analysis_tables':tables,'outcomes':r.outcomes,'requirements':r.task.view(),'results':[{'index':i,**row.native()} for i,row in enumerate(r.results)],
                 'passages':[{'ref':f'p{i}',**p.native()} for i,p in enumerate(r.passages)
                             if p.fetched_from not in web.PROVIDERS or knowledge_runtime.source_allowed(r,p)],
@@ -45,8 +130,9 @@ class Prompts:
                     'source_constraints':{'exclude_local_material':r.context.local_material_excluded,
                                           'publisher_scope':r.context.publisher_scope,'collection':r.context.required_collection}}
         if r.product_meter:
-            from .planning import summaries, table_index
+            from .planning import summaries, table_index, deliverable_now
             return {'phase':phase,'question':r.task.question,'objective_status':r.task.status,'requirements':r.task.view(),
+                    'deliverable_now':deliverable_now(r),
                     'analysis_inventory':table_index(r),'open_outcomes':[f'o{i}' for i,req in enumerate(r.task.requirements) if req.quote in r.task.gaps],
                     'resumed_user_requests':r.task.originals,'assessment_not_evidence':summaries(r),
                     'plans':r.context.revisions,'waiting':self.work.pending(),'limitations':limits,'can_replan':bool(room),
@@ -80,7 +166,7 @@ class Prompts:
         if self.run.product_meter and role in ('orchestrator','planner'):
             data={**data,'presentation_capabilities_not_evidence':{
                 'composer_only':'Player and team identities from established names and the local asset library, built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup, metric or analysis needed to illustrate. Not evidence for factual claims.',
-                'native_tables':'Composer renders player cards, season trends, pitch usage bars and plate distributions (execute_sql zone) AFTER research. If the measurements exist, do not commission their rendering or a replacement plot from Analytics. Analytics Python is for custom plots.'}}
+                'native_tables':'Composer can bind verified grouped or wide measurements, temporal series, category comparisons, player cards, pitch usage bars and plate distributions (execute_sql zone). Keep groups, periods, stable IDs where relevant, measures and denominators. No new acquisitions for layout. Use Analytics Python for custom plots.'}}
         if self.run.product_meter and role in ('planner','analytics','judge','composer'):
             from .visual_delivery import requested
             if needs:=requested(self.run):
@@ -212,9 +298,16 @@ class Prompts:
         if config and len(raw)>config.context_bytes and 'playbook_not_evidence' in data:
             data={k:v for k,v in data.items() if k!='playbook_not_evidence'}
             raw=encode(data)
-        if config and role=='composer' and len(raw)>config.context_bytes and 'presentation_options_not_evidence' in data:
-            # Optional catalog hints must be discarded before shrinking evidence.
-            data={k:v for k,v in data.items() if k!='presentation_options_not_evidence'}
+        if config and len(raw)>config.context_bytes:
+            # Optional catalog and guidance material cannot crowd out the
+            # actual measurements or checked selectors for an explicit request.
+            data={k:v for k,v in data.items() if k not in ('knowledge_guidance_not_evidence','method_scope')}
+            if role=='composer' and 'presentation_options_not_evidence' in data:
+                required={n['kind'] for n in self.run.task.visuals}
+                keep={'compatible_selectors','published','identity_options'}
+                if required & {'field','park','board'}:keep.add('park_editions')
+                options={k:v for k,v in data.pop('presentation_options_not_evidence').items() if k in keep}
+                if options:data['presentation_options_not_evidence']=options
             raw=encode(data)
         if config and len(raw)>config.context_bytes and role in ('judge','planner','composer') and data.get('analysis_tables'):
             # An inspection, many passages, or mandatory scope can change the
@@ -230,17 +323,24 @@ class Prompts:
                 if view.get('spatial'):
                     smaller[i]=location_view(self.run.tables[view['ref']],view,size(view)+room-size(smaller))
             data={**data,'analysis_tables':smaller};raw=encode(data)
+        if (config and len(raw)>config.context_bytes and role in ('judge','composer') and
+                (data.get('analysis_tables') or data.get('passages') or data.get('evidence_lines'))):
+            data=fit_evidence(self.run,role,data,config.context_bytes);raw=encode(data)
         if len(raw)>(config.context_bytes if config else 48000):
             if role!='semantic_interpreter':self.run.finalizing_for_capacity=True
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
             raise FinalizationReserve('context_capacity')
         r=self.run
         if config and role in ('judge','composer') and schema.__name__!='VisualRepair':
+            catalog=data.get('presentation_options_not_evidence',{})
+            from .presentation import selection
             r.event('visual_context', role=role, tables=[v['ref'] for v in data.get('analysis_tables',[])
-                    if 'ref' in v and not v.get('access')], catalog='presentation_options_not_evidence' in data)
+                    if 'ref' in v and not v.get('access')], catalog=bool(catalog),
+                    selectors=list(dict.fromkeys(selection(s) for s in catalog.get('compatible_selectors',()))),
+                    **({'citations':data['basis_lines']} if 'basis_lines' in data else {}))
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),
                 rows=[v.get('index',v.get('ref')) for v in data.get('results',data.get('rows',[]))],
-                passages=list(range(len(data.get('passages',data.get('originals',[]))))),
+                passages=[v.get('index',i) if isinstance(v,dict) else i for i,v in enumerate(data.get('passages',data.get('originals',[])))],
                 **({'projection':{k:data[k] for k in ('requirements','objective_status','phase','prior_ids','steps_left','source_catalog_not_evidence','basis_lines','admitted_refs') if k in data},
                     'table_views':[{k:v.get(k) for k in ('ref','total_rows','complete','method_omitted')}|{'visible_rows':len(v.get('location_summary',v.get('rows') or []))} for v in data.get('analysis_tables',data.get('artifacts',[]))]} if r.diagnostics else {}),
                 knowledge_guidance=[v['ref'] for key in ('knowledge_guidance_not_evidence','playbook_not_evidence') for v in data.get(key,[])],

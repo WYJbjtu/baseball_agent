@@ -15,7 +15,7 @@ from pydantic import Field, TypeAdapter, ValidationError, field_validator
 from . import identity
 from .domain import Strict
 from .teams import ALIASES, CLUBS
-from .visual_delivery import component
+from .visual_delivery import component, requested
 
 ASSETS = Path(__file__).with_name('ui') / 'assets'
 FENCE = re.compile(r'(?im)^[ \t]*(?:```|:::)[ \t]*visuals?\b[ \t]*')
@@ -53,7 +53,7 @@ Write the complete answer FIRST. Deliver explicitly requested components (see re
 • For each play verify the sequence: fielder → receiver → next receiver. Movement {"type":"move","points":["F3","1B"]} (blue dotted) starts at the COVERING fielder, not the thrower. A throw {"type":"throw","points":["SS","2B"]} (brick solid) goes to the receiving bag or exact cutoff point. Actions are chronological. After a move, the named defender is at that destination for subsequent actions. Start the next throw THERE. One per leg, in order. Draw NO throw when holding. No other action types. No simultaneous alternative outcomes: use separate boards near their paragraphs or explain the alternative in prose. Only use view:"zone" for pitching targets, never a field or decision tree. Catcher view [0,0] lower left to [1,1] upper right, numbered markers for illustrative targets, not trajectories.
 • Dated schematic: {"kind":"park","park":"CODE@2025","after":1} (ONLY these three keys, never title or view) or add "park":"CODE@2025" to a field board. Replace CODE with the club abbreviation. Markers use short position initials; describe responsibilities in legend instead of long marker labels. For a named park lesson use the same dated park key on both the field board and any requested park profile; these built-in presentation assets work without research or images. Select the exact key from park_editions for an appropriate venue, never depict another season with it. For unsupported years omit park; generic field. Park assets are not evidence for facts in prose. Do not claim you cannot show an illustration simply because no figures are attached.
 '''
-MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. A compatible single-table annual population trend can also show contact shares or measured characteristics without player cards. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For a line chart across years use {"kind":"trend","ref":"t0","metrics":[{"column":"speed","unit":"mph","n":"n"}],"after":1}. Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
+MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. A compatible single-table annual population trend can also show contact shares or measured characteristics without player cards. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For lines across years COPY the compatible selector (chart with display lines, or trend when offered). Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
 • For a native plate distribution use {"kind":"locations","ref":"t0","display":"heat"} (or display:"density" or "scatter" for binned locations). Use all groups for the requested comparison; one selector automatically splits up to 36 groups into ≤6 panels per page with a common scale. Optional zero-based rows in desired order. Use refs:["t0","t1"] instead of ref for separate comparable tables. Use separate selectors with different rows and after for distinct comparisons near their interpretations; each selector has its own scale. Six pages TOTAL across all visuals. Never draw measured locations yourself. No locations without a native distribution.\n'''
 
 
@@ -77,6 +77,8 @@ def suggestions(run):
     if run.assessment and run.assessment.table_lines:
         guide += MEASURES
         catalog['compatible_selectors'] = selectors(run)
+        if any(s['kind']=='chart' for s in catalog['compatible_selectors']):
+            guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset, scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Preserve the exact population, metric, filters and selected rows; name a subset as such.\n'''
     if run.assessment and run.assessment.private_lines:
         guide += ' Board labels are unavailable for this turn due to source rights. Do not select boards.\n'
     return guide, catalog
@@ -223,7 +225,13 @@ class Locations(Selection):
     display: Literal['heat', 'density', 'scatter'] = 'heat'
 
 
-SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations | Identity, Field(discriminator='kind')])
+class Chart(Selection):
+    kind: Literal['chart']
+    display: Literal['lines','bars','scatter']
+    metrics: list[Column] = Field(min_length=1,max_length=6)
+
+
+SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations | Identity | Chart, Field(discriminator='kind')])
 
 
 def drawing(view, question):
@@ -444,6 +452,7 @@ def player(t, values, role, source, version):
         from .sql_tools import GROUP_FIELDS, PITCHES
         # Keep projected pitch splits visible, including an unclassified group.
         for key in sorted(dims.keys() & GROUP_FIELDS & set(PITCHES)):
+            if key=='game_year' and version.get('season_column'):continue
             filters.append(f"{key.replace('_', ' ')}: {dims[key] if dims[key] is not None else 'unknown'}")
     # A matchup is not a whole-season line. Keep the other side of a
     # role-specific selection visible, including a single bound WHERE subject.
@@ -518,7 +527,7 @@ def series_scope(version, values):
     # Distinct UNION arms may return unlike quantities under the same alias.
     dims = {**version.get('filters', {}), **version.get('match', {}),
             **{role:values[k] for role,k in version.get('role_columns', {}).items()},
-            **{k:v for k,v in dimension_values(version, values).items() if k not in ('year','season')}}
+            **{k:v for k,v in dimension_values(version, values).items() if k not in ('year','season','game_year')}}
     return tuple(sorted(dims.items()))
 
 
@@ -576,6 +585,11 @@ def cards(view, run):
                     values = dict(zip(t['columns'], t['rows'][i], strict=True))
                     pitch = values.pop('pitch_type') if mix else None
                     version = row_version(t, values, role)
+                    if mix and 'pitch_name' in version.get('dimensions',()):
+                        # The companion native label need not be the same
+                        # across pitch codes. Uniqueness per code is still
+                        # mandatory below; retain every independent split.
+                        values.pop('pitch_name',None)
                     if not mix:
                         defaults=version.get('population_metrics') if view.kind=='trend' else None
                         metrics = selected or [Metric(column=k) for k in (defaults or default_columns(t, version))[:6]]
@@ -747,12 +761,14 @@ def selectors(run):
     """Small, actually bindable suggestions. Never infer a role/metric from a name."""
     from .sql_lineage import row_version
     result = []
-    profiles, split_methods = {}, {}
+    from . import statistical
+    profiles, split_methods, tables = {}, {}, {}
 
     def offer(**selector):
         try:
             view = SPEC.validate_python(selector)
-            spec, records = (locations if isinstance(view, Locations) else cards)(view, run)
+            bind = statistical.chart if isinstance(view, Chart) else locations if isinstance(view, Locations) else cards
+            spec, records = bind(view, run)
             batch = pages(spec, records, None)
             require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
@@ -769,6 +785,7 @@ def selectors(run):
         if version.get('spatial'):
             offer(ref=ref, kind='locations')
             continue
+        tables[ref] = t
         if counts := version.get('pitch_counts'):
             offer(ref=ref, kind='mix', count=counts[0])
         if version.get('population_metrics'):
@@ -821,13 +838,18 @@ def selectors(run):
         if len(refs) > 1:
             for column in columns:
                 offer(refs=refs, kind='trend', metrics=[column])
+    for option in statistical.proposals(tables, requested(run)):
+        if option['display']=='lines':
+            trend={k:v for k,v in option.items() if k!='display'} | {'kind':'trend'}
+            if trend in result:continue
+        offer(**option)
     return result
 
 
 def pages(spec, records, after):
     """One comparison, bounded pages at one anchor; never silently truncate a cohort."""
     spatial = spec['kind'] == 'locations'
-    size = 6 if spatial else 10
+    size = len(records) if spec['kind']=='chart' else 6 if spatial else 10
     if len(records) <= size:
         return [{'after':after, 'spec':{'v':1, **spec}, 'records':records}]
     require(spatial or spec['kind'] == 'players', 'component size limit')
@@ -851,13 +873,15 @@ def pages(spec, records, after):
 
 def selection(raw):
     # Never echo unknown keys, free text, metric aliases or model-provided values.
-    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations'):
+    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations','chart'):
         return 'unknown'
     kind = raw['kind']
     if kind == 'board' and raw.get('view') in ('field','zone','infield','action','full'):
         kind = raw['view']
         if raw.get('focus') in ('full','infield','action'):
             kind += ' '+raw['focus']
+    if kind == 'chart' and raw.get('display') in ('lines','bars','scatter'):
+        kind += ' '+raw['display']
     if kind == 'locations' and raw.get('display','heat') in ('heat','density','scatter'):
         kind = raw.get('display','heat')
     refs = raw.get('refs', [raw.get('ref')])
@@ -906,9 +930,9 @@ def normalize(raw):
     item=raw.copy()
     if isinstance(item.get('after'),str) and re.fullmatch('[1-9][0-9]{0,2}',item['after']):
         item['after']=int(item['after'])
-    if item.get('kind') in ('players','trend') and 'metric' in item and 'metrics' not in item:
+    if item.get('kind') in ('players','trend','chart') and 'metric' in item and 'metrics' not in item:
         item['metrics']=[item.pop('metric')]
-    if item.get('kind') in ('players','trend','locations','identity','mix') and isinstance(item.get('refs'),str):
+    if item.get('kind') in ('players','trend','locations','identity','mix','chart') and isinstance(item.get('refs'),str):
         item['refs']=[item['refs']]
     if item.get('kind')=='identity' and 'refs' not in item and isinstance(item.get('ref'),str):
         item['refs']=[item.pop('ref')]
@@ -932,14 +956,28 @@ def normalize(raw):
 def repairable_shape(item):
     # Never discard an unrecognized constraint (a runner, subset, etc.) as
     # decoration. Only known layout hints are safe extra top-level keys.
-    contract={'board':Board,'identity':Identity,'park':Park,'locations':Locations}.get(item['kind'],Cards)
+    contract={'board':Board,'identity':Identity,'park':Park,'locations':Locations,'chart':Chart}.get(item['kind'],Cards)
     extras=item.keys()-contract.model_fields.keys()
     return extras <= {'layout','compact','width','height','size','align','spacing','padding','margin'}
 
 
+def line_alternative(item):
+    """An equivalent line renderer, never a new selection or metric scale."""
+    if item.get('kind')!='trend' or any(k in item for k in ('role','rank','count','display')):return None
+    metrics=item.get('metrics')
+    if not isinstance(metrics,list) or len(metrics)!=1:return None
+    metric=metrics[0]
+    if isinstance(metric,dict) and set(metric)=={'column'}:metric=metric['column']
+    if not isinstance(metric,str):return None
+    return dict(item,kind='chart',display='lines',metrics=[metric])
+
+
 def same_component(old, new):
     """A layout fix cannot change a play, selection family or dated park."""
-    if not isinstance(new,dict) or new.get('kind')!=old['kind'] or not repairable_shape(old):return False
+    if not isinstance(new,dict) or not repairable_shape(old):return False
+    if new.get('kind')!=old['kind']:
+        if new.get('kind')!='chart' or not (alternative:=line_alternative(old)):return False
+        old=alternative
     if old.get('after')!=new.get('after') and (old.get('after') is None or
             type(old.get('after')) is int and 1<=old['after']<=128):return False
     if old['kind']=='board':
@@ -1010,6 +1048,9 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
                 spec, records = identities(view, run)
             elif isinstance(view, Locations):
                 spec, records = locations(view, run)
+            elif isinstance(view, Chart):
+                from .statistical import chart
+                spec, records = chart(view, run)
             else:
                 spec, records = cards(view, run)
             batch = pages(spec, records, view.after + offset if view.after else None)
@@ -1023,10 +1064,18 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, RecursionError, OSError, ImportError) as exc:
             why=rejection(exc)
             run.event('visual_skipped', reason=name+': '+why)
+            if failures is not None and isinstance(exc,Rejected) and isinstance(raw,dict) and (alternative:=line_alternative(raw)):
+                # Only an independently valid binding may be suggested to
+                # the existing one-shot repair. Never retry the acquisition.
+                try:
+                    from .statistical import chart
+                    chart(Chart.model_validate(alternative),run)
+                except (ValueError,KeyError,IndexError,TypeError,AttributeError,OverflowError):pass
+                else:failures.append({'selector':raw,'reason':why,'checked_alternative':alternative})
             # Private to this composition, never store selectors in events,
             # the packet or conversation. Unsafe/scope errors aren't formatting.
             if (failures is not None and isinstance(raw,dict) and raw.get('kind') in
-                    ('players','trend','mix','locations','board','park','identity') and
+                    ('players','trend','mix','locations','board','park','identity','chart') and
                     isinstance(exc,ValidationError) and repairable_shape(raw) and why not in ('invalid coordinates or unknown anchor','invalid occupied',
                         'invalid label','invalid view','invalid action','invalid type','invalid marks','invalid rows','invalid role')
                     and len(line.encode())<=6500 and not re.search(r'[<>]|://|www\.',str(raw),re.I)):

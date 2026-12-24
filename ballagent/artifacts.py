@@ -166,11 +166,24 @@ def heterogeneous(tab):
     return bool(v.get('variants') or v.get('binding_warning'))
 
 
+def bindings(version):
+    """The same native meaning travels with previews and non-cited input methods."""
+    from .foundation_catalog import GRAINS
+    keys=('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns',
+          'filters','role_columns','identity_columns','club_columns','season_column','subjects','display_ids','variants',
+          'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','groupings_sql','relations',
+          'population_metrics','population_scales','source_spans_not_census','statistical','projection_of')
+    result={k:version[k] for k in keys if version.get(k)}
+    if grains:={k:GRAINS[k] for k in version.get('relations',()) if k in GRAINS}:result['source_grains']=grains
+    return result
+
+
 def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=(), where=None, summarize=False,nested_offset=0):
     version=tab.get('version',{})
     if tab.get('local_only'):
         private={'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
                  'access':'local-only intermediate; aggregate directly on native relations or their join before returning data'}
+        if feedback:=version.get('release_feedback'):private['access']='local-only intermediate. '+feedback
         if fields:=version.get('aggregate_input'):
             private.update(aggregate_input=fields,input_grain=version['input_grain'],
                            access='local only; can use source=artifacts for dimension groups, counts and paired measured means')
@@ -213,17 +226,15 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
     if not method:
         # Keep the native quantity with the values, even if methods are paged
         # out. A tagged union is interpreted by matching a branch on each row.
-        bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns','filters','role_columns','season_column',
-                  'subjects','display_ids','variants','role_bindings','binding_warning','aggregate_source','input_grain',
-                  'ratio_components','groupings_sql','relations','population_metrics','population_scales',
-                  'source_spans_not_census') if version.get(k)}
-        if bindings:out['native_bindings']=bindings
+        if meaning:=bindings(version):out['native_bindings']=meaning
     if checks:=version.get('population_checks'):out['population_checks']=checks
     if spatial:=tab.get('version',{}).get('spatial'):out['spatial']=spatial
     if method:
         out.update(method=tab['code'], version=tab.get('version',{}))
         if tab['source'] in ('parquet','postgres'):
-            out['runtime_filter']={'pitches.game_date year IN':tab['years']}
+            relations=version.get('relations',['pitches'])
+            out['runtime_filter']={name+('.season IN' if name in ('team_seasons','player_seasons') else '.game_date year IN'):tab['years']
+                                   for name in relations}
     return out
 
 
@@ -265,13 +276,44 @@ def endpoint_checks(tab, column, pairs):
     return checks
 
 
+def annual_steps(tab,column,pairs):
+    """Largest observed year-to-year move in each comparable measured series.
+    Keep the actual keys, sign and tied intervals. Never bridge a missing year.
+    """
+    binding=tab.get('version',{}).get('statistical',{})
+    metric=binding.get('metrics',{}).get(column,{})
+    if not metric.get('sample'):return []
+    groups=binding['groups'];fields=tab['columns']
+    period=next((k for k,v in groups.items() if v in ('season','game_year')),None)
+    if not period:return []
+    series={};moves=[]
+    for i,value in pairs:
+        row=dict(zip(fields,tab['rows'][i],strict=True));year=row[period]
+        key=tuple((k,row[k]) for k in groups if k!=period)
+        points=series.setdefault(key,{})
+        if year not in tab['years'] or year in points:return []
+        points[year]=(i,value)
+    for key,points in series.items():
+        steps=[]
+        for y,(i,x) in sorted(points.items()):
+            if y+1 not in points:continue
+            j,b=points[y+1]
+            if math.isfinite(b-x):steps.append((i,j,y,b-x))
+        if not steps:continue
+        largest=max(abs(step[3]) for step in steps)
+        moves.extend(dict(group=dict(key),from_row=i,to_row=j,years=[y,y+1],later_minus_earlier=delta)
+                     for i,j,y,delta in steps if abs(delta)==largest)
+    return moves
+
+
 def comparisons(tables):
     """Numerical aids, not semantic equivalence. Row positions refer to the full result."""
     aids=[]
     def numeric(tab):
         version=tab.get('version',{})
-        for i,key in enumerate(tab['columns']):
+        for i,key in sorted(enumerate(tab['columns']),key=lambda kv:kv[1] not in version.get('samples',{})):
             if key in ('pitcher','batter','player_id','year','season','game_pk',version.get('season_column'),
+                       *version.get('identity_columns',{}),*version.get('club_columns',{}),
                        *version.get('role_columns',{}).values(),*version.get('dimensions',()),*version.get('dimension_columns',{}).values()):continue
             values=[(n,r[i]) for n,r in enumerate(tab['rows']) if r[i] is not None]
             if values and all(type(x) in (int,float) and math.isfinite(x) for _,x in values):yield key,values
@@ -288,6 +330,8 @@ def comparisons(tables):
             item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
             if len(t['rows'])>2 and (checks:=endpoint_checks(t,name,pairs)):
                 item['within_group_changes']=checks
+            if len(t['rows'])>2 and (steps:=annual_steps(t,name,pairs)) and size(steps)<1200:
+                item['largest_adjacent_annual_changes']=steps
             if len(t['rows'])==2:
                 a,b=pairs[0][1],pairs[1][1]
                 if math.isfinite(b-a):item['row1_minus_row0']=b-a
@@ -468,12 +512,9 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
         if ref not in selected:
             # Preserve hidden input semantics for Python and SQL derivatives.
             # Direct evidence already has these bindings in the preview.
-            bindings={k:version[k] for k in ('measure_labels','measure_filters','units','samples','variants','role_bindings',
-                      'aggregate_source','filters','dimensions','role_columns','season_column','input_grain',
-                      'ratio_components','groupings_sql','relations','population_metrics','population_scales',
-                      'source_spans_not_census') if version.get(k)}
-            if bindings and size(bindings)<=budget:
-                item['native_bindings']=bindings;budget-=size(bindings)
+            meaning=bindings(version)
+            if meaning and size(meaning)<=budget:
+                item['native_bindings']=meaning;budget-=size(meaning)
         if deduplicate and t['code'] in included:
             item['method_ref']=included[t['code']]
         elif size(t['code']) <= budget:

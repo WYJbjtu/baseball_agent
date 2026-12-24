@@ -156,5 +156,6 @@ def projection(run,role):
     reading=run.task.understanding
     if not reading:return {}
     # The assignment and original user message remain the specialists' brief.
-    fields={'analytics':{'intent','objectives'},'web_research':{'intent','objectives'},'judge':{'intent','outcome','objectives','delegated'}}.get(role)
+    fields={'analytics':{'intent','objectives','delegated'},'web_research':{'intent','objectives','delegated'},
+            'judge':{'intent','outcome','objectives','delegated'}}.get(role)
     return {'reading_not_evidence':reading.model_dump(include=fields,exclude_none=True)}

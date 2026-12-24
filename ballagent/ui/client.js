@@ -206,6 +206,7 @@ function visualInspector(card,receipt,disposition){
     line('Table handles',`Judge ${receipt.judge.join(', ') || '—'} · admitted ${receipt.admitted.join(', ') || '—'} · Composer ${receipt.composer.join(', ') || '—'}`);
   }
   line(receipt.catalog?'Available':'Available (catalog not sent)',receipt.available.join(' · '));
+  if(receipt.selector_options?.length)line('Checked options sent to editor',receipt.selector_options.join(' · '));
   line('Composer',receipt.selected.join(' · '));line('Compiled',receipt.compiled.join(', '));
   if(receipt.normalized)line('Normalized selections',String(receipt.normalized));
   if(receipt.rejected.length)line('Rejected',receipt.rejected.join(' · '));

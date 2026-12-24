@@ -32,6 +32,10 @@ This update starts from public `6bd621e4dd7ef1f35d8eacbf4e30a7a6347e6c68`. New s
 
 This update starts from public `4cc01b8dfcb61e5ce1cfdb6a6450a18232d87f3f`. The only new shareable path is `ballagent/serving.py`. Reviewed edits cover the launcher, product startup, loopback status, browser source text, synthetic tests, example comments and operator documentation. Do not export the operator file, prior settings, provider configuration, logs, status responses, turns, usage records, data or index. The separate public commit records `Development-Revision:` only.
 
+## Research yield and statistical delivery
+
+This review starts from public `6ab92bcc7ec44fd24155bab6fbb62ce0c1b8a0ed`. New shareable files: `ballagent/sql_release.py`, `ballagent/statistical.py`, `tests/test_{aggregate_release,research_yield,statistical_visuals,subject_discovery}.py` and the [engineering report](engineering/RESEARCH_YIELD.md). Other edits are to existing public runtime, browser, tests and documentation files. The report describes aggregate observations and costs, not actual conversations, model output, private scripts, screenshots, traces, databases, usage records or configuration. Publish only the reviewed paths from the committed revision on the separate public history, identified by the `Development-Revision:` trailer.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

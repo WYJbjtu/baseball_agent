@@ -52,6 +52,50 @@ def defective_refs(run, notes=(), *, disputed=()):
     return bad
 
 
+def contributions(run, review):
+    """What was admitted for *which* outcome and in what capacity, not activity."""
+    qualified={(n['outcome'],n.get('ref')) for n in review.get('notes',()) if n['status']=='incomplete'}
+    for label,item in review.get('requirements',{}).items():
+        for ref in item['refs']:
+            # Use the producing method too: equal numbers may have different
+            # populations. This is a progress hint, never a substitute ref.
+            if ref in run.tables:
+                t=run.tables[ref]
+                identity=(t.get('digest',ref),t.get('code'),tuple(t.get('inputs',())))
+            elif ref.startswith('p'):
+                p=run.passages[int(ref[1:])]
+                identity=(p.url,p.fetched_from,p.paragraph,p.text)
+            else:identity=repr(run.results[int(ref[1:])].native())
+            # Reclassifying a direct result as provisional or narrower is
+            # not a gain. Keep the facts of admission and stronger support
+            # separate so a later upgrade counts once, without counting loss.
+            yield ref,(label,identity,'admitted')
+            if (label,ref) not in qualified:
+                yield ref,(label,identity,'direct')
+                if item['status']=='supported':yield ref,(label,identity,'supported')
+
+
+def review_tables(run, *, revisit=False):
+    """Read new results with their actual input chain. Old results are
+    inspectable by handle; revisit open associations when specifically asked.
+    """
+    if not run.task.assessments:return run.tables
+    prior=run.task.assessments[-1]
+    seen=prior.get('tables_seen',0)
+    wanted=set(list(run.tables)[seen:])
+    for req in run.task.requirements:
+        if req.status not in ('supported','context'):wanted.update(req.refs)
+    # A new user anchor or source constraint may change applicability; a
+    # requested correction can concern a result omitted from findings entirely.
+    if (revisit or not wanted and prior.get('passages_seen',0)==len(run.passages)
+            or len(prior['requirements'])!=len(run.task.requirements)):
+        wanted.update(k for k,state in prior.get('table_use',{}).items()
+                      if state not in ('incorrect','defective or disputed lineage','local only','empty result'))
+    for ref,t in reversed(run.tables.items()):
+        if ref in wanted:wanted.update(t['inputs'])
+    return {k:t for k,t in run.tables.items() if k in wanted}
+
+
 def table_dispositions(run, *, rejected=()):
     """Explain projection loss without replaying values, generated methods or notes."""
     if not run.tables:return {}
