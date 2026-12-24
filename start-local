@@ -3,7 +3,8 @@
 set -eu
 umask 077
 cd -- "$(dirname -- "$0")"
-export BASEBALL_ARCHIVE="${BASEBALL_ARCHIVE-$(pwd -P)/../baseball_agent/data_loader/parquet_archive}"
+# Resolve this last, after explicit environment and private serving defaults.
+export _BASEBALL_ARCHIVE_FALLBACK="$(pwd -P)/../baseball_agent/data_loader/parquet_archive"
 if [[ -n ${VIRTUAL_ENV:-} ]]; then py="$VIRTUAL_ENV/bin/python"
 elif [[ -x "$HOME/.virtualenvs/baseball_agent/bin/python" ]]; then py="$HOME/.virtualenvs/baseball_agent/bin/python"
 else py=python3; fi

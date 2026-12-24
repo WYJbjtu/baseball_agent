@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import archive, awareness, delivery, pg, product, telemetry
+from . import archive, awareness, delivery, pg, product, serving, telemetry
 from .domain import Ranking, Scope, Strict
 from .runtime import Run, Stop
 from .stores import ConversationStore
@@ -139,6 +139,10 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             catalog=await asyncio.to_thread(awareness.catalog,run,archive.archive_root(),accounting=accounting,operator_pg=pg_inventory if limits.profile=='local' else None)
             if 'shared_knowledge' not in catalog:catalog['shared_knowledge']=await asyncio.to_thread(awareness.processor_coverage)
             routes=catalog.get('web',{}).get('routes',[])
+            if limits.profile=='local':
+                try:catalog['serving']=await asyncio.to_thread(serving.describe,run)
+                except (OSError,ValueError,KeyError,TypeError,Stop):
+                    return response({'error':'serving inventory unavailable; verify the selected edition'},503)
             if limits.profile=='cloud':
                 catalog.pop('llm',None)
                 catalog['postgres']={'state':'available' if (pg_inventory or {}).get('state')=='reader verified' else 'not verified'}
@@ -380,6 +384,20 @@ def serve(*, archive_only=False, gallery=False):
         product.credentials(archive_only=archive_only)
         limits = product.Limits.configured()
         product.configure_sources(archive_only=archive_only)
+        if limits.profile=='local':
+            run=Run() if archive_only else limits.run()
+            run.web_closed.update(delivery._refused_sources)
+            info=serving.describe(run)
+            if 'edition' in info:
+                print(f"{info['edition']} ({info['seal'][:12]}): Statcast {' to '.join(info['statcast_dates'])} · "
+                      f"{info['decisions']:,} decisions / {info['games']:,} games · {info['pitch_fields']} pitch fields · "
+                      f"{info['directory_ids']:,} directory IDs",flush=True)
+                print('Relations:',', '.join(info['relations']),flush=True)
+                if 'retrosheet_dates' in info:
+                    print('Retrosheet Daily Logs:', ' to '.join(info['retrosheet_dates']), '(subject to request scope)',flush=True)
+            else:
+                print('Archive:',awareness.archive_inventory(archive.archive_root())['state'],'(no sealed edition)',flush=True)
+            print('Knowledge:',info.get('knowledge_database',''),info.get('knowledge_fingerprint','unavailable')[:12],flush=True)
         pg_inventory=pg.inventory()
         print('PostgreSQL:',pg_inventory['state'],flush=True)
         delivery._last_pg={'state':pg_inventory['state'],'utc':pg_inventory['observed_at']}

@@ -28,6 +28,10 @@ This update starts from public `03a191857fa4b4670ad2eb3ccba105b4fb9c4d58`. New s
 
 This update starts from public `6bd621e4dd7ef1f35d8eacbf4e30a7a6347e6c68`. New shareable paths are `ballagent/foundation{,_catalog,_logs,_names,_reader,_store}.py`, `tests/test_foundation{,_guidance,_logs}.py`, `tools/{audit_foundation,check_edition}.py` and `docs/engineering/{DATA_FOUNDATION_UPGRADE,FOUNDATION_AUDIT,FOUNDATION_LOGS}.md`. Other changes are reviewed edits to existing runtime, browser, public guidance, example flags, visual smoke checks and documentation. The report contains aggregate checks and reproduction instructions, **not** the staged edition. No upstream ZIPs, private projections or registers, raw stores, serving files, SQLite databases, manifests, source receipts, operator paths, actual model messages, transcripts or evaluation scripts are export inputs. The publication commit points back by `Development-Revision:` only.
 
+## Local serving selection
+
+This update starts from public `4cc01b8dfcb61e5ce1cfdb6a6450a18232d87f3f`. The only new shareable path is `ballagent/serving.py`. Reviewed edits cover the launcher, product startup, loopback status, browser source text, synthetic tests, example comments and operator documentation. Do not export the operator file, prior settings, provider configuration, logs, status responses, turns, usage records, data or index. The separate public commit records `Development-Revision:` only.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

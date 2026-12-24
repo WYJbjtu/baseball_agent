@@ -1,6 +1,6 @@
 # Baseball Agent V2 · private data foundation
 
-**2026-12-23 · Built, verified and staged; not activated.** The edition has **8,502,933 Statcast decision rows in 29,098 games**, a pitch relation, five derived relations and an optional seventh relation with **825,632** Retrosheet participant lines. Statcast ends **2026-09-14**. Daily Logs reach October 28, but cannot supply the missing pitches. The two data sources are not interchangeable. No production table, archive, knowledge database, service setting or listener was replaced. No source data or built edition accompanies the source code.
+**Reference local serving edition: `edition-20261223-r2` + `knowledge-20261223-r2.sqlite3` (PostgreSQL off).** The edition has **8,502,933 Statcast decision rows in 29,098 games**, a pitch relation, five derived relations and an optional seventh relation with **825,632** Retrosheet participant lines. Statcast ends **2026-09-14**. Daily Logs reach October 28, but cannot supply the missing pitches. The two data sources are not interchangeable. Activation changes the private startup selection, not the retained Parquets, PostgreSQL tables or previous knowledge database. No source data, built edition or operator configuration accompanies the source code.
 
 **The information used here was obtained free of charge from and is copyrighted by Retrosheet. Interested parties may contact Retrosheet at "www.retrosheet.org".** Player bridge and optional identity directory: [Chadwick Baseball Bureau Persons Register](https://github.com/chadwickbureau/register), [ODC-By 1.0](https://opendatacommons.org/licenses/by/1-0/). See [attribution](../../ATTRIBUTION.md).
 
@@ -122,7 +122,7 @@ python -m ballagent.foundation build --store "$STORE" --years 2015:2026 \
 
 Latest eligible capture wins **by day**; `build --as-of <offset-timestamp>` can select an earlier pitch vintage. That cutoff is not an as-of claim about logs or register. A tie with conflicting bytes is refused when selecting that vintage. Earlier captures are not deleted. There is no automatic tombstone for a day with no rows. Every requested year needs input; individual missing dates remain gaps. Inspect added/removed dates, counts, field drift, identifiers and corrections against the prior reports. Use a single writer. A partial build lives in a hidden sibling `.NAME.building`; the same arguments resume verified yearly checkpoints, changed inputs require a fresh destination. Completed editions are never overwritten. Reuse copies unchanged validated partitions rather than hard-linking them. Attach matching log partitions only after rebuilding the changed-year crosswalk with the **exact** new pitch file; renew all mappings if the register changes. Run verification, comparisons and any separate index build again. Bump the process/schema revision when changing derivations; don't reuse older logic by accident.
 
-**Staged release.** Under the example `D`, the checked private destinations are `edition-20261223-r2`, `logs-r2`, `raw`, `retro`, `register.zip` and `knowledge-20261223-r2.sqlite3`. The staged index audited at 15,235 active records. The edition has 84 Parquet files; 994,905,861 bytes including metadata and directory. Raw: 4,752 distinct objects, 3,117,706,192 bytes, 5,041 receipts. Allow additional space for original archives, scratch and at least one previous complete serving copy. Approximate observed wall times: recovery 65 s; full pitch/derived build 119 s; logs 29 s; reuse, attach and add names 6 s; verify with selected raw inputs 3.4 s. A fresh 2025 reconstruction matched all six Parquet digests and report statistics. Reproducibility is scoped to these pinned inputs and build environment; compare logical values across different encoders.
+**Verified release.** Under the example `D`, the checked private destinations are `edition-20261223-r2`, `logs-r2`, `raw`, `retro`, `register.zip` and `knowledge-20261223-r2.sqlite3`. The staged index audited at 15,235 active records. The edition has 84 Parquet files; 994,905,861 bytes including metadata and directory. Raw: 4,752 distinct objects, 3,117,706,192 bytes, 5,041 receipts. Allow additional space for original archives, scratch and at least one previous complete serving copy. Approximate observed wall times: recovery 65 s; full pitch/derived build 119 s; logs 29 s; reuse, attach and add names 6 s; verify with selected raw inputs 3.4 s. A fresh 2025 reconstruction matched all six Parquet digests and report statistics. Reproducibility is scoped to these pinned inputs and build environment; compare logical values across different encoders.
 
 ### Explicit activation and rollback — operator only
 
@@ -135,8 +135,36 @@ Latest eligible capture wins **by day**; `build --as-of <offset-timestamp>` can 
    python -m ballagent lookup 'Logan Webb' 2022 pitch_speed --pitch SI
    ```
 
-3. **Only after approval**, supply the same absolute paths in the operator's normal startup environment and restart. Keep PG disabled for this overlapping 12-year edition. Optional `BASEBALL_FOUNDATION_NAMES=1` enables the sealed observed-ID directory; otherwise the existing identity routes remain. Optional `BASEBALL_FOUNDATION_LOGS=1` additionally requires `BASEBALL_WEB_ENABLED=1`, `BASEBALL_RETROSHEET=1`, compatible request scope and Retrosheet availability. Although these files are local, that web switch can also enable unrelated routes: keep `BASEBALL_SEARCH_INDEX=none`, `BASEBALL_WEB_PUBLISHERS=''`, `BASEBALL_WIKI_ENABLED=0`, `BASEBALL_DEEPSEEK_TOOLS=0` and `BASEBALL_DEEPSEEK_NATIVE_SEARCH=0` for a logs-only research policy. Verify available routes; do not broaden source or model rights to enable a relation.
-4. **Rollback:** stop that process, restore the recorded revision and previous settings, unset new opt-ins, restore prior `BASEBALL_ARCHIVE`/PG and knowledge selection and restart with fresh conversations. No database rollback or copy into the old directory is required. Retain both editions for review. This work did not perform activation or deployment.
+3. **Only after approval**, stop the old server when idle. Back up the previous operator settings outside the checkout (0700 directory, 0600 files). Preserve any existing `serving.json` or record its absence, explicit overrides and the separate research configuration. Leave credentials, holds and accounting in place. Do not modify the old datasets. The legacy PG reader overlaps this edition in 2024–26; product startup rejects PG with a foundation archive.
+4. **One-time selection or future upgrade:** supply the two verified paths together. For the reference pair, `D="$HOME/.local/share/baseball-agent/foundation"`, `E="$D/edition-20261223-r2"` and `K="$D/knowledge-20261223-r2.sqlite3"`. For a new edition build into new destinations and repeat offline `verify` (including original inputs) and `knowledge --db "$K" audit` first. Compare hashes and coverage with the independent release record. With the project Python, after backup, atomically install just the selection:
+
+   ```bash
+   umask 077
+   python - "$E" "$K" <<'PY'
+   from pathlib import Path
+   import json, sys
+   from ballagent import product
+   from ballagent.foundation_store import write_atomic
+   edition, index = (Path(p).absolute() for p in sys.argv[1:])
+   settings = {
+       'BASEBALL_ARCHIVE': str(edition), 'BASEBALL_KNOWLEDGE_DB': str(index),
+       'BASEBALL_PG_ENABLED': '0', 'BASEBALL_DEEPSEEK_NATIVE_SEARCH': '0',
+       'BASEBALL_FOUNDATION_NAMES': '1', 'BASEBALL_FOUNDATION_LOGS': '1',
+   }
+   write_atomic(product.directory() / 'serving.json', (json.dumps(settings, indent=2) + '\n').encode())
+   PY
+   ```
+
+   Set either opt-in to `'0'` if not authorized. Names are limited to observed IDs. `logs` requires the existing web and Retrosheet switches, request scope and no applicable hold. This file does **not** grant web access. For a logs-only policy, when already authorized, keep `BASEBALL_SEARCH_INDEX=none`, `BASEBALL_WEB_PUBLISHERS=''`, `BASEBALL_WIKI_ENABLED=0`, `BASEBALL_DEEPSEEK_TOOLS=0` and `BASEBALL_DEEPSEEK_NATIVE_SEARCH=0` in the server environment. Do not broaden source or model rights. Private RAG records and raw analytical extracts remain local; only existing permitted results and context can reach the processor.
+5. **Normal startup:** in a fresh configured shell with no stale overrides, run `./start-local`. Read `capabilities.serving` in [loopback status](../DEVELOPER_SETUP.md#persistent-local-edition) and compare its seal and fingerprint with the approved pair. For this edition expect 117 pitch fields, five derived relations, optional `logs` and 7,409 directory IDs when enabled. Check PG is disabled and the intended research channels are available. Use **New conversation**; do not resume old results.
+6. **Rollback:** stop the server and restore the previous `serving.json` from the protected backup. If there was **no** file before activation, as on the reference installation, use the following from the project root in a fresh shell (choose a free `.off` name). This restores the sibling Parquets, guarded PG reader, default knowledge DB and previous identity settings. The standalone research file and credential source are independent and unchanged.
+
+   ```bash
+   mv -i ~/.baseball-agent-product/{serving.json,serving.json.off}
+   ./start-local
+   ```
+
+   Restore any previous explicit settings if applicable. Check status for the prior archive years, PG reader, knowledge fingerprint and research policy; start a fresh conversation. To reselect the same verified pair, stop, reverse the rename and restart. No rebuild, migration, Git reset or restoration of an old usage ledger is required.
 
 ## Workbench and validation
 

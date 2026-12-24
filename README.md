@@ -37,7 +37,7 @@ Or use `python3 -m venv .venv`, `source .venv/bin/activate` and `python -m pip i
 
 ## Start the live desk
 
-Install the full environment and configure server-side resources per [Developer setup](docs/DEVELOPER_SETUP.md) and [.env.example](.env.example). The launcher inherits exported variables; it does not read a project `.env`, install packages or import datasets.
+Install the full environment and configure server-side resources per [Developer setup](docs/DEVELOPER_SETUP.md) and [.env.example](.env.example). The launcher inherits exported variables, then applies optional [private serving defaults](docs/DEVELOPER_SETUP.md#persistent-local-edition). It does not read a project `.env`, install packages or import datasets.
 
 ```bash
 uv sync --locked --extra webui --extra knowledge --extra analytics --extra postgres --extra test
@@ -45,6 +45,8 @@ source .venv/bin/activate
 # Inject DEEPSEEK_API_KEY privately for live chat. See the guide before enabling billed research.
 ./start-local
 ```
+
+Once configured, just run **`./start-local`** from the project root. The local desk reads `~/.baseball-agent-product/serving.json` on each start; no per-terminal edition exports are needed. Check the startup banner or **Sources & usage** for the edition and observed dates. Stop with Ctrl-C before switching, then start a fresh conversation.
 
 Open **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)**. Only the numeric loopback host and same-origin desk are supported. This is a trusted single-operator tool, not a public service; **never expose it through a tunnel or reverse proxy**. Use **Sources & usage** to inspect actual coverage and the last model send. A refresh does not buy a probe. Live questions and eligible evidence go to DeepSeek; the local profile has **no daily spending cap**. Standalone Search and Fetch require separate billing authorization. Chat-native DeepSeek research is off by default. The local defaults use Pro for Semantic Interpreter, Planner and Web Research, Flash for the other four roles. No browser key entry.
 
@@ -54,7 +56,7 @@ Open **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)**. Only the numeric loop
 
 ## Build a private baseball data edition
 
-The [data foundation guide](docs/engineering/DATA_FOUNDATION_UPGRADE.md) covers offline recovery, full daily corrections, multi-season verification, source permissions, measured research checks and operator-controlled rollback. A staged edition can expose ordered decisions, plate appearances, outings, games, player/team seasons, movement, contact and bat tracking, with optional identity and Daily Logs links. **Data are not bundled or activated.** The checked pitch snapshot covers 2015 through **September 14, 2026**, not the whole 2026 season. The earlier 26-field sources still work.
+The [data foundation guide](docs/engineering/DATA_FOUNDATION_UPGRADE.md) covers offline recovery, full daily corrections, multi-season verification, source permissions, measured research checks and operator-controlled rollback. The reference local installation selects `edition-20261223-r2` and `knowledge-20261223-r2.sqlite3`, with PostgreSQL off. It exposes 117 logical pitch fields, ordered decisions, plate appearances, appearances, games, player/team seasons and optional identity and Daily Logs links. **Neither the data nor an operator selection ships with the repository.** Statcast covers 2015 through **September 14, 2026**, not the whole season. Daily Logs through October 28 cannot supply missing pitches. The earlier 26-field sources remain a separate rollback option.
 
 ## Build the Wiki without a model
 

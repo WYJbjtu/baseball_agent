@@ -92,13 +92,13 @@ The archive reader does not require this index. `--daily-cache` additionally nee
 
 Give login `baseball_readonly` only CONNECT, schema USAGE and SELECT on those tables. Check inherited PUBLIC grants: no database/schema CREATE, table/column writes, ownership, role memberships or elevated role flags. `pg.py` verifies the role, read-only defaults/transaction and `pg_catalog` search path on connection.
 
-Use a clean shell without **any** `PG*` variables; inject only the reader's `POSTGRES_PASSWORD` privately and set `BASEBALL_PG_ENABLED=1`. Check for `reader verified` at startup. Product startup defaults PG on; keep `0` when unused. The Wiki build reads the packaged catalog without connecting.
+For the **legacy** reader, use a clean shell without **any** `PG*` variables; inject only the reader's `POSTGRES_PASSWORD` privately and set `BASEBALL_PG_ENABLED=1`. Check for `reader verified` at startup. Legacy startup defaults PG on; keep `0` when unused. Live startup defaults it off for a foundation archive and rejects enabling it alongside that edition. The Wiki build reads the packaged catalog without connecting.
 
 ## 4. Analytics and live startup
 
 `analytics` pins SQLGlot 30.18.0 and DuckDB 1.5.4 for checked SELECTs over logical `pitches`, inspected edition relations, PG `players` and request tables (`t0`, …). Generated Python additionally needs x86-64 Linux, `/usr` system Python, `/usr/bin/bwrap` (bubblewrap), `/usr/bin/prlimit` (util-linux), user namespaces and `/usr/lib/x86_64-linux-gnu/libseccomp.so.2`. Check `python -c 'from ballagent.sandbox import health; print(health())'` for `verified isolated interpreter`. If unsupported set `BASEBALL_PRODUCT_PYTHON=0`; never run generated code in-process. See [workbench security](engineering/WORKBENCH_SECURITY.md).
 
-Configure the **server shell** before launch; `.env` files are not loaded automatically. Keep `~/.baseball-agent-product/` operator-owned (0700), files private (0600, regular, single link). Inject `DEEPSEEK_API_KEY` from a secret manager or use `deepseek.key` there as fallback. Never commit credentials, ledgers, databases, traces or private data. The local profile records usage in `usage.sqlite3` but has **no daily spending cap**.
+Use the [persistent local edition](#persistent-local-edition) for data defaults. The **server shell** can supply explicit overrides; `.env` files are not loaded. Keep `~/.baseball-agent-product/` operator-owned (0700), files private (0600, regular, single link). Inject `DEEPSEEK_API_KEY` from a secret manager or use `deepseek.key` there as fallback. Never commit credentials, ledgers, databases, traces or private data. The local profile records usage in `usage.sqlite3` but has **no daily spending cap**.
 
 - **Models:** `role_settings.py` defaults local Semantic Interpreter, Planner and Web Research to `deepseek-v4-pro`; Orchestrator, Analytics, Judge and Composer use `deepseek-flash`. Only Flash supports the latter three roles' image slots. `BASEBALL_PRODUCT_MODEL=deepseek-flash` overrides defaults; per-role pins such as `BASEBALL_PRODUCT_MODEL_WEB_RESEARCH` win. The `cloud` profile defaults to Flash with tighter budgets, not a public listener.
 - **Semantic Interpreter:** role suffix `SEMANTIC_INTERPRETER`. Local default: Pro in direct mode, 2,048 output tokens, 24,000 bytes of input data, no images, no generation retry. For a controlled comparison set `BASEBALL_PRODUCT_MODEL_SEMANTIC_INTERPRETER=deepseek-flash`. `BASEBALL_PRODUCT_THINKING_SEMANTIC_INTERPRETER=enabled` activates the configured effort (default `low`); thinking consumes output budget. `OUTPUT`, `CONTEXT` and `RECOVERY` use the same role suffix. These are operator options, not UI commands. Each invocation (including optional reconsideration) uses the ordinary meter. A malformed reading can fall back to the original question; a provider denial cannot. See [measured tradeoffs](engineering/SEMANTIC_INTERPRETER.md).
@@ -114,4 +114,18 @@ python -m ballagent serve --archive-only  # requires a listed archive; no live q
 python -m ballagent serve                 # credential required; pitch sources and Wiki optional
 ```
 
-`./start-local` wraps `serve`; activate the venv and set `BASEBALL_ARCHIVE` explicitly rather than relying on its sibling-directory fallback. Use **http://127.0.0.1:8765/** only; never tunnel or proxy it. For the live desk, inspect configured roles, routes, PG inventory, sandbox and processor-eligible counts before sending a question: `curl -fsS -H 'X-Baseball-Desk: 1' http://127.0.0.1:8765/api/status`. Status is not a model probe. `python -m ballagent ask '…'` and `python -m ballagent chat` use the same live policy.
+### Persistent local edition
+
+After one-time setup the normal command from the project root is **`./start-local`**. Use **http://127.0.0.1:8765/** only; never tunnel or proxy it. The launcher uses the active virtualenv, then the existing `~/.virtualenvs/baseball_agent` environment if present, otherwise `python3`. Keep the existing private credential source. No edit to shell profiles or project `.env` is needed.
+
+Local `serve` (including `--archive-only`), `ask` and `chat` read **`~/.baseball-agent-product/serving.json`** before configuring the sources. Order: explicit process environment → private JSON defaults → legacy defaults (including the launcher's sibling archive fallback). The file must be private, operator-owned, regular and single-link, with exactly the six string settings in [the activation procedure](engineering/DATA_FOUNDATION_UPGRADE.md#explicit-activation-and-rollback--operator-only). Use absolute paths, not shell syntax. The file cannot set keys, billing authorizations, web policy, models or budgets. `--gallery`, offline `lookup`/`rank`, data builders and `knowledge` commands do **not** load this file. In particular, target the active index explicitly with `knowledge --db` when auditing it.
+
+When the file exists, startup verifies the sealed serving files and checks the enabled index's pitch-file hashes against them. An invalid selection stops startup rather than falling back to older data. For a one-launch restriction, e.g. `BASEBALL_FOUNDATION_LOGS=0 ./start-local`, the file stays unchanged. Override both paths together for another verified pair. Keep standalone tool consent in `deepseek-tools.json` or the existing environment, never in `serving.json`.
+
+Check the banner and **Sources & usage**, or from a second terminal:
+
+```bash
+curl -fsS -H 'X-Baseball-Desk: 1' http://127.0.0.1:8765/api/status
+```
+
+Inspect `capabilities.serving` for the edition, seal, knowledge fingerprint, observed spans, logical field count, common relations, directory size and native-search switch. Check `postgres.enabled`, `shared_knowledge`, `workbench`, `llm.roles` and `web.channels` under `capabilities` for the effective policy. These are local diagnostics, not a paid model or publisher probe. A channel can still be unavailable for a particular request. Always stop the old process and start a new conversation after [switching or rolling back](engineering/DATA_FOUNDATION_UPGRADE.md#explicit-activation-and-rollback--operator-only).

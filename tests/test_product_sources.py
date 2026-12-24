@@ -1,14 +1,41 @@
+import json
 import os
 import socket
 import pytest
 from unittest.mock import Mock
 
-from ballagent import access, addresses, product
+from ballagent import access, addresses, product, serving
 
 
 @pytest.fixture(autouse=True)
 def startup_env(monkeypatch):
     monkeypatch.setattr(os,'environ',os.environ.copy())
+
+
+def test_private_serving_defaults_never_grant_research_or_fall_back_on_error(monkeypatch,tmp_path):
+    monkeypatch.setattr(os,'environ',{'HOME':str(tmp_path),'_BASEBALL_ARCHIVE_FALLBACK':'/legacy'})
+    path=product.directory()/'serving.json'
+    data=dict.fromkeys(serving.SWITCHES|serving.OFF,'0') | dict.fromkeys(serving.PATHS,'/private')
+    valid=json.dumps(data)
+    for content in [valid[:-1]+',"BASEBALL_ARCHIVE":"/other"}', '{}', 'export A=b',
+                    *(json.dumps(data|override) for override in [dict(BASEBALL_WEB_ENABLED='1'),
+                      dict(BASEBALL_DEEPSEEK_NATIVE_SEARCH='1'),dict(BASEBALL_ARCHIVE='relative'),
+                      dict(BASEBALL_FOUNDATION_NAMES=True),dict(BASEBALL_PG_ENABLED='1')])]:
+        path.write_text(content);path.chmod(0o600)
+        with pytest.raises(product.Stop,match='serving.json'):product.configure_sources(archive_only=True)
+    path.write_text(valid);path.chmod(0o644)
+    with pytest.raises(product.Stop,match='serving.json'):serving.local_defaults()
+    path.unlink();path.symlink_to(tmp_path/'absent')
+    with pytest.raises(product.Stop,match='serving.json'):serving.local_defaults()
+    assert 'BASEBALL_ARCHIVE' not in os.environ and 'BASEBALL_WEB_ENABLED' not in os.environ
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROFILE','cloud')
+    assert serving.local_defaults()=={}
+    path.unlink();monkeypatch.delenv('BASEBALL_PRODUCT_PROFILE')
+    product.configure_sources(archive_only=True)
+    assert os.environ['BASEBALL_ARCHIVE']=='/legacy' and os.environ['BASEBALL_PG_ENABLED']=='1'
+    monkeypatch.setenv('BASEBALL_ARCHIVE',str(tmp_path))
+    (tmp_path/'READY').touch()
+    with pytest.raises(product.Stop,match='overlapping'):product.configure_sources(archive_only=True)
 
 
 def test_startup_confirms_only_reviewed_fake_names_once(monkeypatch):

@@ -1,15 +1,18 @@
 """End-to-end private data edition tests; every source observation here is invented."""
+import asyncio
 import csv
 from datetime import UTC, date, datetime
 import json
+import os
 from zipfile import ZipFile
 
+import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from ballagent import (answer, archive, awareness, foundation, foundation_logs, foundation_store as raw,
-                       lab, presentation, product, retrosheet, sql_tools)
+                       lab, presentation, product, retrosheet, serving, sql_tools)
 from ballagent.execution import Execution
 from ballagent.foundation_catalog import PITCHES, RELATIONS
 from test_presentation import request, views
@@ -61,6 +64,41 @@ def staged(tmp_path):
     seal=foundation.build(tmp_path/'raw',root,[2021])
     assert seal==foundation.verify(root,tmp_path/'raw')
     return root
+
+
+def test_private_serving_pair_and_operator_status(staged,tmp_path,monkeypatch):
+    from ballagent import api, knowledge_build
+    monkeypatch.setattr(os,'environ',dict(HOME=str(tmp_path),BASEBALL_CONFIRM_FAKE_IP='0',
+        BASEBALL_FOUNDATION_NAMES='0',BASEBALL_WEB_ENABLED='0',_BASEBALL_ARCHIVE_FALLBACK='/legacy'))
+    root=staged.rename(tmp_path/'edition-test')
+    db=tmp_path/'knowledge-test.sqlite3'
+    manifest=knowledge_build.build(db,root,with_logs=False)
+    path=product.directory()/'serving.json'
+    path.write_text(json.dumps(dict(BASEBALL_ARCHIVE=str(root),BASEBALL_KNOWLEDGE_DB=str(db),
+        BASEBALL_PG_ENABLED='0',BASEBALL_DEEPSEEK_NATIVE_SEARCH='0',BASEBALL_FOUNDATION_NAMES='1',BASEBALL_FOUNDATION_LOGS='1')))
+    path.chmod(0o600)
+    product.configure_sources()
+    assert archive.archive_root()==root and os.environ['BASEBALL_FOUNDATION_NAMES']=='0'
+    assert os.environ['BASEBALL_WEB_ENABLED']=='0' and os.environ['BASEBALL_PG_ENABLED']=='0'
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.create_app()),base_url='http://'+api.HOST) as c:
+            response=await c.get('/api/status',headers={'X-Baseball-Desk':'1'})
+            info=response.json()['capabilities']['serving']
+            assert str(tmp_path) not in response.text and info['knowledge_database']==db.name
+            assert info['edition']==root.name and info['knowledge_fingerprint']==manifest['fingerprint']
+            assert info['seal']==(root/'READY').read_text() and info['pitch_fields']==117
+            assert set(info['relations'])=={'pitches',*foundation.DERIVED} and not info['native_search_enabled']
+            assert info['statcast_dates']==[DAY,DAY] and info['decisions']==6 and info['games']==2
+    asyncio.run(check())
+    monkeypatch.setenv('BASEBALL_PG_ENABLED','1')
+    with pytest.raises(product.Stop,match='overlapping'):product.configure_sources()
+    monkeypatch.setenv('BASEBALL_PG_ENABLED','0')
+    store_day(tmp_path,[observation(release_speed=99)],STAMP.replace(day=6))
+    other=tmp_path/'other';foundation.build(tmp_path/'raw',other,[2021])
+    monkeypatch.setenv('BASEBALL_ARCHIVE',str(other))
+    with pytest.raises(product.Stop,match='does not match'):product.configure_sources()
+    (other/'READY').unlink()
+    with pytest.raises(product.Stop,match='Cannot verify'):product.configure_sources()
 
 
 def test_recovery_grains_and_private_boundaries(staged,tmp_path):
@@ -211,6 +249,8 @@ def test_log_identity_projection_and_controls(staged,tmp_path,monkeypatch):
     with pytest.raises(sql_tools.ToolError):query(w,stmt)
     monkeypatch.setenv('BASEBALL_FOUNDATION_LOGS','1')
     assert 'logs' in lab.schema_views(w)['parquet']['relations']
+    monkeypatch.setenv('BASEBALL_ARCHIVE',str(root))
+    assert serving.describe(w.run)['retrosheet_dates']==[DAY,DAY]
     assert foundation.verify(root,logs=logs)
     with pytest.raises(ValueError,match='register mismatch'):foundation.verify(root,register=register)
     v=lab.tool(lab.Action(tool='execute_sql',years=[2021],source='parquet',sql=stmt),w,{})
@@ -219,6 +259,8 @@ def test_log_identity_projection_and_controls(staged,tmp_path,monkeypatch):
     assert query(w,'select player_id from logs')['local_only']
     w.run.context.publisher_scope=('example.org',)
     assert 'logs' not in lab.schema_views(w)['parquet']['relations']
+    status=serving.describe(w.run)
+    assert 'logs' not in status['relations'] and 'retrosheet_dates' not in status
     with pytest.raises(sql_tools.ToolError):query(w,stmt)
     with pytest.raises(sql_tools.ToolError,match='permission'):
         lab.tool(lab.Action(tool='inspect_artifact',input_artifacts=['t0']),w,{})

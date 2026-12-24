@@ -71,7 +71,8 @@ def local_research():
 
 
 def configure_sources(*,archive_only=False):
-    os.environ.setdefault('BASEBALL_PG_ENABLED','1')
+    from . import serving
+    serving.configure()
     if not archive_only:
         from . import addresses, delivery
         local_research()

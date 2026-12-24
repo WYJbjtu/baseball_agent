@@ -69,6 +69,7 @@ def test_demo_admission_and_peer_boundary(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=url,headers=DESK) as c:
             status=(await c.get('/api/status')).json()
             assert status['accounting']=={'turn':None} and 'llm' not in status['capabilities']
+            assert 'serving' not in status['capabilities']
             assert status['capabilities']['postgres']=={'state':'available'}
             def ask():return c.post('/api/ask',json={'question':'hello'})
             first=asyncio.create_task(ask())
