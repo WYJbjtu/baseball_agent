@@ -80,7 +80,19 @@ def main():
             image=io.BytesIO();figure.savefig(image,format='png',dpi=90)
             value={'__figure_png__':base64.b64encode(image.getvalue()).decode('ascii'),'values':value}
         def native(obj):
-            if hasattr(obj,'to_dict') and hasattr(obj,'columns'):return obj.to_dict(orient='records')
+            if (pd:=sys.modules.get('pandas')) and isinstance(obj,(pd.DataFrame,pd.Series)):
+                # orient=records drops a groupby index, and duplicate column
+                # names silently lose measurements. Keep actual labels.
+                frame=obj.to_frame(name=obj.name if obj.name is not None else 'value') if isinstance(obj,pd.Series) else obj
+                index=frame.index
+                if not (isinstance(index,pd.RangeIndex) and index.name is None and index.start==0 and index.step==1):
+                    frame=frame.reset_index()
+                fields=[str(key) for key in frame.columns]
+                if len(set(fields))!=len(fields):
+                    raise ValueError('Use distinct names for all result columns and index levels.')
+                frame=frame.astype(object).where(frame.notna(),None)
+                frame.columns=fields
+                return frame.to_dict(orient='records')
             if hasattr(obj,'tolist'):return obj.tolist()
             if hasattr(obj,'isoformat'):return obj.isoformat()
             raise TypeError('Return JSON, scalars or a DataFrame, not '+type(obj).__name__)

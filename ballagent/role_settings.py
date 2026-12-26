@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass
 import math
 import os
+import re
 
 from .runtime import Stop
 
@@ -106,18 +107,25 @@ def invocation(config, role, run, data):
         direct={'thinking':{'type':'disabled'}}
         if config.model=='deepseek-flash' and (role=='judge' or data.get('analysis_tables')):
             direct['temperature']=0.2
-        if data.get('format_errors') or data.get('failed_selections') or run.finishing():return direct
+        if (data.get('format_errors') or data.get('failed_selections') or data.get('article_only')
+                or run.finishing() or run.acquisition_stop or run.finalizing_for_capacity):return direct
         if role=='judge':
             tables=data.get('analysis_tables',[])
             if (data.get('inspection_complete') or data.get('visual_refs') or tables and data.get('passages')
                     or any(v.get('population_checks') or v.get('source')=='python' or v.get('inputs') for v in tables)
                     or data.get('pick') or len(data.get('passages',[]))>1):return params
             return direct
+        if 'counts_to_trace' in data and 'within_card_only' in data:
+            return {**params,'reasoning_effort':'low'}
         if data.get('conflicts_not_findings') or len(data.get('visual_refs',[]))>1:return params
         # Mapping several scopes into an article or a requested diagram needs
         # a consistency check even when no sandbox raster was attached.
         objectives=data.get('reading_not_evidence',{}).get('objectives') or ()
-        if (data.get('visual_refs') or data.get('inspection_complete') or data.get('requested_graphics')
+        # Check the direction of changes in supplied arithmetic and the
+        # attribution of multi-grain results, including text-only turns.
+        exercise=run.explanation and len(re.findall(r'\d+(?:\.\d+)?',data.get('question','')))>=3
+        if (exercise or (data.get('analysis_tables') and not run.simple_analysis)
+                or data.get('visual_refs') or data.get('inspection_complete') or data.get('requested_graphics')
                 or len(objectives)>1 or data.get('scope_caveats_not_evidence')):
             return {**params,'reasoning_effort':'low'}
         return direct

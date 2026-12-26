@@ -109,7 +109,7 @@ globalThis.Scorebook=(()=>{
     side.querySelector('img')?.addEventListener('error',()=>credit.remove());
     return credit;
   }
-  function identities(data,refs){
+  function identities(data,refs,orderPhotos){
     const group=el('div','identities');
     for(const [i,d] of data.entries()){
       const card=el('section','identity-tag'),bio=el('div','bio');
@@ -123,7 +123,7 @@ globalThis.Scorebook=(()=>{
         bio.append(el('div','kicker','Club'),el('h3','',d.name));
       }else{
         requireValue(positive(d.player) && refs[i]==='player:'+d.player);
-        const player=resolvePortrait(d,{identity:true});
+        const player=orderPhotos.has(d.player)?orderPhotos.get(d.player):resolvePortrait(d,{identity:true});
         card.append(portrait(player && {...player,name:d.name}));
         bio.append(el('div','kicker','Player'),el('h3','',d.name));
         if(player?.file){
@@ -445,8 +445,11 @@ globalThis.Scorebook=(()=>{
     if(spec.text)caption.append(el('p','',spec.text));
     if(spec.view==='field' && spec.mode==='illustrative' && spec.focus){
       const key=[];
+      if(spec.phase==='alignment')key.push('Pre-pitch alignment');
+      if(spec.phase==='play')key.push('Play in progress');
+      if(Number.isInteger(spec.outs))key.push(spec.outs===1?'1 out at start':spec.outs+' outs at start');
       if(spec.marks.some(m=>m.type==='runner'))key.push('□ Runner');
-      if(spec.marks.some(m=>m.type==='marker'))key.push('● Fielder');
+      if(spec.marks.some(m=>m.type==='marker'))key.push('● Fielder start');
       if(spec.marks.some(m=>m.action==='run'))key.push('Dashed → run');
       if(spec.marks.some(m=>m.action==='move'))key.push('Dotted › move');
       if(spec.marks.some(m=>m.action==='throw'))key.push('Solid → throw');
@@ -480,14 +483,134 @@ globalThis.Scorebook=(()=>{
     const art=Boards.draw({title:p.name,view:'field',mode:'schematic',marks:[],dimensions:true},catalog.templates,p);
     box.append(art,panel);return box;
   }
-  function render(spec,artifacts={}){
+  // The team number is stable. A dated display name need not be the
+  // 2025 name in the park atlas. All artwork here is ordinary typography.
+  function clubHeader(d,badge=false){
+    const t=club(d.team);
+    requireValue(t && d.teamId===t.id && short(d.name,90) && /^[A-Z]{2,3}$/.test(d.abbreviation) &&
+      (d.year==null?t.name===d.name:positive(d.year)));
+    const header=el('div',badge?'club-heading badge':'club-heading');
+    const mark=el('strong','monogram',d.abbreviation);
+    mark.style.backgroundColor=color(t.color);mark.style.borderBottomColor=color(t.accent);
+    mark.title='Editorial monogram · club ID '+d.teamId;
+    header.append(mark);
+    const who=el('div','bio');
+    if(!badge)who.append(el('div','kicker',[d.year,'Club '+d.teamId].filter(Boolean).join(' · ')));
+    who.append(el(badge?'strong':'h3','',[d.name,badge && d.year].filter(Boolean).join(' · ')));
+    header.append(who);return header;
+  }
+  function boundMeasures(row){
+    const group=el('div','bound-measures');
+    const stats=Object.values(row.metrics);
+    if(stats.length)group.append(measures(row,{}));
+    const info=el('details','binding');
+    const season=row.year || row.years.join(', ');
+    info.append(el('summary','',[season,row.source].join(' · ')));
+    info.append(el('p','',[row.grain,row.group,...row.clauses].filter(Boolean).join(' · ')));
+    for(const stat of stats)info.append(el('div','',stat.column+' = '+stat.definition));
+    group.append(info);return group;
+  }
+  function teamCard(data,spec){
+    const d=data[0], badge=spec.display==='badge';
+    requireValue(data.length===1 && spec.refs[0]==='team:'+d.team && (badge || spec.display==='card'));
+    const card=el('section',badge?'club-card compact-club':'club-card');
+    card.append(clubHeader(d,badge));
+    if(d.note){requireValue(short(d.note,96));card.append(el('p','note',d.note));}
+    if(d.measurement)card.append(boundMeasures(d.measurement));
+    return card;
+  }
+  function batterPortrait(d,spec){
+    if(d.nameOnly)return null;
+    const year=d.measurement?.year ?? spec.year;
+    if(spec.team)return resolvePortrait({...d,year},{codes:[spec.team.team]});
+    // A cross-club proposal can have a different measured year for each
+    // batter. Use the season directory only to pick a photo, never a club label.
+    if(positive(year))return resolvePortrait({...d,year});
+    if(d.measurement?.years?.length)return resolvePortrait({...d,pooledYears:d.measurement.years});
+    return resolvePortrait(d,{identity:true});
+  }
+  function battingOrder(data,spec,orderPhotos){
+    const labels={recorded:'Recorded starting order',hypothetical:'Hypothetical batting order',proposed:'Proposed batting order'};
+    requireValue(Object.hasOwn(labels,spec.mode) && data.length===9 && new Set(spec.refs).size===9);
+    const recorded=spec.mode==='recorded';
+    const box=el('section','batting-order'),head=el('div','order-heading');
+    requireValue(!recorded || spec.team && spec.game && !spec.vs);
+    const title=labels[spec.mode]+(spec.vs?' · vs '+spec.vs+'HP':'');
+    head.append(el('h3','',title));
+    if(spec.team)head.append(clubHeader(spec.team,true));
+    else if(spec.year)head.append(el('strong','',spec.year));
+    box.append(head);
+    if(recorded){
+      const g=spec.game;
+      box.append(el('div','order-status',['Retrosheet',g.gid,g.game_date,
+        g.game_number?'Game '+g.game_number:null,g.game_pk?'Game ID '+g.game_pk:null,
+        g.completeStart?'Full start · one participant per slot':null].filter(Boolean).join(' · ')));
+    }else{
+      box.append(el('div','order-status','Editorial selection · availability and official roster status unconfirmed'));
+    }
+    const list=el('ol','batting-slots'),positions=new Set(),photos=new Map();
+    const shared=data.every(d=>d.measurement && !Object.keys(d.measurement.metrics).length &&
+      d.measurement.source===data[0].measurement.source);
+    list.setAttribute('aria-label',title);list.setAttribute('role','list');
+    for(const [i,d] of data.entries()){
+      requireValue(d.slot===i+1 && short(d.name,90) && d.name && (!recorded || d.measurement?.grain==='logs'));
+      if(d.nameOnly)requireValue(!recorded && !spec.team && !spec.year && !d.measurement && !d.role &&
+        d.player==null && /^supplied:\d+$/.test(spec.refs[i]));
+      else requireValue(positive(d.player) && spec.refs[i]==='player:'+d.player);
+      const slot=el('li','batter'),num=el('span','slot',String(d.slot).padStart(2,'0'));
+      num.setAttribute('aria-hidden','true');
+      // A later photograph in another uniform can mislead on a dated
+      // lineup. Prefer that club, a neutral photo, or the silhouette.
+      const player=batterPortrait(d,spec);
+      if(d.measurement)photos.set(d.player,player);
+      const photo=portrait(player && {...player,name:d.name});
+      slot.append(num,photo);
+      const bio=el('div','bio');
+      const name=el('strong','batter-name',d.name);
+      if(!d.nameOnly)name.title='MLBAM '+d.player;
+      bio.append(name);
+      if(d.nameOnly)bio.append(el('small','attribution','Supplied name · exact identity unresolved'));
+      if(d.position){
+        requireValue(['C','1B','2B','3B','SS','LF','CF','RF','P','DH'].includes(d.position) &&
+          !positions.has(d.position) && (!recorded || d.position==='DH'));
+        positions.add(d.position);
+        requireValue(!(positions.has('P') && positions.has('DH')));
+        bio.append(el('span','batter-position',d.position));
+      }
+      if(d.observedSide)bio.append(el('span','batter-side','Batted '+d.observedSide+' in sample'));
+      if(d.role){requireValue(!recorded && short(d.role,96));bio.append(el('p','note',d.role));}
+      if(player?.file){
+        const credit=el('div','attribution');credit.append(photoCredit(player,photo));bio.append(credit);
+      }
+      slot.append(bio);
+      if(d.measurement && !shared)slot.append(boundMeasures(d.measurement));
+      list.append(slot);
+    }
+    box.append(list);
+    if(shared){
+      const info=el('details','binding'),m=data[0].measurement;
+      info.append(el('summary','',m.source+' · '+m.grain));
+      for(const clause of m.clauses)info.append(el('div','',clause));
+      for(const d of data)info.append(el('p','',d.slot+' · '+d.measurement.group));
+      box.append(info);
+    }
+    // Share only successful choices within this one terminal. An identity
+    // beside two different dated portraits gets a neutral silhouette.
+    for(const [id,photo] of photos){
+      orderPhotos.set(id,orderPhotos.has(id) && orderPhotos.get(id)!==photo?null:photo);
+    }
+    return box;
+  }
+  function render(spec,artifacts={},orderPhotos=new Map()){
     try{
       requireValue(spec?.v===1);
       if(spec.kind==='board')return board(spec,artifacts);
       if(spec.kind==='park')return profile(spec);
       requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=(spec.kind==='chart'?120:10));
       const data=spec.refs.map(ref=>{requireValue(typeof ref==='string' && Object.hasOwn(artifacts,ref));return artifacts[ref];});
-      if(spec.kind==='identity')return identities(data,spec.refs);
+      if(spec.kind==='lineup')return battingOrder(data,spec,orderPhotos);
+      if(spec.kind==='team')return teamCard(data,spec);
+      if(spec.kind==='identity')return identities(data,spec.refs,orderPhotos);
       if(spec.kind==='locations')return locations(data,spec);
       if(spec.kind==='chart')return statistical(data,spec);
       if(spec.kind==='mix')return mix(data[0]);
@@ -533,8 +656,13 @@ globalThis.Scorebook=(()=>{
     const body=card.answerBody,blocks=body.classList.contains('analysis')?[...body.children]:[body];
     if(!blocks.length || !plan.items.length)return;
     await load();
-    const slots=new Map();
-    for(const [index,item] of plan.items.slice(0,6).entries()){
+    const slots=new Map(),items=plan.items.slice(0,6),orders=new Map(),orderPhotos=new Map();
+    // An ancillary identity may precede the order. Prepare the lineups
+    // first, then preserve the editor's original anchors and ordering.
+    for(const item of items){
+      if(item?.spec?.kind==='lineup')orders.set(item,render(item.spec,item.records,orderPhotos));
+    }
+    for(const [index,item] of items.entries()){
       let kind='component';
       try{
         const spec=item.spec;
@@ -545,7 +673,7 @@ globalThis.Scorebook=(()=>{
           card.onVisual?.(kind,0,'drawing catalog unavailable');continue;
         }
         const records=Object.fromEntries(Object.entries(item.records).map(([k,r])=>[k,r.observation?observation(r.observation):r]));
-        const view=render(item.spec,records);
+        const view=orders.get(item) ?? render(item.spec,records,orderPhotos);
         if(view.className==='unavailable'){card.onVisual?.(kind,0,'renderer rejected component');continue;}
         const anchor=blocks[item.after-1] || blocks.at(-1);
         if(!slots.has(anchor)){
@@ -555,7 +683,7 @@ globalThis.Scorebook=(()=>{
         const refs=['identity','players','locations'].includes(spec.kind)?spec.refs:null;
         const count=spec.kind==='chart'?spec.units??1:refs?.length??1;
         card.onVisual?.(kind,count,null,refs,index);
-        if(['identity','players'].includes(spec.kind))portraits(card,view);
+        if(['identity','players','lineup'].includes(spec.kind))portraits(card,view);
       }catch{card.onVisual?.(kind,0,'invalid binding or placement');}
     }
   }

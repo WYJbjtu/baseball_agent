@@ -159,3 +159,47 @@ test('statistical renderer keeps exact groups, units, source and missingness wit
   spec.metrics.pop();Object.values(records).forEach(row=>row.values.pop());
   assert.match(ctx.Scorebook.render({...spec,display:'bars'},records).textContent,/missing measurement/);
 });
+
+test('measured orders and their identity tags share a local season-aware portrait',async()=>{
+  class Element {
+    children=[];text='';classList={contains:()=>false};
+    setAttribute(){}
+    addEventListener(){}
+    querySelector(){return null;}
+    append(...children){this.children.push(...children);}
+    after(slot){this.slot=slot;}
+    set textContent(s){this.text=s;}
+    get textContent(){return this.text+this.children.map(x=>x.textContent??x).join(' ');}
+  }
+  const photo=(team,capture,digit)=>({team,capture,file:digit.repeat(64)+'.webp',mlbam:'101',credit:'Example',license:'CC BY'});
+  const fixtures={
+    players:{players:{101:{assets:['early','late']}},assets:{
+      early:photo('SEA','2021-07-03','a'),late:photo('NYY','2023-05-01','b')}},
+    affiliations:{101:{seasons:[['SEA',2021,2021],['NYY',2023,2023]]}}
+  };
+  const ctx=vm.createContext({document:{createElement:()=>new Element(),createElementNS:()=>new Element()},
+    fetch:async url=>({ok:true,json:async()=>fixtures[path.basename(url,'.json')]||{}})});
+  for(const source of ['boards','visuals'])vm.runInContext(fs.readFileSync(path.join(__dirname,`../ballagent/ui/${source}.js`),'utf8'),ctx);
+  const identity={spec:{v:1,kind:'identity',refs:['player:101']},records:{'player:101':{name:'Example',player:101}}};
+  function order(year){
+    const records=Object.fromEntries(Array.from({length:9},(_,i)=>['player:'+(101+i),{
+      slot:i+1,player:101+i,name:'Example '+i,measurement:{year,years:[year],source:'t0',grain:'logs',metrics:{},clauses:[],group:'player'}}]));
+    return {spec:{v:1,kind:'lineup',mode:'proposed',refs:Object.keys(records)},records};
+  }
+  async function placed(...items){
+    const answerBody=new Element();
+    await ctx.Scorebook.place({answerBody},{request:'r',presentation:{v:1,request:'r',items}});
+    return answerBody.slot.children;
+  }
+  const [tag,card]=await placed(identity,order(2021));
+  assert.match(tag.textContent,/SEA · 2021/);
+  assert.match(card.textContent,/SEA · 2021/);
+  const [solo]=await placed(identity);
+  assert.match(solo.textContent,/NYY · 2023/);
+  const [both]=await placed(identity,order(2021),order(2023));
+  assert.doesNotMatch(both.textContent,/Photo/);
+  const bad=order(2021);
+  bad.records['player:109'].slot=1;
+  const [after]=await placed(identity,bad);
+  assert.match(after.textContent,/NYY · 2023/);
+});

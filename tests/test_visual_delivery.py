@@ -233,3 +233,60 @@ def test_larger_card_comparisons_retain_all_bindings_in_compact_groups():
     batches=views(request(t),dict(kind='players',ref='t0',after=1))
     assert len(batches)==2 and all(v['spec']['compact'] and v['after']==1 for v in batches)
     assert [rec['player'] for v in batches for rec in v['records'].values()]==list(range(123456,123468))
+
+
+def test_alignment_depth_and_role_labels_define_true_starts_before_moves():
+    board=dict(BOARD,phase='alignment',outs=1,marks=[
+        dict(type='throw',points=['F5','F4']),
+        dict(type='move',points=['F4','2B']),
+        dict(type='throw',points=['F4','F3']),
+        dict(type='marker',at=[-40,64],label='5'),
+        dict(type='marker',at='F4',label='4',depth=.6),
+        dict(type='marker',at='F3',label='3',depth=.72)])
+    item,=views(request(),board)
+    spec=item['spec']
+    assert spec['phase']=='alignment' and spec['outs']==1
+    first,move,last,third,second,corner=spec['marks']
+    assert first['points'][0]==third['at']==[-40,64]
+    assert first['points'][1]==move['points'][0]==second['at']==[32.4,84.6]
+    assert move['points'][1]==last['points'][0]==[0,127.28]
+    assert last['points'][1]==corner['at']==[59.76,64.08]
+    assert not presentation.same_component(board,dict(board,phase='play'))
+    assert not presentation.same_component(board,dict(board,outs=2))
+
+
+def test_starting_alignment_excludes_foul_ground_but_catcher_and_live_play_remain_possible():
+    mark=dict(type='marker',label='LF',at=[-205,170])
+    board=dict(BOARD,marks=[mark])
+    r=request()
+    assert not views(r,board,dict(board,phase='alignment'),dict(board,marks=[mark|dict(label='5')]),
+                     dict(board,phase='play',outs=3),dict(board,marks=[mark|dict(depth=.7)]))
+    assert len(views(r,dict(board,phase='play'),dict(board,marks=[dict(type='marker',label='C',at=[0,-8])]),
+                     dict(board,marks=[dict(type='move',points=['F5',[-66,36]])])))==3
+    assert not views(r,dict(board,view='zone',phase='play',marks=[dict(type='point',at=[.2,.2])]),
+                     dict(board,marks=[dict(type='marker',at=[-30,99],label='6'),
+                                       dict(type='marker',at=[-55,140],label='SS')]))
+
+
+@pytest.mark.parametrize('alias,name', [('F1','P'),('F2','C'),('F6','SS'),('F7','LF'),('F8','CF'),('F9','RF')])
+def test_numbered_position_shares_start_with_named_position(alias,name):
+    marker=dict(type='marker',at=alias,label=alias)
+    if name not in ('P','C'):
+        marker['depth']=.9
+    item,=views(request(),dict(BOARD,marks=[marker,dict(type='throw',points=[name,'1B'])]))
+    start,throw=item['spec']['marks']
+    assert start['at']==throw['points'][0]
+
+
+@pytest.mark.parametrize('phrase,suffix,required',[
+    ('a brief comparison','',False),
+    ('compare them side by side','',False),
+    ('comparison graphic','',True),
+    ('a comparison','. Plot the series.',True),
+    ('图表 comparison','',True),
+])
+def test_comparison_is_not_itself_an_explicit_plot(phrase,suffix,required):
+    run = request()
+    need = visual_delivery.VisualNeed(quote=phrase,kind='chart')
+    visual_delivery.record(run,phrase+suffix,[need])
+    assert bool(visual_delivery.requested(run)) == required

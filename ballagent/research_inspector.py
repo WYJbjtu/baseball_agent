@@ -68,6 +68,7 @@ def project(run):
     guide=[];requirements=[];documents=[];periods={};clock=None
     sizes=('returned_chars','returned_bytes','retained_chars','retained_bytes','blocks','skipped_lines','locally_truncated','completeness','matches_abstract')
     admitted={};disputed=[];used=[];reviewed=set();planner=None;composer=[];withheld={};composition=None
+    judge_page=set()
     def take(*keys):return {k:e[k] for k in keys if k in e}
     for e in run.events:
         kind=e['event']
@@ -140,8 +141,11 @@ def project(run):
         elif kind=='research_tool' and (reading or pending):
             (reading or pending)['tool']=take('operation','status','state','disposition','scope','provider_code','latency_ms','estimated_micro_usd')
         elif kind=='artifact' and 'representation' in e:evidence.append(take('ref','document','paragraph','representation','block_in_abstract'))
+        elif kind=='prompt_context' and 'judge_passage_refs' in e:
+            judge_page=set(e['judge_passage_refs'])
         elif kind=='assessment' and 'cited' in e:
-            reviewed={p['ref'] for p in evidence};withheld=e.get('withheld',{})
+            reviewed.update(judge_page);judge_page.clear()
+            withheld=e.get('withheld',{})
             start=len(e['accepted'])+len(e['tables'])+1
             admitted={f'p{i}':n for n,i in enumerate(e['cited'],start)}
             disputed=[f'p{i}' for i in e['disputed']]
@@ -160,6 +164,8 @@ def project(run):
     for p in evidence:
         ref=p['ref'];p.update(reviewed=ref in reviewed,citation=admitted.get(ref),disputed=ref in disputed,inline=admitted.get(ref) in used)
         if ref not in admitted and ref in withheld:p['reason']=withheld[ref]
+        if ref not in reviewed and ref not in admitted and p.get('reason') in (None,'not selected by Judge'):
+            p['reason']='not in a completed review window'
     # Track rows, not just URLs. Duplicate index hits can share a read ID, but
     # only the newest row for that URL is in the model's metadata projection.
     for search in searches:

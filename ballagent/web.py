@@ -55,6 +55,13 @@ def available(run):
         def permitted(host):return not host_limitation(host,run)
         sources=[s for s in sources if (s=='web' or document_rights(NPS if s=='nps' else hosts[s],run)['process']) and (s not in ('web','nps') or s=='web' and search.index()=='deepseek' or find_spec('protego') is not None) and permitted(hosts[s]) and (s!='nps' or permitted(NPS)) and
                  (s!='web' or search.index()!='exa' or any(permitted(h) for h in publishers()))]
+        # Discovery is not a route to a user-mandated source unless there
+        # is also a reader. The structured channel is offered separately.
+        scope=run.context.publisher_scope
+        if scope is None and run.required_publishers:scope=run.required_publishers
+        if scope is not None:
+            sources=[s for s in sources if (bool(readers(run)) if s=='web' else
+                     (NPS if s=='nps' else hosts[s]) in scope)]
     return [s for s in sources if s not in run.web_closed]
 
 
@@ -128,6 +135,7 @@ async def wiki(query,run,focus):
             doc = run.documents[urls[pid]]
             doc.url,doc.blocks,doc.failure = url,text.splitlines(),None if text.strip() else 'empty original extract'
             doc.fetched_from=f'https://{WIKI}/w/api.php'
+            if run.product_meter:address_blocks(doc)
             out.extend(local_passages(doc,focus))
     return out,None
 
@@ -170,6 +178,7 @@ async def crossref(query,run,focus):
     doc.title,doc.blocks = titles[0]+' (Crossref abstract)',paragraphs(abstract)
     doc.fetched_from=url
     doc.failure = None if any(doc.blocks) else 'empty original abstract'
+    if run.product_meter:address_blocks(doc)
     return local_passages(doc,focus,abstract=True),None
 
 
@@ -496,7 +505,11 @@ async def archive_search(query,run,channel,domains):
 async def original(url,run):
     host,path=urlsplit(url).hostname,urlsplit(url).path
     product=await check_robots(url,run)
-    raw = await get(host,path,urlsplit(url).query or {},'article',run,('text/html',),250_000,target=url)
+    # Modern pages bundle large inert script/style payloads. Check the
+    # complete response for policy flags before discarding any markup.
+    # Keep the original text allowance and never parse a truncated prefix.
+    wire_limit=1_048_576 if run.inspect_research else 250_000
+    raw = await get(host,path,urlsplit(url).query or {},'article',run,('text/html',),wire_limit,target=url)
     page = BeautifulSoup(raw,'html.parser')
     canonical = page.select_one('link[rel~=canonical]') or page.select_one('meta[property="og:url"]')
     identity_url = canonical and (canonical.get('href') or canonical.get('content'))
@@ -510,6 +523,8 @@ async def original(url,run):
         raise Stop('unmatched article page')
     for tag in page.select('script,style,noscript,template,nav,aside,footer,form,[hidden],[inert],[data-nosnippet],[aria-hidden=true],[style],.comments,#comments'):
         tag.decompose()
+    if len(raw)>250_000 and len(page.get_text(' ',strip=True).encode())>250_000:
+        raise Stop('source body too large')
     title = page.select_one('main h1,article h1,#main h1') or page.select_one('h1')
     links = title.select('a[href]') if title else []
     enclosing_link = title and title.find_parent('a',href=True)
@@ -555,7 +570,22 @@ async def original(url,run):
     return title.get_text(' ',strip=True),[p.get_text(' ',strip=True) for p in ps]
 
 
-async def read_document(number,run,focus,seen,*,fetch=False):
+def address_blocks(doc):
+    """Give each normalized piece a stable local offset before inspection.
+
+    One publisher paragraph can span many windows. Jumping past its paragraph
+    number after seeing the first piece used to make the tail unreachable.
+    """
+    from .artifacts import text_blocks
+    original=len(doc.blocks)
+    doc.blocks=[piece for block in doc.blocks for piece in text_blocks(' '.join(block.split()))
+                if piece and piece.isprintable()]
+    doc.details={'paragraphs_in_original':original,'retained_chars':sum(map(len,doc.blocks)),
+                 'offset_unit':'local text block'}
+    if not doc.blocks:doc.failure='no usable original passage'
+
+
+async def read_document(number,run,focus,seen,*,fetch=False,inspect_only=False):
     if not 0<=number<len(run.documents) or os.environ.get('BASEBALL_WEB_ENABLED')=='0':
         return [],'no such discovered document'
     doc=list(run.documents.values())[number];url=doc.url;host=urlsplit(url).hostname
@@ -600,12 +630,14 @@ async def read_document(number,run,focus,seen,*,fetch=False):
             doc.blocks=[]  # no repeated fetch of a failed/refused page
             doc.title,doc.blocks = await original(url,run)
             doc.fetched_from=url
-        ps = local_passages(doc,focus,seen=seen)
-        run.event('passages',sources=[{'url':p.url,'paragraph':p.paragraph,'chars':len(p.text)} for p in ps])
-        if unopened and not ps: doc.failure='no usable original passage'
-        if run.inspect_research:run.event('read_result',index=number,paragraphs=len(doc.blocks),reason=doc.failure,
+            if inspect_only:address_blocks(doc)
+        ps=[] if inspect_only else local_passages(doc,focus,seen=seen)
+        if unopened and not inspect_only and not ps:doc.failure='no usable original passage'
+        if run.inspect_research:run.event('read_result',index=number,paragraphs=doc.details.get('paragraphs_in_original',len(doc.blocks)),reason=doc.failure,
                                          retained_chars=sum(map(len,doc.blocks)),retained_bytes=sum(len(p.encode()) for p in doc.blocks),
                                          completeness='unknown')
+        if inspect_only:return [],doc.failure
+        run.event('passages',sources=[{'url':p.url,'paragraph':p.paragraph,'chars':len(p.text)} for p in ps])
         return run.retain(ps),None if ps else doc.failure or 'no additional usable article passage'
     except (Stop,ValueError) as exc:
         reason = str(exc) if isinstance(exc,Stop) else 'invalid source representation'
@@ -620,7 +652,7 @@ def public_terms(query,native):
     return clean(query,128 if native else 160) and bool(query.strip()) and all(c.isalnum() or c in ' -.,:’\'' or native and c=='"' for c in query)
 
 
-async def search_collection(query: str, run: Run, source: str, *, focus: str | None = None,domains=(),channel='index',need_content=None) -> tuple[list[Passage],str | None]:
+async def search_collection(query: str, run: Run, source: str, *, focus: str | None = None,domains=(),channel='index',need_content=None,inspect_only=False) -> tuple[list[Passage],str | None]:
     if source not in available(run):
         return [], 'source unavailable or disabled'
     if domains and (not all(reader_allowed(run,h) for h in domains) or source not in ('web','nps') or source=='nps' and NPS not in domains):
@@ -650,6 +682,7 @@ async def search_collection(query: str, run: Run, source: str, *, focus: str | N
         if source in ('web','nps'):
             return await discovery(query,run,source,domains,need_content=need_content)
         passages,reason = await {'wiki':wiki,'crossref':crossref}[source](query,run,focus or query)
+        if inspect_only:return [],reason
         run.event('passages',sources=[{'url':p.url,'paragraph':p.paragraph,'chars':len(p.text)} for p in passages])
         return run.retain(passages),reason if passages or reason else 'retrieved document had no usable passage'
     except deepseek_web.QueryError as exc:
@@ -678,14 +711,15 @@ def terms(text):
     return set(re.findall(r'[^\W_]+',normal(text)))
 
 
-def prioritize(query,leads,run,focus):
+def prioritize(query,leads,run,focus,*,include_readable=False):
+    """Order navigable leads, without asserting what an article establishes."""
     wanted,context = terms(query)-_STOP,terms(focus)-_STOP
     def years(text): return set(re.findall(r'\b(?:18|19|20)\d{2}\b',text))
     period = years(query) or years(focus)
     candidates = []
     for ref,label in leads.items():
         doc = list(run.documents.values())[ref]
-        if doc.blocks is not None or doc.failure or urlsplit(doc.url).hostname in run.web_closed: continue
+        if (doc.blocks is not None and not include_readable) or doc.failure or urlsplit(doc.url).hostname in run.web_closed: continue
         if period and years(label) and period.isdisjoint(years(label)): continue
         # Use the slug, not the host, publication-date directory or a path like /tag/.
         path = urlsplit(doc.url).path

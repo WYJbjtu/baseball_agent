@@ -33,12 +33,24 @@ def sources(run):
 
 
 def constrain_request(run,question):
-    constrain_sources(run,kb.blocked(question),kb.collection_limit(question),kb.publisher_scope(question))
+    # The Daily Logs adapter supplies Retrosheet itself. A nonexclusive
+    # attribution must not switch it off alongside generic local passages.
+    # A hard publisher/collection limit or a separate original request wins.
+    deny=r"(?:\b(?:do not|don't|don’t|not|never|no|without|avoid|skip|exclude|excluding|instead of|except|rather than)\s+(?:(?:use|using|consult|from|cite|read|access|the|any|your|our|local|on)\s+)*|(?:不要|不用|不能|不可|不许|禁止|排除|不含|别|別|勿)(?:用|使用|引用|查|访问|本地)*\s*)"
+    if re.search(deny+r'(?:Retrosheet|daily logs?|本地|local\b|offline\b|packaged\b)',question,re.I):
+        run.context.exclude_logs=True
+    named=bool(not run.context.exclude_logs and re.search(r'\bRetrosheet\b',question,re.I) and
+               not kb.blocked(re.sub(r'\bRetrosheet\b','source',question,flags=re.I)) and
+               not re.search(r'\b(?:website|online|exclusively|solely|only source|original (?:web|site|report|article|document|source))\b|网站|網頁|原文',question,re.I))
+    run.context.publisher_only |= kb.exclusive_publisher(question)
+    constrain_sources(run,kb.blocked(question),kb.collection_limit(question),kb.publisher_scope(question),named_logs=named)
 
 
-def constrain_sources(run,excluded,collection,publisher_scope):
+def constrain_sources(run,excluded,collection,publisher_scope,*,named_logs=False):
     """Intersect request-wide local evidence constraints, including on continuation."""
     ctx=run.context
+    if excluded:
+        ctx.named_logs=bool(named_logs and not ctx.exclude_logs and (not ctx.local_material_excluded or ctx.named_logs))
     ctx.local_material_excluded |= excluded or (collection is not None and ctx.required_collection not in (None,collection))
     ctx.required_collection=ctx.required_collection or collection
     if publisher_scope is not None:
@@ -73,7 +85,25 @@ def source_allowed(run,passage):
             and (not run.required_publishers or origin.hostname in run.required_publishers))
 
 
-def literal_scope(text,meta,*,request_wide=False):
+def _separate_period(question,part,period,observed):
+    """A date in one question can be the reference point for another.
+
+    Require a verbatim, unambiguously separate outcome and a direction the
+    user supplied. No relative dates inferred from a model's search text.
+    """
+    from .state import request_clauses
+    if not part or len(period)!=1 or question.count(part)!=1:return False
+    clause=next((c for c in request_clauses(question) if part in c),None)
+    if not clause or kb.season_literals(clause,None):return False
+    if re.search(r'\b(?:only|exclusively|same (?:season|year)|that (?:season|year))\b|仅限|僅限|只限|同年|当年|當年|同一?[赛賽]季',question,re.I):return False
+    later=bool(re.search(r'\b(?:later|afterwards?|subsequent(?:ly)?|since then|following (?:season|year))\b|后来|後來|此后|此後|之后|之後|随后|隨後|その後',part,re.I))
+    earlier=bool(re.search(r'\b(?:earlier|previously|before then|prior to that|preceding (?:season|year))\b|此前|之前|更早|それ以前',part,re.I))
+    anchor=next(iter(period))
+    return (later and not earlier and min(observed)>anchor or
+            earlier and not later and max(observed)<anchor)
+
+
+def literal_scope(text,meta,*,request_wide=False,outcome=None):
     """Literal constraints on the user outcome, not a model-generated year or a similarity score."""
     if kb.blocked(text):return False
     bound=kb.day_bound(text);years=kb.season_literals(text,bound);dates=kb.date_hints(text);a=meta.get('scope',{})
@@ -82,7 +112,8 @@ def literal_scope(text,meta,*,request_wide=False):
         # Check the range on its own outcome, not an independent sibling.
         if not request_wide and not kb.within_bound(a.get('date'),bound):return False
     if 'invalid date' in dates:return False
-    if meta['years'] and years and not years.intersection(meta['years']):return False
+    if meta['years'] and years and not years.intersection(meta['years']):
+        if not (request_wide and not dates and not bound and _separate_period(text,outcome,years,meta['years'])):return False
     if meta['years'] and dates and years=={int(d[:4]) for d in dates} and a.get('date') not in dates:return False
     games=kb.literal_ids(kb.GAME_ID,text)
     if games and a.get('game_pk') is not None and a['game_pk'] not in games:return False
@@ -96,6 +127,10 @@ def scope_ok(text,meta):
     # Other outcomes of the request may independently need a general definition.
     return (literal_scope(text,meta) and (not kb.GAME_ID.search(kb.query_form(text)) or meta.get('scope',{}).get('game_pk') is not None)
             and kb.collection_limit(text) in (None,meta.get('collection')) and kb.predicate_ok(text,meta.get('scope',{})))
+
+
+def outcome_scope(question,part,meta):
+    return literal_scope(question,meta,request_wide=True,outcome=part) and scope_ok(part,meta)
 
 
 def snapshot(row):
@@ -365,7 +400,17 @@ def gather(spec,run,question,subject=None,*,caller='planner',refs_out=None):
     if subject is not None:kw['entity']=subject['player_id']
     try:
         years=kb.season_literals(spec.query,kb.day_bound(spec.query))
-        store=kb.Knowledge();rows,diag=_search(store,run,spec.query,min(8,max(3,2*len(years))),**kw)
+        # A fixed first three results can discard a sibling fact before
+        # review. Fit several seasons, leagues and named award categories
+        # inside the existing eight-record request ceiling.
+        awards=kb.award_types(spec.query)
+        size=max(3,2*max(1,len(years))*max(1,len(awards)))
+        store=kb.Knowledge();rows,diag=_search(store,run,spec.query,min(8,size),**kw)
+        if awards and kb.leagues(spec.query):
+            # Keep matching records ahead of generic matches on league
+            # abbreviations. Don't spend later assignments' slots on them.
+            matching=[r for r in rows if r['attributes'].get('award') in awards]
+            if matching:rows=matching
         # Lexical fit is not an entailment test. The existing Judge may inspect
         # a bounded lead's *actual* text, including for a novel paraphrase.
         for lead in diag.get('leads',[]):
@@ -378,7 +423,9 @@ def gather(spec,run,question,subject=None,*,caller='planner',refs_out=None):
     budget=8-sum(p.knowledge is not None for p in run.passages)
     candidates=[snapshot(r) for r in rows]
     from .awareness import eligible
-    qualified=[p for p in candidates if source_allowed(run,p) and literal_scope(question,p.knowledge,request_wide=True) and any(scope_ok(part,p.knowledge) and (not run.task.temporal_for(part) or eligible(run,part,p)) for part in obligations) and scope_ok(spec.query,p.knowledge)]
+    qualified=[p for p in candidates if source_allowed(run,p) and scope_ok(spec.query,p.knowledge)
+               and any(outcome_scope(question,part,p.knowledge) and
+                       (not run.task.temporal_for(part) or eligible(run,part,p)) for part in obligations)]
     if candidates and not qualified:diag['reason']='record outside requested evidence scope'
     added=[];match={r['ref']:r['match'] for r in rows}
     for p in qualified:

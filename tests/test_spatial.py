@@ -95,6 +95,8 @@ def test_batter_splits_compare_shares_not_volume_or_pitcher_hand(tmp_path):
     table = measure(w, 'SELECT stand FROM pitches')
     page, = artifacts.review_views({'t0':table}, 10000)
     a,b = page['location_summary']
+    assert a['highest_cells']==['middle center (中排中列)']
+    assert len(a['lowest_cells'])==8 and a['catcher_view_counts']['bottom right (下排右列)']==0
     assert a['inside'] == 2 and b['inside'] == 1
     assert 'vs Left-handed batters' in a['label'] and 'vs Right-handed batters' in b['label']
     assert page['inside_share_comparison'] == dict(higher=b['label'], lower=a['label'], gap_pp=50.)

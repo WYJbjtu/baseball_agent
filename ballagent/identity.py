@@ -6,7 +6,7 @@ import re
 
 from .domain import normal
 from .knowledge_query import PLAYER_ID, literal_ids, research_terms
-from .teams import ALIASES, CLUBS
+from .teams import ALIASES, CLUBS, canonical, display_labels
 
 
 @lru_cache(maxsize=1)
@@ -37,6 +37,13 @@ def directory():
     keys = sorted(index, key=len, reverse=True)
     patterns = [re.escape(k) if re.search('[ぁ-鿿]', k) else r'(?<![a-z0-9])'+re.escape(k)+r'(?![a-z0-9])' for k in keys]
     return names, index, re.compile('|'.join(patterns))
+
+
+def whole_source(field,owner):
+    """A bare star or a qualified star over one known source, with no replacements."""
+    from sqlglot import exp
+    if isinstance(field,exp.Column) and field.table and field.table==owner:field=field.this
+    return isinstance(field,exp.Star) and not any(field.args.values())
 
 
 def native_keys(tree):
@@ -75,7 +82,7 @@ def native_keys(tree):
         if stars:=[f for f in fields if f.is_star]:
             # SELECT *, RANK() ... preserves the original projected keys.
             if {k.casefold() for k in sole}.intersection(names):return None
-            if len(stars)==1 and isinstance(stars[0],exp.Star) and not any(stars[0].args.values()):
+            if len(stars)==len(owners)==1 and whole_source(stars[0],next(iter(owners))):
                 projected.update(sole)
             continue
         for field in fields:
@@ -93,9 +100,10 @@ def native_keys(tree):
 
 def labels(ref, record):
     names = directory()[0].get(ref, [])
+    if record.get('nameOnly'):
+        return [record['name']]
     if 'team' in record:
-        code = record['team']
-        return [code, *names, *(a for a, c in ALIASES.items() if c == code)]
+        return display_labels(record['team'],record.get('year'))
     return [str(record['player']), f"MLBAM {record['player']}", record['name'], *names]
 
 
@@ -119,7 +127,7 @@ def options(run):
             if ref := index[match[0]]:
                 offer(ref)
         for code in re.findall(r'(?<![a-zA-Z0-9])[A-Z]{2,3}(?![a-zA-Z0-9])', text):
-            offer('team:'+ALIASES.get(code, code))
+            offer('team:'+ALIASES.get(code,code))
         for pid in sorted(literal_ids(PLAYER_ID, text)):
             offer(f'player:{pid}')
     for observation in run.published:
@@ -165,14 +173,18 @@ def options(run):
             if native.get('source') not in ('postgres','parquet') or 'dimensions' not in version:
                 continue
             columns = id_columns(native)
+            lineup=any(v['kind']=='lineup' for v in run.task.visuals)
             for row in native['rows']:
                 values = dict(zip(native['columns'],row,strict=True))
                 for k in sorted(columns):
                     if type(pid := values.get(k)) is int:
-                        offer(f'player:{pid}', native.get('labels',{}).get(str(pid)))
+                        label=native.get('labels',{}).get(str(pid))
+                        if lineup and not label and 0<pid<10**9 and k in version.get('identity_columns',{}):
+                            label=f'MLBAM {pid}'
+                        offer(f'player:{pid}', label)
                 for k in version.get('club_columns',{}):
                     code=values.get(k)
-                    if isinstance(code,str):offer('team:'+ALIASES.get(code,code))
+                    if isinstance(code,str):offer('team:'+canonical(code))
                 if version.get('variants') or version.get('role_bindings'):
                     for role in ('pitcher','batter'):
                         for subject in row_version(native,values,role).get('subjects', []):

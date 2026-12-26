@@ -22,10 +22,13 @@ EDITIONS={2017:'62214f03bc973c82611a0584c61f669ffa82395ce74f0590335c53308d7bb2cf
 # Only for the covered seasons; preserve the actual source's codes in results.
 CODES={'LAA':'ANA','CHC':'CHN','CWS':'CHA','KC':'KCA','LAD':'LAN','NYY':'NYA','NYM':'NYN',
        'SD':'SDN','SF':'SFN','STL':'SLN','TB':'TBA','WSH':'WAS'}
+# The linked edition uses Savant keys for team/opponent even for older
+# Oakland games, while preserving the original codes in retro_* fields.
+LOG_CLUBS={v:k for k,v in CODES.items()} | {'ARI':'AZ','OAK':'ATH'}
 
 
 def available(run):
-    return (run.product_meter is not None and not run.strict_campaign and run.rag_campaign is None
+    return (run.product_meter is not None and not run.strict_campaign and run.rag_campaign is None and not run.context.exclude_logs
             and os.getenv('BASEBALL_WEB_ENABLED')=='1' and os.getenv('BASEBALL_RETROSHEET','1')=='1'
             and not run.context.required_collection and not run.context.verify_prior and not run.required_publishers
             and not any(t in run.web_closed for t in (HOST,'retrosheet'))

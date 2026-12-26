@@ -171,7 +171,7 @@ def bindings(version):
     from .foundation_catalog import GRAINS
     keys=('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns',
           'filters','role_columns','identity_columns','club_columns','season_column','subjects','display_ids','variants',
-          'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','groupings_sql','relations',
+          'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','projected_arithmetic','groupings_sql','relations',
           'population_metrics','population_scales','source_spans_not_census','statistical','projection_of')
     result={k:version[k] for k in keys if version.get(k)}
     if grains:={k:GRAINS[k] for k in version.get('relations',()) if k in GRAINS}:result['source_grains']=grains
@@ -306,6 +306,38 @@ def annual_steps(tab,column,pairs):
     return moves
 
 
+def split_checks(tables):
+    """Direction for like measures pivoted into columns, tied to output row positions."""
+    checks=[]
+    for ref,tab in tables.items():
+        v=tab.get('version',{})
+        if tab.get('local_only') or not v.get('statistical') or heterogeneous(tab):continue
+        groups={}
+        for i,col in enumerate(tab['columns']):
+            measure=v.get('measure_labels',{}).get(col)
+            unit=v.get('units',{}).get(col)
+            filters=v.get('measure_filters',{}).get(col)
+            if measure and unit and isinstance(filters,dict) and filters:
+                groups.setdefault((measure,unit),[]).append((i,col,filters))
+        for (measure,unit),pair in groups.items():
+            if len(pair)!=2:continue
+            (a,left,first),(b,right,second)=pair
+            if first==second or first.keys()!=second.keys():continue
+            values=[]
+            for index,row in enumerate(tab['rows'][:6]):
+                x,y=row[a],row[b]
+                if (type(x) not in (int,float) or type(y) not in (int,float)
+                        or not math.isfinite(x-y)):continue
+                values.append(dict(row=index,larger=left if x>y else right if x<y else 'equal',
+                                   left_minus_right=x-y))
+            if values:
+                item=dict(ref=ref,measure=measure,unit=unit,left=left,right=right,
+                          filters=[first,second],comparisons=values)
+                if size(checks)+size(item)>2500:return checks
+                checks.append(item)
+    return checks
+
+
 def comparisons(tables):
     """Numerical aids, not semantic equivalence. Row positions refer to the full result."""
     aids=[]
@@ -322,12 +354,27 @@ def comparisons(tables):
                 yield f"{tab['columns'][i]} / {tab['columns'][j]}",list(enumerate(values))
     visible={k:t for k,t in tables.items() if not t.get('local_only') and t['rows'] and not heterogeneous(t)}
     for ref,t in visible.items():
-        if not 2<=len(t['rows'])<=24:continue
+        if not 2<=len(t['rows'])<=40:continue
+        clubs=t.get('version',{}).get('club_columns',{})
+        # Only name ranks for one row per bound club. A split or repeated
+        # season is not a club ranking. Keep order positions for all tables.
+        club_keys=[]
+        if len(clubs)==1 and (key:=next(iter(clubs))) in t['columns']:
+            index=t['columns'].index(key)
+            labels=[r[index] for r in t['rows']]
+            if all(isinstance(x,str) and x and len(x)<=6 for x in labels) and len(set(labels))==len(labels):
+                club_keys=labels
         for name,pairs in numeric(t):
             if len(pairs)<2:continue
             groups={}
             for i,value in sorted(pairs,key=lambda p:-p[1]):groups.setdefault(value,[]).append(i)
             item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
+            if club_keys:
+                ranks={};rank=1
+                for group in groups.values():
+                    ranks.update((club_keys[i],rank) for i in group)
+                    rank+=len(group)
+                item['descending_rank_within_output_only']=ranks
             if len(t['rows'])>2 and (checks:=endpoint_checks(t,name,pairs)):
                 item['within_group_changes']=checks
             if len(t['rows'])>2 and (steps:=annual_steps(t,name,pairs)) and size(steps)<1200:
@@ -335,6 +382,8 @@ def comparisons(tables):
             if len(t['rows'])==2:
                 a,b=pairs[0][1],pairs[1][1]
                 if math.isfinite(b-a):item['row1_minus_row0']=b-a
+                if type(a)==type(b)==int and min(a,b)>=0:
+                    item['sum_if_disjoint_additive_counts']=a+b
                 if b>=0 and (q:=quotient(b,a)) is not None:item['row1_over_row0']=q
             aids.append(item)
             if size(aids)>3200:return aids[:-1]
@@ -378,6 +427,14 @@ def location_view(tab, view, budget):
     result['location_summary'] = []
     room = budget-size(result)-32
     for group in named[:36]:
+        # Cell order isn't a reliable spatial instruction, especially across
+        # languages. Bind both axes and tied extrema to each actual count.
+        cells=[v for row in group['cells_top_first'] for v in row]
+        labels=[f'{y} {x} ({zy}{zx})' for y,zy in [('top','上排'),('middle','中排'),('bottom','下排')]
+                for x,zx in [('left','左列'),('center','中列'),('right','右列')]]
+        group=dict(group,catcher_view_counts=dict(zip(labels,cells,strict=True)),
+                   highest_cells=[k for k,v in zip(labels,cells) if v==max(cells) and group['inside']],
+                   lowest_cells=[k for k,v in zip(labels,cells) if v==min(cells) and group['inside']])
         room -= size(group)+1
         if room < 0:
             break

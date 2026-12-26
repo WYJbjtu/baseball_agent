@@ -170,6 +170,20 @@ class KnowledgeQuery(Strict):
     entity: Annotated[int,Field(gt=0)] | None = None
     club: Annotated[str,Field(pattern=r'^[A-Z]{2,3}$')] | None = None  # tagged Wiki club, not an inferred roster
 
+    @model_validator(mode='before')
+    @classmethod
+    def search_request(cls,value):
+        # All material and scouting entry points use the same preference
+        # semantics. Never select one of several queries, discard filters,
+        # or relax an anchored source lock.
+        if isinstance(value,list) and len(value)==1:value=value[0]
+        if isinstance(value,str) and value.strip() and not value.lstrip().startswith(('{','[')):
+            return {'query':value}
+        if (isinstance(value,dict) and value.get('collection_quote') is None
+                and isinstance(value.get('collection'),str) and value['collection'] not in get_args(Collection)):
+            return {k:v for k,v in value.items() if k!='collection'}
+        return value
+
 
 class Acquisitions(Strict):
     research_first: bool = False  # the statistical objective depends on a discovered fact
@@ -204,14 +218,6 @@ class Acquisitions(Strict):
         return items
 
 
-def optional_collection(value):
-    # Coverage labels aren't necessarily collection enums. A bad search preference
-    # needn't discard a valid assignment. Never relax an anchored source lock.
-    if isinstance(value,dict) and not value.get('collection_quote') and isinstance(value.get('collection'),str) and value['collection'] not in get_args(Collection):
-        return {k:v for k,v in value.items() if k!='collection'}
-    return value
-
-
 class PlanningContext(Strict):
     """A focused, read-only request. No tool programs, URLs or cross-request IDs."""
     wiki: KnowledgeQuery | None = None
@@ -222,22 +228,23 @@ class PlanningContext(Strict):
     artifacts: dict[Annotated[str,Field(pattern=r'^[ptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
     assessments: list[Annotated[str,Field(pattern=r'^[aoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
     conversation: bool = False
-    _preference=field_validator('wiki',mode='before')(optional_collection)
 
 
 class Assignment(Acquisitions):
     # Current assignment only; these are never user requirements or evidence.
     approach: str | None = Field(default=None,max_length=320)
     deliverable: str | None = Field(default=None,max_length=600)
-    _preference=field_validator('knowledge',mode='before')(optional_collection)
 
     @field_validator('analysis','research',mode='before')
     @classmethod
     def single_objective(cls,value):
         # Unwrap only the lossless form. Extra conditions (especially a
         # source, scope or executable tool request) must never disappear.
-        if isinstance(value,dict) and value.keys()=={'objective'} and isinstance(value['objective'],str):
-            return value['objective']
+        if isinstance(value,list) and len(value)==1:value=value[0]
+        if isinstance(value,dict) and len(value)==1:
+            key,item=next(iter(value.items()))
+            if key in ('objective','task','goal','assignment') and isinstance(item,str):
+                return item
         return value
 
     @field_validator('publishers','lookups',mode='before')

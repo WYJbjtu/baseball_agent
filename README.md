@@ -16,6 +16,10 @@ The Composer can place a player or club nameplate, measured profile, comparison,
 
 The [local photo library](docs/visual/PORTRAITS.md) contains **892 credited photos of 761 players**. On the December 22, 2026 offseason census, 545 of 1,192 identities had a photo; 198 had a verified roster-club match. These are different coverage measures. A dated uniform never determines analytical scope. Unresolved cards use a silhouette. [Acquisition and opt-in recovery](docs/visual/PORTRAITS.md#acquire-a-missing-player-or-variant-on-demand) are independent of the answer worker.
 
+[Club cards and batting orders](docs/visual/LINEUPS.md) support all 30 MLB clubs, dated names, compact badges and larger cards. The monograms are original text designs. For a recorded order, ask for one club and a specific game. For a proposal, describe the pool and the matchup. A card can show checked numbers for each batter. A hypothetical order has no official roster or availability status.
+
+See the [comprehensive product audit](docs/engineering/V2_COMPREHENSIVE_AUDIT.md) for delivered-answer findings, verification and unresolved limits.
+
 ## Start with the offline gallery
 
 Use Python 3.11+ on Linux or WSL2. From the project root:

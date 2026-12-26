@@ -3,14 +3,12 @@
 Validate the dialect AST including every nested scope, render it afresh, bind the
 logical names to trusted inputs, then execute under the engine's independent guards.
 """
-from contextlib import ExitStack, closing
 from datetime import date, datetime
 from decimal import Decimal
 import json
 import math
 from pathlib import Path
 import re
-import threading
 
 from . import archive, foundation_reader, pg
 from .foundation_catalog import NOTES, PITCHES, RELATIONS
@@ -36,7 +34,7 @@ GROUP_FIELDS = set('''type pitch_name pitch_number game_year bb_type launch_spee
     previous_pitch_type previous_description automatic sequence_ok outs_when_up bat_score_diff home_score_diff
     if_fielding_alignment of_fielding_alignment n_thruorder_pitcher n_priorpa_thisgame_player_at_bat
     team opponent role season entry_inning exit_inning observed_order completed first_outs_when_up
-    pitcher_count batter_count game_number park_code retro_team retro_opponent is_home lineup_slot
+    pitcher_count batter_count game_number park_code gid retro_id retro_team retro_opponent is_home lineup_slot
     lineup_order is_pinch_hitter is_pinch_runner is_dh pitcher_order'''.split())
 PLAYER_IDS = {'player_id','pitcher','batter','previous_pitcher','first_pitcher','first_batter',
               *(f'fielder_{k}' for k in range(2,10)),*(f'{prefix}on_{k}b' for prefix in ('','first_') for k in (1,2,3))}
@@ -50,10 +48,28 @@ SAFE_NODES = set('''Select From Where With CTE Table TableAlias Subquery Join Gr
  Window WindowSpec Count Avg Sum Min Max Round Abs Floor Ceil Sqrt Stddev StddevPop Variance VariancePop
  Corr RowNumber Rank DenseRank Lag Lead FirstValue LastValue Lower Upper Like ILike Extract Var
  Union TimestampTrunc DateTrunc TimeToStr StddevSamp Year Month Day'''.split())
+DUCK_ANALYSIS = {'GroupingSets','Rollup','Grouping','GroupingId','Tuple',
+                 'CountIf','Median','PercentileCont','PercentileDisc'}
 
 
 class ToolError(ValueError):
     """Bounded feedback to Analytics, not a global replan."""
+
+
+def derived_names(scope, known):
+    """Track explicit derived outputs through stars. Never read a physical row."""
+    from sqlglot import exp
+    if scope.outer_columns:
+        yield from scope.outer_columns
+        return
+    for field in scope.expression.selects:
+        if field.is_star and isinstance(field,(exp.Column,exp.Star)):
+            qualifier=field.table if isinstance(field,exp.Column) else ''
+            for alias,(_,source) in scope.selected_sources.items():
+                if not qualifier or qualifier.lower()==alias.lower():
+                    yield from known.get(id(source),())
+        elif field.output_name:
+            yield field.output_name
 
 
 def compile_query(sql, source, relations):
@@ -71,9 +87,25 @@ def compile_query(sql, source, relations):
         nodes=list(tree.walk())
         if len(nodes)>700 or sum(isinstance(n,exp.Table) for n in nodes)>12:
             raise ToolError('query complexity limit: split into reusable grouped results; query tN or join distinct selected keys to the native relation')
+        permitted=SAFE_NODES | DUCK_ANALYSIS if dialect=='duckdb' else SAFE_NODES
         for n in nodes:
-            if type(n).__name__ not in SAFE_NODES:
+            if type(n).__name__ not in permitted:
+                if isinstance(n,exp.WithinGroup):
+                    raise ToolError('Use quantile_cont(column, 0.5) on parquet or compute percentiles over grouped inputs in Python.')
                 raise ToolError('unsupported SQL operation: '+type(n).__name__)
+            if (isinstance(n,exp.Tuple) and not isinstance(n.parent,exp.GroupingSets)
+                    and not (isinstance(n.parent,exp.Distinct) and isinstance(n.parent.parent,exp.Count))):
+                raise ToolError('tuples only within GROUPING SETS or COUNT(DISTINCT (key1,key2)); compare scalar keys explicitly')
+            if isinstance(n,(exp.GroupingSets,exp.Rollup)):
+                parent=n.parent
+                if (not isinstance(parent,exp.Group) or len(parent.args.get('grouping_sets',[]))+len(parent.args.get('rollup',[]))!=1
+                        or not 1<=len(n.expressions)<=8):
+                    raise ToolError('Use a single GROUPING SETS or ROLLUP of at most eight entries; combine other totals separately.')
+            if isinstance(n,(exp.PercentileCont,exp.PercentileDisc)):
+                q=n.expression
+                if not (isinstance(q,exp.Literal) and not q.is_string and re.fullmatch(r'\d{1,16}(?:\.\d{1,16})?',q.this)
+                        and 0<=Decimal(q.this)<=1):
+                    raise ToolError('Use quantile_cont(column, fraction) or quantile_disc(column, fraction) with a literal between 0 and 1.')
             if isinstance(n,exp.Identifier) and not ID.fullmatch(n.name):raise ToolError('invalid identifier')
             if isinstance(n,exp.Table) and (not isinstance(n.this,exp.Identifier) or n.db or n.catalog):raise ToolError('use only unqualified catalog relations')
             if isinstance(n,exp.Column) and (n.db or n.catalog):raise ToolError('unauthorized qualifier')
@@ -87,7 +119,21 @@ def compile_query(sql, source, relations):
         for cte in tree.find_all(exp.CTE):
             if cte.alias.lower() in relations:raise ToolError('relation '+cte.alias+' is already available; reference it directly, not as a new CTE')
             if cte.alias.lower().startswith(('pg_','sql_','__ba_')):raise ToolError('choose a distinct non-system CTE name')
+        projected={}
         for scope in traverse_scope(tree):
+            if dialect=='duckdb' and scope.parent:
+                # Quoted identifiers still fold case. DuckDB can rename one
+                # of two outputs silently, leaving later weights divided by
+                # their own numerator. Require a distinct alias at the source.
+                names=derived_names(scope,projected)
+                seen={}
+                for name in names:
+                    previous=seen.get(name.lower())
+                    if previous is not None:
+                        raise ToolError(f'DuckDB treats {previous} and {name} as the same column. '
+                                        'Give row values and totals distinct aliases and update later references.')
+                    seen[name.lower()]=name
+                projected[id(scope)]=tuple(seen.values())
             for _,(node,obj) in scope.selected_sources.items():
                 if isinstance(node,exp.Table):bound.add(id(node))
                 if isinstance(obj,exp.Table):
@@ -117,14 +163,14 @@ def schema(source,years,work):
     years_ok(years)
     if work.root is None:raise ToolError('archive not configured')
     listed=(work.run.source_catalog or {}).get('archive',{}).get('listed_partition_years')
-    if listed is not None and set(years)-set(listed):raise ToolError('year not listed in Parquet; inspect PostgreSQL coverage')
+    if listed is not None and set(years)-set(listed):raise ToolError('year not listed in Parquet; inspect available years in list_datasets')
     schemas=[]
     try:
         for y in years:
             with archive.season_file(work.root,y) as (p,_):
                 names=COLUMNS if foundation_reader.partition(p,'pitches') else LEGACY
                 schemas.append({f.name:str(f.type) for f in p.schema_arrow if f.name in names})
-    except FileNotFoundError:raise ToolError('missing Parquet partition; check catalog for PostgreSQL coverage') from None
+    except FileNotFoundError:raise ToolError('missing Parquet partition; inspect available years in list_datasets') from None
     return {k:v for k,v in schemas[0].items() if all(s.get(k)==v for s in schemas)}
 
 
@@ -182,6 +228,9 @@ def method_notes(tree):
     from sqlglot import exp
     fields={n.name.lower() for n in tree.find_all(exp.Column)}
     notes=[]
+    if 'type' in fields and any(v.is_string and v.this=='S' for v in tree.find_all(exp.Literal)):
+        notes.append("type='S' includes TAKEN called strikes (and foul or bunt strikes). It cannot establish a swing. "
+                     "Check OR branches and complements for called strikes. Use description to distinguish swings, misses and bunts.")
     if tree.find(exp.Limit,exp.Offset):
         notes.append('LIMIT/OFFSET in the method. A complete preview covers only returned rows, not all qualifiers. Check selection, sort and ties; report population size only from a separate pre-limit count.')
     if 'launch_speed' in fields and not any(
@@ -216,6 +265,15 @@ def method_notes(tree):
         notes.append('Sequence keys order recorded decisions, including automatic awards. Check sequence_ok, missing types and any substitutions before interpreting adjacent throws.')
     relations={t.name for t in tree.find_all(exp.Table)}
     if 'logs' in relations:
+        text_id=any(isinstance(c.this,exp.Column) and c.this.name.lower()=='player_id'
+                    and c.to.this.value in ('TEXT','VARCHAR') for c in tree.find_all(exp.Cast))
+        merged_id=any({'player_id','retro_id'}<={c.name.lower() for c in node.find_all(exp.Column)}
+                      for node in tree.find_all(exp.Coalesce,exp.Case) if not node.find(exp.AggFunc))
+        if text_id or merged_id:
+            notes.append('A text or mixed player key cannot verify MLBAM labels. For per-player groups, '
+                         'return and GROUP BY player_id, retro_id separately. For a native ranking use direct '
+                         'aggregates such as COUNT_IF(condition) and COUNT(*) from logs, optionally followed '
+                         'by SELECT *, DENSE_RANK() OVER (ORDER BY metric DESC) AS pos from that grouped CTE.')
         notes.append('Retrosheet participant credits: check unmatched game and player IDs; non-pitchers have NULL pitcher_order. Reduce to one side per gid before summing team runs. Do not repeat outing totals per pitch.')
     if relations & {'player_seasons','team_seasons','appearances'}:
         notes.append('Keep roles separate. Each decision contributes to both a pitcher and batter. Ending IDs need not receive official credit.')
@@ -465,6 +523,21 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         if local:raise ToolError('zone requires a publishable aggregate')
         compiled,required=spatial.statement(tree,spatial_meta,source,cols)
         scope_info['spatial']=spatial_meta
+    pivot_check=None
+    if source=='parquet' and not (local or inputs or spatial_meta):
+        from . import sql_pivot
+        hint,probe=sql_pivot.inspect(tree,DIMENSIONS | GROUP_FIELDS)
+        if hint:scope_info.setdefault('population_checks',[]).insert(0,hint)
+        if probe is not None:
+            # One statement under the original limits and source permissions.
+            # A probe that would exceed them stays a review cue only.
+            try:
+                checked,reads,parsed=compile_query(probe.sql(dialect='duckdb',identify=True),'parquet',allowed)
+            except ToolError:
+                pass
+            else:
+                if reads==used and not release_blocker(parsed,{},pitch_columns=cols):
+                    compiled,pivot_check=checked,hint
     command=f'SELECT * FROM ({compiled}) AS measured_result LIMIT {MAX_ROWS+1}'
     if source=='postgres':
         if any(inputs[k].get('local_only') for k in used & inputs.keys()):raise ToolError('local-only inputs cannot be forwarded to another source')
@@ -496,30 +569,17 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             run.db_call('execute_sql');run.event('sql_execution',source=source)
             cur.execute(actual);out=result_table(cur,spatial_meta=spatial_meta)
         return out|{'local_only':local},actual,{**scope_info,'snapshot':snapshot,'transaction_utc':stamp.isoformat(),'postgres_version':pg_version,'observed_at':meta['observed_at'],'years':years,'date_coverage':span}
-    import duckdb
-    import pyarrow as pa
-    config={'enable_external_access':'false','allow_unsigned_extensions':'false','autoload_known_extensions':'false','autoinstall_known_extensions':'false','python_enable_replacements':'false','memory_limit':'384MB','threads':'2','max_temp_directory_size':'0B'}
-    with ExitStack() as stack, closing(duckdb.connect(':memory:',config=config)) as db:
-        try:
-            if source=='parquet':
-                try:stamps,spans=foundation_reader.bind(db,stack,work.root,years,native,cols)
-                except (OSError,KeyError,ValueError,pa.ArrowException):
-                    raise ToolError('unavailable or incompatible Parquet relation in selected years; inspect_schema') from None
-                if stamps:scope_info['partitions']=stamps
-                if spans:scope_info['source_spans_not_census']=spans
-            for ref in used & inputs.keys():
-                tab=inputs[ref];db.register(ref,pa.table({k:[r[i] for r in tab['rows']] for i,k in enumerate(tab['columns'])}))
-            db.execute('SET lock_configuration=true')
-            seconds=run.limits.sql_seconds if run.limits and run.limits.profile=='local' else 6
-            timer=threading.Timer(min(seconds,run.acquisition_time()),db.interrupt);timer.start()
-            run.event('sql_execution',source=source)
-            try:out=result_table(db.execute(command),spatial_meta=spatial_meta)
-            finally:timer.cancel();timer.join()
-        except duckdb.Error as exc:
-            # Binder labels help repair schema errors. Conversion/data errors may
-            # contain a private cell or local path; return only their class.
-            msg=str(exc).splitlines()[0][:210] if isinstance(exc,duckdb.BinderException) and not local and not private_input else type(exc).__name__
-            raise ToolError('DuckDB: '+msg) from None
+    from .duck_worker import run_query
+    out,stamps,spans=run_query(run,source,command=command,root=str(work.root) if source=='parquet' else None,
+        years=years,relations=sorted(native),columns=list(cols),spatial=spatial_meta,disclose=not local and not private_input,
+        inputs={ref:{k:inputs[ref][k] for k in ('columns','rows')} for ref in used & inputs.keys()})
+    if pivot_check:
+        if out['columns'].pop()!=sql_pivot.MARK or any(type(row[-1]) is not bool for row in out['rows']):
+            raise ToolError('Unverified pivot shape. Use explicit grouped columns and distinct aliases.')
+        if any(row.pop() for row in out['rows']):
+            raise ToolError('No source group has both the qualifying count and statistic in a returned cell. '+pivot_check)
+    if stamps:scope_info['partitions']=stamps
+    if spans:scope_info['source_spans_not_census']=spans
     if source=='artifacts' and not private_input and not local:
         from .sql_lineage import measured_projection
         scope_info.update(measured_projection(tree,inputs,out))

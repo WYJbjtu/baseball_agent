@@ -132,7 +132,7 @@ class Prompts:
         if r.product_meter:
             from .planning import summaries, table_index, deliverable_now
             return {'phase':phase,'question':r.task.question,'objective_status':r.task.status,'requirements':r.task.view(),
-                    'deliverable_now':deliverable_now(r),
+                    'deliverable_now':deliverable_now(r,examples=True),
                     'analysis_inventory':table_index(r),'open_outcomes':[f'o{i}' for i,req in enumerate(r.task.requirements) if req.quote in r.task.gaps],
                     'resumed_user_requests':r.task.originals,'assessment_not_evidence':summaries(r),
                     'plans':r.context.revisions,'waiting':self.work.pending(),'limitations':limits,'can_replan':bool(room),
@@ -158,6 +158,10 @@ class Prompts:
         if self.run.product_meter and (role=='semantic_interpreter' or schema.__name__=='VisualRepair'):
             # The one optional repair has its own closed payload. Do not
             # expand it with Wiki guidance, a reading or the research plan.
+            if role=='semantic_interpreter':
+                from .teams import badge_options
+                if labels:=badge_options(self.run.task.question):
+                    data={**data,'dated_club_display_vocabulary_not_evidence':labels[:6]}
             return self.project(role,data,schema)
         if self.run.product_meter:
             data={**data,**semantic.projection(self.run,role)}
@@ -165,8 +169,21 @@ class Prompts:
                 data['feasible_deliverable_not_evidence']=self.run.context.deliverable
         if self.run.product_meter and role in ('orchestrator','planner'):
             data={**data,'presentation_capabilities_not_evidence':{
-                'composer_only':'Player and team identities from established names and the local asset library, built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup, metric or analysis needed to illustrate. Not evidence for factual claims.',
+                'composer_only':'Player and club identities, dated team cards, proposed batting orders from unambiguous player names, built-in 2025 MLB park profiles and field backgrounds, new full-field or close-up tactical diagrams, hypothetical pitch targets. No lookup, metric or analysis needed to illustrate. Not evidence for factual claims.',
                 'native_tables':'Composer can bind verified grouped or wide measurements, temporal series, category comparisons, player cards, pitch usage bars and plate distributions (execute_sql zone). Keep groups, periods, stable IDs where relevant, measures and denominators. No new acquisitions for layout. Use Analytics Python for custom plots.'}}
+        if self.run.product_meter and role in ('orchestrator','planner'):
+            from .teams import badge_options
+            if labels:=badge_options(self.run.task.question,self.run.task.visuals or data.get('requested_graphics',())):
+                data={**data,'built_in_team_display_labels':labels,
+                      'label_scope':'A dated club badge or card using these exact names and years can go directly to explain. No research needed just for identity labels. Keep independent facts, verification, sources and statistics as research.'}
+        if self.run.product_meter and any(v['kind']=='lineup' for v in (self.run.task.visuals or data.get('requested_graphics',()))) and role in (
+                'planner','analytics','judge','orchestrator','web_research'):
+            from .foundation_reader import logs_allowed
+            from .lineups import BRIEF, LOGS
+            instructions=BRIEF
+            if logs_allowed(self.run) and self.work.root is not None:
+                instructions+=' '+LOGS
+            data={**data,'lineup_capabilities_not_evidence':instructions}
         if self.run.product_meter and role in ('planner','analytics','judge','composer'):
             from .visual_delivery import requested
             if needs:=requested(self.run):
@@ -288,12 +305,31 @@ class Prompts:
         config=settings(role) if self.run.product_meter else None
         if config and role in ('analytics','judge','composer'):
             data={**data,'image_slots':config.images}
+            if role=='analytics' or any('pitch_type' in self.run.tables.get(t.get('ref'),{}).get('version',{}).get('method_fields',())
+                                        for t in data.get('analysis_tables',())):
+                from .foundation_catalog import PITCH_LABELS
+                data['statcast_classification_not_coverage']=PITCH_LABELS
+        original=data
         def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
         raw=encode(data)
+        if config and len(raw)>config.context_bytes and role=='web_research' and 'window' in data:
+            from .research import fit_navigation
+            data=fit_navigation(data,config.context_bytes);raw=encode(data)
         if config and len(raw)>config.context_bytes and role=='planner' and 'capabilities_not_evidence' in data:
             catalog=data['capabilities_not_evidence']
             analytics={k:v for k,v in catalog.get('analytics',{}).items() if k not in ('ideas','possibilities_on_common_fields')}
             data={**data,'capabilities_not_evidence':{**catalog,'analytics':analytics}}
+            raw=encode(data)
+        if config and len(raw)>config.context_bytes and role in ('planner','orchestrator','analytics'):
+            # Drop redundant views before refusing a call. Keep source locks,
+            # original requests, current objectives, and the latest outcome.
+            data=dict(data)
+            if data.get('deliverable_now'):
+                data['deliverable_now']={k:v for k,v in data['deliverable_now'].items() if k!='admitted_examples_check_scope'}
+            for field in ('previous_attempts','plans','recent_tools'):
+                if data.get(field):data[field]=data[field][-1:]
+            for field in ('presentation_capabilities_not_evidence','knowledge_guidance_not_evidence','selection_context'):
+                data.pop(field,None)
             raw=encode(data)
         if config and len(raw)>config.context_bytes and 'playbook_not_evidence' in data:
             data={k:v for k,v in data.items() if k!='playbook_not_evidence'}
@@ -304,7 +340,7 @@ class Prompts:
             data={k:v for k,v in data.items() if k not in ('knowledge_guidance_not_evidence','method_scope')}
             if role=='composer' and 'presentation_options_not_evidence' in data:
                 required={n['kind'] for n in self.run.task.visuals}
-                keep={'compatible_selectors','published','identity_options'}
+                keep={'compatible_selectors','published','identity_options','prior_proposal','club_editions'}
                 if required & {'field','park','board'}:keep.add('park_editions')
                 options={k:v for k,v in data.pop('presentation_options_not_evidence').items() if k in keep}
                 if options:data['presentation_options_not_evidence']=options
@@ -326,6 +362,10 @@ class Prompts:
         if (config and len(raw)>config.context_bytes and role in ('judge','composer') and
                 (data.get('analysis_tables') or data.get('passages') or data.get('evidence_lines'))):
             data=fit_evidence(self.run,role,data,config.context_bytes);raw=encode(data)
+        if config and len(raw)>config.context_bytes and role in ('judge','composer') and original.get('requested_pages'):
+            self.run.event('inspection_omitted',role=role,reason='context_capacity')
+            return self.project(role,{**original,'requested_pages':[],'inspection_complete':True,
+                'page_unavailable':'Oversize inspection. Use only the supplied evidence.'},schema)
         if len(raw)>(config.context_bytes if config else 48000):
             if role!='semantic_interpreter':self.run.finalizing_for_capacity=True
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
@@ -339,6 +379,8 @@ class Prompts:
                     selectors=list(dict.fromkeys(selection(s) for s in catalog.get('compatible_selectors',()))),
                     **({'citations':data['basis_lines']} if 'basis_lines' in data else {}))
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),
+                **({'judge_passage_refs':[v['ref'] for v in data.get('passages',[]) if isinstance(v,dict) and 'ref' in v]}
+                   if role=='judge' and r.inspect_research else {}),
                 rows=[v.get('index',v.get('ref')) for v in data.get('results',data.get('rows',[]))],
                 passages=[v.get('index',i) if isinstance(v,dict) else i for i,v in enumerate(data.get('passages',data.get('originals',[])))],
                 **({'projection':{k:data[k] for k in ('requirements','objective_status','phase','prior_ids','steps_left','source_catalog_not_evidence','basis_lines','admitted_refs') if k in data},

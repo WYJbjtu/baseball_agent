@@ -111,17 +111,17 @@ const Boards=(()=>{
       for(let j=1;j<steps;j++)obstacles.push({x:a+(x-a)*j/steps,y:b+(y-b)*j/steps,r:2*unit,line:true});
     }
   }
-  function fieldArrow(root,m,pts,fill,unit,bases,obstacles){
+  function fieldArrow(root,m,pts,fill,unit,bases,obstacles,roundTrip){
     const run=m.action==='run',move=m.action==='move';
     check(m.action==null || run || move || m.action==='throw');
     const path=[pts[0]];
     for(let i=1;i<pts.length;i++){
       const [a,b]=pts[i-1],[x,y]=pts[i],dx=x-a,dy=y-b,len=Math.hypot(dx,dy);
-      // Bow out into a separate running lane, returning to the actual bag
-      // at every turn. A simultaneous throw still follows its exact line.
-      if(run){
+      // Keep runners clear of the baselines. Give each direction of a
+      // return throw its own narrow lane while preserving both endpoints.
+      if(run || roundTrip){
         check(len>0);
-        const taper=Math.min(.35,14*unit/len),offset=Math.min(.22,11*unit/len);
+        const taper=Math.min(.35,14*unit/len),offset=Math.min(.22,(run?11:6)*unit/len);
         path.push([a+dx*taper-dy*offset,b+dy*taper+dx*offset],
           [x-dx*taper-dy*offset,y-dy*taper+dx*offset]);
       }
@@ -280,7 +280,10 @@ const Boards=(()=>{
           root.append(svg('polygon',{points:pairs(pts),stroke:fill,'stroke-width':2,fill,'fill-opacity':'.24'}));continue;
         }
         if(tactical&&m.type==='arrow'){
-          fieldArrow(root,m,pts,fill,frame.unit,bases,obstacles);continue;
+          const roundTrip=m.action==='throw' && pts.length===2 && drawing.some(d=>
+            d.m.action==='throw' && d.pts.length===2 && d.pts.every(([x,y],i)=>
+              x===pts[1-i][0] && y===pts[1-i][1]));
+          fieldArrow(root,m,pts,fill,frame.unit,bases,obstacles,roundTrip);continue;
         }
         if(tactical)reserveLine(pts,frame.unit,obstacles);
         root.append(svg('polyline',{points:pairs(pts),fill:'none',stroke:fill,'stroke-linejoin':'round','stroke-width':4,'stroke-dasharray':m.dashed?'8 5':'none'}));

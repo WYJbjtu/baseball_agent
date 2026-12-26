@@ -72,6 +72,18 @@ def collection_limit(text):
 
 
 def _external_targets(q):
+    # A request to read a named adapter's actual page is a source
+    # assignment, not permission to fan out to unrelated publishers.
+    named=re.match(r"\s*(?:please\s+)?(?:find and )?(?:read|consult|open)\s+(?:an? |the )?"
+                   r"(?:actual |original )?(national park service|nps|wikipedia|crossref)\s+"
+                   r"(?:page|entry|article|record)\b",q,re.I)
+    if named and not re.search(r'\b(?:or|other sources|other reports|also search)\b',q,re.I):
+        yield named[1]
+    # A leading attribution names a publisher even without the word
+    # "only". Do not lock on bare mentions or an optional example mid-query.
+    lead=re.match(r"\s*(?:from|based on)\s+((?:[a-z0-9-]+\.)+[a-z]{2,63})(?:['’]s)?"
+                  r"(?:\s+(?:reporting|reports?|coverage|articles?|records?|website))?\s*[,，:]",q,re.I)
+    if lead:yield lead[1]
     # Inspect the selected target, not other source names elsewhere in the question.
     for m in re.finditer(rf'(?:\b(?:according to|{_PREFIX})|{_DIRECTIVE}{_LIMIT})\s+(?:the )?|(?:只(?:用|引用|能用)|仅(?:用|引用)|以(?=[^，。！？]{{0,40}}(?:来源|網頁|网页|報導|报道|網站|网站|出版物|\.com|\.gov|\.org)[^，。！？]{{0,8}}(?:为准|為準)))',q,re.I):
         # The period in U.S. is not a sentence boundary before a publisher name.
@@ -94,6 +106,36 @@ def blocked(q):
     return bool(ORIGINAL.search(q)) or next(_external_targets(q),None) is not None
 
 
+_OBSERVATIONS=re.compile(
+    r'(?:(?:our|your) )?(?:local |offline |sealed )?'
+    r'(?:(?:statcast |parquet |pitch[- ]by[- ]pitch |pitch |tracking |baseball |pitch-tracking )+'
+    r'(?:tables?|data|database|archive|records?|observations?|dataset|readings?)|'
+    r'(?:(?:statcast|baseball) )?pitch[- ]tracking)|'
+    r'(?:本地|离线|離線)?(?:逐球|投球|追踪|追蹤|跟踪|statcast|球场|球場|球路|追跡)+(?:数据|資料|數據|记录|紀錄|档案|檔案|数据库)|'
+    r'(?:本地|离线|離線)(?:逐球|投球)(?:追踪|追蹤|跟踪|追跡)',re.I)
+
+# A feed name may stand alone instead of modifying "records" or "data".
+# Require a local qualifier in this shorter form. Bare brands, domains and
+# longer publication names still have to resolve through the source policy.
+_LOCAL_FEED=re.compile(
+    r'(?:(?:our|your) )?(?:local|offline|sealed|archived|locally (?:stored|archived)) '
+    r'(?:statcast|parquet|pitch[- ]by[- ]pitch|tracked pitches|pitch observations)|'
+    r'(?:本地|离线|離線)\s*(?:statcast|parquet|逐球)',re.I)
+
+
+def exclusive_publisher(q):
+    """A sole publisher excludes alternate data. Mere attribution does not."""
+    # An empty origin tuple also represents local-only pitch observations.
+    # Keep that tuple (no web access) and the Wiki exclusion. Distinguish it
+    # from a named but unknown publisher before suppressing Analytics.
+    targets=list(_external_targets(q))
+    if targets and all(_OBSERVATIONS.fullmatch(t.strip()) or _LOCAL_FEED.fullmatch(t.strip()) for t in targets):
+        return False
+    return (publisher_scope(q) is not None and bool(re.search(
+        rf'\b(?:{_PREFIX}|{_LIMIT}|{_SOLE_SOURCE})\b|\b{_USE} [^,;!?]{{1,120}} {_EXCLUSIVE}{_END}'
+        r'|只(?:用|引用|能用)|仅(?:用|引用)|(?:为准|為準)',q,re.I)))
+
+
 def publisher_scope(q):
     """User-selected origin, not permission to fetch. Empty means unverified.
 
@@ -105,6 +147,7 @@ def publisher_scope(q):
     selected=None
     for target in _external_targets(q):
         name=target.strip().casefold()
+        name=re.sub(r"^((?:[a-z0-9-]+\.)+[a-z]{2,63})(?:['’]s)?\s+(?:reporting|reports?|coverage|articles?|records?|website)$",r"\1",name)
         if re.fullmatch(r'(?:original |web )?(?:sources?|articles?|documents?)|(?:live )?web',name):continue
         names=re.split(r'\s+or\s+',name)
         hosts={h for n in names if re.fullmatch(r'(?:[a-z0-9-]+\.)+[a-z]{2,63}',h:=adapters.get(n,n))}
@@ -149,7 +192,10 @@ def season_literals(q,bound):
     if bound:years.remove(bound[1][:4])  # only the date occurrence, not a separately requested season
     result=set(map(int,years))
     if len(result)>1:
-        for lo,hi in re.findall(r'(?<!\d)((?:18|19|20)\d\d)\s*(?:[–—-]|through|至|到)\s*((?:18|19|20)\d\d)(?!\d)',q,re.I):
+        for match in re.finditer(r'(?<!\d)((?:18|19|20)\d\d)年?\s*([–—-]|through|to|至|到)\s*((?:18|19|20)\d\d)(?!\d)',q,re.I):
+            lo,join,hi=match.groups()
+            # "Compare 2001 to 2005" names two observations.
+            if join.lower()=='to' and not re.search(r'\bfrom\s+$',q[:match.start()],re.I):continue
             if int(lo) in result and int(hi) in result:result.update(range(int(lo),int(hi)+1))
     return result
 
@@ -157,24 +203,50 @@ def season_literals(q,bound):
 def within_bound(day,bound):
     return bool(day and (day<bound[1] if bound[0]=='<' else day>bound[1]))
 
+@lru_cache(maxsize=1)
+def _award_terms():
+    """Existing Wiki vocabulary, shared by lookup and local coverage checks."""
+    from .knowledge_wiki import AWARDS
+    def pattern(term):
+        if not term.isascii():return re.compile(re.escape(term))
+        flags=0 if term in ('ROY','MOY') else re.I
+        return re.compile(r'(?<![A-Za-z0-9])'+re.escape(term)+r'(?![A-Za-z0-9])',flags)
+    return [(name,tuple(pattern(t) for t in (name,*aliases))) for name,_,aliases in AWARDS.values()]
+
+
+def award_types(q):
+    requested={name for name,patterns in _award_terms() if any(p.search(q) for p in patterns)}
+    # An MVP in a game, a series or another competition isn't necessarily
+    # the winner of the annual league award.
+    if re.search(r'\b(?:series|game|WS|[AN]LCS|WBC|postseason)\b|世界大[赛事賽]|季[后後][赛賽]',q,re.I):
+        requested.discard('Most Valuable Player')
+    return requested
+
+
+def leagues(q):
+    labels=set(re.findall(r'(?<![a-zA-Z0-9])(?:AL|NL)(?![a-zA-Z0-9])',q.upper()))
+    if re.search('American League|美[联聯]',q,re.I):labels.add('AL')
+    if re.search('National League|[国國][联聯]',q,re.I):labels.add('NL')
+    return labels
+
+
 def predicate_ok(q,attrs):
     # Explicit requested fields constrain candidates, not routing. An appearance
     # doesn't say which club won, or whether a player was the winning pitcher.
-    if re.search(r'Cy Young|赛扬奖|賽揚獎',q,re.I) and attrs.get('award')!='Cy Young':return False
+    requested=award_types(q)
+    if requested and (attrs.get('award') or 'Cy Young' in requested) and attrs.get('award') not in requested:return False
     series=re.search(r'World Series|\bWS\b|世界大[赛事賽]',q,re.I)
     game_numbers={int(n) for n in re.findall(r'\bgame\s*#?([1-7])\b',q,re.I)}
     if series and game_numbers:
         if attrs.get('round') not in (None,'World Series') or attrs.get('game_number') not in game_numbers:return False
-    elif series and re.search(r'who (?:won|captured)|champions?|winner|冠军|冠軍',q,re.I) and not attrs.get('champion') and attrs.get('played') is not False:return False
+    elif series and re.search(r'(?:who|(?:which|what) (?:teams?|clubs?)) (?:won|captured)|champions?|winner|冠军|冠軍',q,re.I) and not attrs.get('champion') and attrs.get('played') is not False:return False
     if re.search(r'\bfinal score\b|比赛比分',q,re.I) and not ('score' in attrs or 'decision' in attrs):return False
     for pattern,key in ((r'\b(?:born|birthplace|birthdate)\b|出生地|出生日期','birth'),(r'\b(?:salary(?! arbitration)|contract value)\b|年薪|薪资(?!仲裁)','salary'),(r'\b(?:winning pitcher|losing pitcher)\b|胜利投手','decision')):
         if re.search(pattern,q,re.I) and key not in attrs:return False
     if re.search(r'(?:which|what) (?:team|club) (?:did|was)|为哪支球队|效力于',q,re.I) and not attrs.get('club'):return False
     if attrs.get('award') and attrs.get('league'):
-        leagues=set(re.findall(r'\b(?:AL|NL)\b',q.upper()))
-        if re.search('American League|美[联聯]',q,re.I):leagues.add('AL')
-        if re.search('National League|[国國][联聯]',q,re.I):leagues.add('NL')
-        if leagues and attrs['league'] not in leagues:return False
+        labels=leagues(q)
+        if labels and attrs['league'] not in labels:return False
     return True
 
 

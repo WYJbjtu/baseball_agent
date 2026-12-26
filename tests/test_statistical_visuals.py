@@ -51,6 +51,52 @@ def test_calendar_cast_preserves_grouped_season_not_just_an_alias(period):
     assert chart('lines','speed') in presentation.selectors(request(t))
 
 
+def test_explicit_mean_requires_checked_sample_and_conserves_projected_total():
+    tab=native('''SELECT game_year,COUNT(*) AS rows_seen,COUNT(launch_speed) AS measured,
+        SUM(launch_speed) AS total,SUM(launch_speed)/NULLIF(COUNT(launch_speed),0) AS speed
+        FROM pitches GROUP BY game_year''','game_year rows_seen measured total speed',
+        [[2021,20,2,180.,90.],[2022,8,0,None,None],[2023,36,3,288.,96.]],(2021,2022,2023))
+    run=request(tab)
+    selector=chart('lines','speed')
+    assert presentation.selectors(run)[0]==selector
+    item,=views(run,selector)
+    m,=item['spec']['metrics']
+    assert (m['unit'],m['quantity'],m['sample'])==('mph','avg:launch_speed','measured')
+    assert [r['values'] for r in item['records'].values()]==[
+        [dict(value=90.,n=2)],[dict(value=None,n=0)],[dict(value=96.,n=3)]]
+    for i,j,wrong in [(0,2,20),(1,3,0),(2,3,300.),(2,4,99.)]:
+        original=tab['rows'][i][j]
+        tab['rows'][i][j]=wrong
+        assert not views(run,selector)
+        tab['rows'][i][j]=original
+
+
+def test_explicit_mean_preserves_witness_aliases_in_grouped_projection():
+    tab=native('''WITH means AS (SELECT game_year, COUNT(release_speed) AS n,
+        SUM(release_speed) AS s, SUM(release_speed)/COUNT(release_speed) AS v FROM pitches GROUP BY 1)
+        SELECT game_year,n AS measured,s AS total,v AS speed FROM means''',
+        'game_year measured total speed',[[2021,1,88.,88.],[2022,2,180.,90.]],(2021,2022))
+    item,=views(request(tab),chart('lines','speed'))
+    m,=item['spec']['metrics']
+    assert (m['sample'],m['sum_column'])==('measured','total')
+
+
+@pytest.mark.parametrize('field,den,projected',[
+    ('release_speed','*','*'),
+    ('release_speed','launch_speed','launch_speed'),
+    ('release_speed','release_speed','*'),
+    ('DISTINCT release_speed','release_speed','release_speed'),
+    ('release_speed','DISTINCT release_speed','DISTINCT release_speed'),
+    ('spin_axis','spin_axis','spin_axis'),
+    ('release_speed * 2','release_speed','release_speed'),
+])
+def test_explicit_mean_rejects_alias_only_or_mismatched_operands(field,den,projected):
+    tab=native(f'''SELECT game_year,COUNT({projected}) AS n,
+        SUM({field})/NULLIF(COUNT({den}),0) AS speed FROM pitches GROUP BY 1''',
+        'game_year n speed',[[2021,2,88.],[2022,3,90.]],(2021,2022))
+    assert not views(request(tab),chart('lines','speed'))
+
+
 def test_wide_means_retain_independent_samples_and_do_not_merge_different_quantities(tmp_path):
     w=work(tmp_path,[dict(year=y,pitch_type=k,release_speed=v,launch_speed=e)
                      for y in (2021,2022) for k,v,e in [('FF',92.,None),('SI',88.,101.),('SI',90.,95.)]])
@@ -87,6 +133,56 @@ def test_wide_shares_bind_all_rows_and_false_count_comparisons_fail_closed():
                  COUNT({operand}) FILTER(WHERE pitch_type='SI') AS si FROM pitches GROUP BY 1"""
         t=native(stmt,'game_year ff si',[[2021,7,4],[2022,9,8]],(2021,2022))
         assert not views(request(t),selector)
+
+
+def shares(a,b,den,scale='1.0'):
+    sql=f"""SELECT game_year, {a} AS ca, {b} AS cb, {den} AS n,
+        {a} * 1.0 / NULLIF({den},0) AS x, {b} * {scale} / NULLIF({den},0) AS y
+        FROM pitches WHERE game_type='R' GROUP BY 1"""
+    return native(sql,'game_year ca cb n x y',[[2018,3,1,4,.75,.25],[2019,3,2,5,.60,.40]],(2018,2019))
+
+
+@pytest.mark.parametrize('a,b,den',[
+    ("COUNT_IF(stand='L' AND automatic=false)", "COUNT_IF(automatic=false AND stand='R')",
+     'COUNT_IF(stand IS NOT NULL AND automatic=false)'),
+    ("COUNT(*) FILTER(WHERE stand='L')", "SUM(CASE WHEN stand='R' THEN 1 ELSE 0 END)",'COUNT(stand)'),
+    ("COUNT_IF(stand='L')", "COUNT_IF(stand='R')",'COUNT(*)'),
+])
+def test_common_denominator_shares_offer_one_scoped_plot_with_counts(a,b,den):
+    run=request(shares(a,b,den))
+    q='Plot both series together.'
+    visual_delivery.record(run,q,[visual_delivery.VisualNeed(kind='trend',quote='Plot',
+        members=[dict(year=y,stand=k) for k in ('L','R') for y in (2018,2019)])])
+    selector=chart('lines','x','y')
+    assert presentation.selectors(run)[0]==selector
+    run.presentation=presentation.compile_views(run,json.dumps(selector),q)
+    item,=run.presentation['items']
+    assert not visual_delivery.outstanding(run)
+    assert [m['split'] for m in item['spec']['metrics']]==[dict(stand='L'),dict(stand='R')]
+    assert all(m['unit']=='fraction' for m in item['spec']['metrics'])
+    assert item['records']['t0:0']['values']==[
+        dict(value=.75,counts=dict(numerator=3,denominator=4,columns=['ca','n'])),
+        dict(value=.25,counts=dict(numerator=1,denominator=4,columns=['cb','n']))]
+    same=dict(kind='trend',ref='t0',metrics=[dict(column='x'),'y'])
+    assert views(run,same)==[item]
+    assert not views(run,dict(same,role='pitcher'),dict(same,metrics=['x',dict(column='y',unit='%')]))
+    run.task.visuals[0]['members'][0]['stand']='S'
+    assert visual_delivery.outstanding(run)
+
+
+def test_share_chart_requires_equivalent_filters_scales_and_valid_arithmetic():
+    sel=chart('lines','x','y')
+    a,b="COUNT_IF(stand='L')","COUNT_IF(stand='R')"
+    for tab in [shares(a,b,'COUNT(*)','100.0'),shares(a,b,'COUNT(pitch_type)'),
+                shares(a,"COUNT_IF(p_throws='R')",'COUNT(*)'),
+                shares(a,"COUNT_IF(stand='R' OR stand IS NULL)",'COUNT(*)'),
+                shares(a,"COUNT_IF(stand='R' AND automatic=false)",'COUNT(*)'),
+                shares(a,"COUNT(*) FILTER(WHERE NOT stand='L')",'COUNT(*)')]:
+        assert not views(request(tab),sel)
+    for value in [[2018,5,1,4,1.25,.25],[2018,2,1,4,.75,.25],[2018,3,None,4,.75,.25]]:
+        tab=shares(a,b,'COUNT(*)')
+        tab['rows'][0]=value
+        assert not views(request(tab),sel)
 
 
 def test_derived_team_totals_ratio_and_scope(tmp_path):

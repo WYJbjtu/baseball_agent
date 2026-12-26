@@ -60,15 +60,18 @@ def finish(run, answer, reason, method):
             'deadline':'The request reached its time limit.',
             'resource_limit':'The remaining allowance was reserved for delivering what could be verified.',
         }.get(run.task.terminal if limit=='assessed' else limit)
+        if (method=='assessed fallback' or method=='native fallback' and any(
+                e['event']=='composition_limited' for e in run.events)) and not notice:
+            notice='The written analysis could not be completed. Only the saved evidence is available.'
         if notice and not (method in ('composer','composer guidance') and limit=='assessed'):
             answer += '\n'+notice
     credits=[]
     if (any(e['event']=='structured_read' for e in run.events) or 'retrosheet.org/' in answer
-            or any(t['source']=='Retrosheet' or t.get('version',{}).get('retrosheet') for t in run.tables.values())):
+            or any(t['source']=='Retrosheet' or t.get('version',{}).get('retrosheet') or t.get('version',{}).get('packaged_retrosheet') for t in (run.tables or (run.memory or {}).get('native_tables',{})).values())):
         from .retrosheet import CREDIT
         credits.append(CREDIT)
     if (any(e['event']=='register_identity' for e in run.events) or
-            any(t.get('version',{}).get('retrosheet') or t.get('version',{}).get('register_identity') for t in run.tables.values())):
+            any(t.get('version',{}).get('retrosheet') or t.get('version',{}).get('register_identity') for t in (run.tables or (run.memory or {}).get('native_tables',{})).values())):
         credits.append('Player IDs: Chadwick Baseball Bureau Persons Register (ODC-By 1.0).')
     if credits:
         body,marker,appendix=answer.partition('\n\nEvidence:\n')
@@ -239,11 +242,11 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             run.task.add(part,'judge',temporal=basis)
     temporal_rejections=set();withheld={};scope_problems={};rejected_tables=set()
     eligible={i for i,p in enumerate(passages) if p.knowledge and kr.ready(run) and kr.source_allowed(run,p) and
-              (run.knowledge_local or p.knowledge['source'] in kr.sources(run)) and kr.literal_scope(question,p.knowledge,request_wide=True) and kr.intact(p.native())}
+              (run.knowledge_local or p.knowledge['source'] in kr.sources(run)) and kr.intact(p.native())}
     allowed_local=set()
     for part,ptrs in findings.items():
         for ref in ptrs:
-            if ref.startswith('p') and (i:=int(ref[1:])) in eligible and kr.scope_ok(part,passages[i].knowledge) and awareness.eligible(run,part,passages[i]):allowed_local.add(i)
+            if ref.startswith('p') and (i:=int(ref[1:])) in eligible and kr.outcome_scope(question,part,passages[i].knowledge) and awareness.eligible(run,part,passages[i]):allowed_local.add(i)
     for part,ptrs in findings.items():
         # Only an admissible directory in THIS finding establishes the person's
         # latest represented pitcher season. An arbitrary historical row cannot.
@@ -259,6 +262,11 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
             if ref[0]=='t':
                 t=run.tables.get(ref);bases=run.task.temporal_for(part)
                 if not t or t.get('local_only') or not t['rows'] or bases & {'unresolved','current_state','latest_entity_season'}:return False
+                if (run.context.named_logs and 'retrosheet' in part.casefold()
+                        and t['source']!='Retrosheet' and not t.get('version',{}).get('retrosheet')
+                        and not t.get('version',{}).get('packaged_retrosheet')):
+                    withheld[ref]='named Retrosheet outcome needs Daily Logs lineage'
+                    return False
                 year=run.requested_at.year;years=t['years']
                 if 'current_utc_year' in bases and year not in years or 'previous_year' in bases and year-1 not in years:return False
                 if 'latest_archive' in bases and not set(years).intersection((run.source_catalog['archive']['listed_partition_years'] or [])[-1:]):return False
@@ -280,7 +288,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                 if i in allowed_local and any(k<len(results) and isinstance(results[k],Observation) and
                     f'r{k}' in ptrs and i in parents and artifact.identity(results[k].scope.player)==results[k].player_id
                     and awareness.eligible(run,part,results[k],directories) for k,parents in origins.items()):return True
-                if time_ok:return i in allowed_local and kr.scope_ok(part,artifact.knowledge)
+                if time_ok:return i in allowed_local and kr.outcome_scope(question,part,artifact.knowledge)
             if not time_ok:temporal_rejections.add(part)
             return time_ok
         findings[part]=[r for r in ptrs if admissible(r)]

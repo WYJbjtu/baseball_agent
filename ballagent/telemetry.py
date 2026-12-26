@@ -83,6 +83,16 @@ def summary(run):
             status,reason=result['status'],result['reason']
         elif kind=='final' and e.get('reason') in ('cancelled','deadline','worker_error','worker_unavailable'):
             reason=e['reason']
+    # A streamed draft / model output can precede loss of the worker.
+    # The parent's final packet determines the actual delivery path.
+    final=next((e.get('method') for e in reversed(run.events) if e['event']=='final'),None)
+    completed=bool(counts['composition']) and final in ('composer','composer guidance','composer checkpoint')
+    diagnostics={}
+    for e in run.events:
+        if e['event']=='assessment':
+            diagnostics['table_dispositions']=dict(Counter(e.get('table_use',{}).values()))
+            diagnostics['admitted']=len(e.get('tables',()))+len(e.get('accepted',()))+len(e.get('cited',()))
+        if e['event']=='worker_lost':diagnostics['worker_exit']=e.get('exit_code')
     for send in sends:
         send['estimated_nano_usd']=estimate(send,run.requested_at+timedelta(milliseconds=send['ms']))
     return {'outcome':status,'stop':reason,'latency_ms':max((e['ms'] for e in run.events),default=0),
@@ -90,7 +100,10 @@ def summary(run):
             'native_reuse':counts['analysis_reuse'],'metadata_reuse':counts['metadata_reuse'],
             'tool_stalls':sum(e['event']=='analytics_tool' and bool(e.get('stalled')) for e in run.events),
             'interrupted_sends':counts['model_interrupted'],
-            'composed':bool(counts['composition']),'replans':max(0,counts['plan']-1),'research_rounds':counts['research_round'],
+            'composed':completed,'delivery_method':final,'composition_generated':bool(counts['composition']),
+            'sql_interruptions':counts['sql_interrupted'],'review_corrections':counts['review_correction'],
+            'capacity_stops':counts['model_capacity_stop'],'assessment_count':counts['assessment'],**diagnostics,
+            'replans':max(0,counts['plan']-1),'research_rounds':counts['research_round'],
             'research_stops':[e['reason'] for e in run.events if e['event']=='research_stop' and e.get('reason') in ('research_limit','no_progress','acquisition_deadline')],
             'sql_executions':counts['sql_execution'],'python_executions':counts['python_execution'],
             'search_hits':sum(e['hits'] for e in run.events if e['event']=='discovery_filter'),

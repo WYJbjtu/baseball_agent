@@ -56,7 +56,11 @@ class Task:
             item.origin=origin;item.assessment=None;item.status='open'
         needed={'measurement':{'r'},'document':{'d'},'original':{'p'},'both':{'p','r'}}.get(evidence,set())
         if temporal and temporal not in item.temporal:item.temporal.add(temporal);item.status='open'
-        if relation and relation not in item.relations:item.relations.add(relation);item.status='open';needed.add('p' if relation=='citations' else 'r')
+        if relation and relation not in item.relations:
+            item.relations.add(relation);item.status='open'
+            # Coverage is checked against the same admitted passages as its
+            # targets. Only the requested evidence kind can require an original.
+            if relation!='citations':needed.add('r')
         if needed-item.kinds:item.kinds.update(needed);item.status='open'
         return True
 
@@ -91,6 +95,13 @@ class Task:
                  **({'context_only_refs':sorted(scoped)} if (scoped:=qualified.get(f'o{i}',set()).intersection(r.refs)) else {}),
                  **({'temporal':sorted(r.temporal)} if r.temporal else {}),'origin':r.origin,'relations':sorted(r.relations),'needs':sorted(r.kinds),'status':r.status,'refs':r.refs,'assessment':r.assessment,'reason':r.reason}
                 for i,r in enumerate(self.requirements)]
+
+    def terminal_view(self,external_prerequisite):
+        requirements=self.view(diagnostic=True)
+        if external_prerequisite:
+            for req,view in zip(self.requirements,requirements):
+                if key(req.quote)==key(external_prerequisite):view['external_prerequisite']=True
+        return requirements
 
     def evaluate(self, findings, measured, disputed, partial, context_only, failed, problems=None, source_targets=None,
                  *, notes=(), repair=None, contextual=None):

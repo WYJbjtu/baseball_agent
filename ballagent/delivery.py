@@ -33,9 +33,15 @@ def _worker(pipe, request, run, previous):
         from .retrosheet import SOURCE
         links=[{'url':p.url,'title':p.title,'local_record':bool(p.knowledge) or p.fetched_from==SOURCE,**({'provider':PROVIDERS[p.fetched_from]} if p.fetched_from in PROVIDERS else {})} for i,p in enumerate(run.passages)
                if material and p.url in text and (f'p{i}' in material.refs or i in material.disputed)]
-        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers),links,run.presentation,run.task.visuals)
+        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers,c.named_logs,c.exclude_logs,c.publisher_only),links,run.presentation,run.task.visuals)
     def checkpoint(text):
-        with run.timing('assessment_checkpoint'):send('snapshot',packet(text))
+        with run.timing('assessment_checkpoint'):
+            # Store the assessed state at the same instant as the native
+            # packet. A later, incomplete extension must not supply its status.
+            send('snapshot',packet(text)+(dict(requirements=run.task.terminal_view(run.external_prerequisite),
+                open=[(run.task.offset(g),len(g)) for g in run.task.gaps],
+                useful=bool(run.assessment and (run.assessment.refs or run.assessment.unreviewed)),
+                composed=any(e['event']=='composition' for e in run.events)),))
     run.terminal_snapshot=checkpoint
     try:
         args = {'root': archive_root(), 'run': run}
@@ -65,7 +71,10 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
         run.presentation=links[1] if len(links)>1 else None
         run.task.visuals=links[2] if len(links)>2 else []
         c = run.context
-        c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers = scope
+        c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers = scope[:4]
+        c.named_logs = len(scope)>4 and scope[4]
+        c.exclude_logs = len(scope)>5 and scope[5]
+        c.publisher_only = len(scope)>6 and scope[6]
         return text
     snapshot=None;interrupted=False
     proc = ctx.Process(target=_worker, args=(writer, request, run, previous), daemon=True)
@@ -107,9 +116,17 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
     except (EOFError, Stop, OSError) as exc:
         interrupted=True
         reason = str(exc) if isinstance(exc, Stop) else 'worker_unavailable'
+        if reason=='worker_unavailable' and proc.pid is not None:
+            proc.join(timeout=.1)
+            run.event('worker_lost',exit_code=proc.exitcode)
         if snapshot is not None:
             text=unpack(snapshot)
-            return finish(run,text,reason,'assessed fallback')
+            state=snapshot[7] if len(snapshot)>7 else {}
+            composed=state.get('composed',False)
+            run.event('objective_terminal',status='partial' if state.get('useful') or composed else 'unanswered',
+                      reason=reason,open=state.get('open',[]),requirements=state.get('requirements',[]))
+            run.event('checkpoint_delivered',composed=composed)
+            return finish(run,text,reason,'composer checkpoint' if composed else 'assessed fallback')
         run.event('objective_terminal',status='unanswered',reason=reason,open=[],requirements=[])
         return finish(run, 'The request stopped before a verified answer was ready. Try a narrower scope or the offline lookup.', reason, 'fallback')
     finally:

@@ -19,11 +19,9 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .foundation_store import digest, write_atomic
-from .retrosheet import CODES, CREDIT
+from .retrosheet import LOG_CLUBS as _CLUB, CREDIT
 
 
-# Savant reports ATH even in historical Oakland games in this archive.
-_CLUB = {v: k for k, v in CODES.items()} | {'ARI': 'AZ', 'OAK': 'ATH'}
 _GAME_TYPE = {'regular': 'R', 'playoff': 'R', 'wildcard': 'F', 'divisionseries': 'D',
               'lcs': 'L', 'worldseries': 'W'}
 _TEXT, _N, _ID, _FLAG = pa.string(), pa.int16(), pa.int64(), pa.bool_()

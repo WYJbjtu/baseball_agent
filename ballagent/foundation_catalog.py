@@ -25,6 +25,16 @@ PRIVATE = {'sv_id', 'des', 'umpire', 'spin_dir', *(k for k in NATIVE if k.endswi
 PITCH_FLAGS = 'pitching_team batting_team automatic sequence_ok previous_pitch_type previous_description previous_pitcher'.split()
 PITCHES = [k for k in NATIVE if k not in PRIVATE] + PITCH_FLAGS
 
+# Code/label pairs checked across the sealed pitch partitions. Class labels
+# do not imply either a particular grip or availability in any one year.
+PITCH_LABELS = ('FF 4-Seam Fastball, SI Sinker, FC Cutter, FA Other, SL Slider, SV Slurve, '
+                'ST Sweeper, CU Curveball, KC Knuckle Curve, CS Slow Curve, CH Changeup, '
+                'FS Split-Finger, FO Forkball, KN Knuckleball, EP Eephus, SC Screwball, '
+                'IN Intentional Ball, AB Automatic Ball, PO Pitch Out, UN Unknown. '
+                'For non-bunt swings use description IN (swinging_strike, swinging_strike_blocked, '
+                'foul, foul_tip, hit_into_play). Misses are the first two. type S includes called strikes. '
+                'If including bunts, define bunt outcomes separately.')
+
 NOTES = {
     'game_year': 'Year label supplied by source. Compare to game_date year.',
     'game_pk': 'MLB game ID, shared by both sides. PA key adds at_bat_number; pitch key adds pitch_number too.',
@@ -138,18 +148,21 @@ GRAINS = {
     'games': 'game_pk; last observed scores, NOT verified results.',
     'player_seasons': 'season + game_type + team + role + player_id; sum across teams for player totals.',
     'team_seasons': 'season + game_type + team + role; never add pitcher and batter populations.',
-    'logs': 'Retrosheet Daily Logs participant per gid/team/retro_id. pitcher_order: 1 starter, 2+ relief, NULL non-pitcher; outs credited, batters_faced, earned_runs. runs/against repeat per team. Nullable link to appearances: game_pk + player_id + team AND appropriate role. Aggregate directly over this JOIN.',
+    'logs': 'Retrosheet Daily Logs participant per gid/team/retro_id. lineup_slot 1–9, lineup_order=1 original. pa/ab/hits/home_runs/batting_strikeouts are batting. pitcher_order: 1 starter, 2+ relief, NULL non-pitcher. strikeouts/outs/batters_faced/earned_runs are pitching. runs/against repeat per team. Nullable link to appearances: game_pk + player_id + team AND appropriate role. Aggregate at the shared grain.',
 }
 LOG_FIELDS = '''gid game_date game_type game_pk game_number park_code team opponent retro_team retro_opponent is_home
 runs against retro_id player_id lineup_slot lineup_order is_pinch_hitter is_pinch_runner is_dh pa ab hits home_runs rbi
 batting_strikeouts pitcher_order is_starter outs strikeouts earned_runs batters_faced'''.split()
 LOG_NOTES = {
+    'team':'Savant team code. Use NYY, LAD, AZ and ATH. Check retro_team for Retrosheet codes.',
+    'opponent':'Savant opponent code. Use retro_opponent for Retrosheet codes.',
     'gid':'Native Retrosheet game key, not MLB game_pk.', 'game_pk':'Nullable corroborated MLB game bridge. Use gid for all log games.',
     'game_number':'Retrosheet game number, including doubleheader distinction.', 'park_code':'Retrosheet site code, not assumed home park.',
     'retro_team':'Original Retrosheet club code.', 'retro_opponent':'Original Retrosheet opponent code.',
-    'is_home':'Designated home side, accounting for park host batting first.',
+    'is_home':'Designated home side, accounting for park host batting first. Use park_code for actual venues and distinct park counts.',
     'runs':'Team final runs repeated per participant. Reduce to gid and team.', 'against':'Opponent final runs repeated per participant.',
     'retro_id':'Native Retrosheet participant ID. player_id is nullable bridged MLBAM.',
+    'player_id':'Nullable MLBAM link. For player groups project player_id and retro_id separately. A combined text key loses verified directory labels.',
     'lineup_slot':'Batting slot 1–9 if assigned.', 'lineup_order':'Sequence within slot; 1 = original lineup.',
     'is_pinch_hitter':'Recorded pinch hitter.', 'is_pinch_runner':'Recorded pinch runner.', 'is_dh':'Recorded DH.',
     'pa':'Batting plate appearances.', 'ab':'Batting at bats.', 'hits':'Batting hits, not hits allowed.',

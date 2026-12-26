@@ -28,6 +28,7 @@ class WorkingContext:
     research_feedback: list[dict] = field(default_factory=list)
     navigation_targets: list[dict] = field(default_factory=list,repr=False)
     prior: dict | None = None
+    prior_lineup: dict | None = field(default=None,repr=False)  # private IDs only, never facts or labels
     focus_question: str | None = None  # user scope only; not evidence or prior prose
     focus_goal: str | None = None  # a later user refinement, not a generated summary
     verify_prior: bool = False
@@ -38,6 +39,10 @@ class WorkingContext:
     retrieval_fit: dict[str,str] = field(default_factory=dict)  # last retrieval path, not support
     required_collection: Collection | None = None
     local_material_excluded: bool = False
+    # A request for Daily Logs still rules out a general Wiki substitution.
+    named_logs: bool = False
+    exclude_logs: bool = False
+    publisher_only: bool = False
     publisher_scope: tuple[str,...] | None = None  # () = named source, no verified host
     guidance_refs: dict[tuple,tuple[str,...]] = field(default_factory=dict,repr=False)  # bounded, versioned lookup cache; no source bodies
 
@@ -250,11 +255,20 @@ class ConversationStore:
                          'unresolved':unresolved,'obligations':due,'originals':{d['source']:originals[d['source']] for d in due}}
         if due or run.product_meter and run.task.visuals:
             self.context[k]['source_scope']={'local_material_excluded':run.context.local_material_excluded,
+                                             **({'named_logs':True} if run.context.named_logs else {}),
+                                             **({'exclude_logs':True} if run.context.exclude_logs else {}),
+                                             **({'publisher_only':True} if run.context.publisher_only else {}),
                                              'collection':run.context.required_collection,'publishers':run.required_publishers,
                                              'publisher_scope':run.context.publisher_scope,
                                              **({'verify_online':True} if focus and focus.get('verify_prior') else {})}
         if run.product_meter:
             ctx=self.context[k]
+            if term.get('status')=='explained':
+                from .lineups import proposal_context
+                if proposal:=proposal_context(run):
+                    ctx['editorial_order']=proposal
+            elif continuing and pending and prior.get('editorial_order'):
+                ctx['editorial_order']=prior['editorial_order']
             if run.task.visuals:
                 missing=outstanding(run)
                 ctx['visuals']=run.task.visuals

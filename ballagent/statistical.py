@@ -46,8 +46,15 @@ def _value(metric, values):
     if column:=metric.get('sample'):
         item['n']=p.integer(values[column])
         p.require((value is None)==(item['n']==0),'inconsistent measured sample')
+        if witness:=metric.get('sum_column'):
+            total=values[witness]
+            p.require((total is None if not item['n'] else type(total) in (float,int) and math.isfinite(total)
+                       and math.isclose(value,total/item['n'],rel_tol=1e-10,abs_tol=1e-12)),
+                      'inconsistent mean operands')
     if pair:=metric.get('counts'):
         num,den=pair['numerator'],pair['denominator']
+        if metric.get('quantity','').startswith('share:'):
+            p.require(p.integer(values[num])<=p.integer(values[den]),'invalid subset count')
         if values[num] is not None and values[den] is not None:
             a,b=p.integer(values[num]),p.integer(values[den])
             p.require((value is None if not b else value is not None and math.isclose(value,pair['multiplier']*a/b)),
@@ -58,6 +65,66 @@ def _value(metric, values):
 
 def _series(metric):
     return ' · '.join(f'{k.replace("_"," ")}={v}' for k,v in metric.get('split',{}).items())
+
+
+def _count_terms(definition):
+    """Canonical definitions from admitted native metrics only. Never execute text."""
+    from sqlglot import exp, parse_one
+    from sqlglot.errors import SqlglotError
+    try:
+        node=parse_one(definition)
+    except (SqlglotError,RecursionError):
+        return None
+    if isinstance(node,exp.CountIf):
+        test=node.this
+    elif (isinstance(node,exp.Filter) and isinstance(node.this,exp.Count) and not node.this.expressions
+          and isinstance(node.this.this,exp.Star) and not any(node.this.this.args.values())):
+        test=node.expression.this
+    elif isinstance(node,exp.Count) and not node.expressions:
+        if isinstance(node.this,exp.Column):return [exp.not_(node.this.is_(exp.Null()))]
+        return [] if isinstance(node.this,exp.Star) and not any(node.this.args.values()) else None
+    elif isinstance(node,exp.Sum) and isinstance(case:=node.this,exp.Case) and not case.this:
+        arms=case.args.get('ifs',[])
+        if (len(arms)!=1 or arms[0].args.get('true')!=exp.Literal.number(1)
+                or case.args.get('default')!=exp.Literal.number(0)):return None
+        test=arms[0].this
+    else:return None
+    return list(test.flatten()) if isinstance(test,exp.And) else [test]
+
+
+def _metrics(binding):
+    """A count share is comparable only across categories of the same base.
+
+    The native operand map already certifies the actual ratio, including scale.
+    Here the numerator must add one category to the denominator's predicates.
+    A positive category also implies that field is non-null.
+    """
+    from sqlglot import exp
+    from .sql_lineage import condition_fields, nonnull_column
+    from .sql_tools import FILTER_FIELDS
+    original=binding['metrics']
+    result=original.copy()
+    allowed=FILTER_FIELDS-set(binding['groups'].values())-binding['scope'].keys()
+    for col,m in original.items():
+        pair=m.get('counts')
+        if not pair or pair['multiplier'] not in (1,100):continue
+        a,b=pair['numerator'],pair['denominator']
+        if a not in original or b not in original:continue
+        num,den=(_count_terms(original[c]['definition']) for c in (a,b))
+        if not num or den is None:continue
+        for i,term in enumerate(num):
+            split=condition_fields(term,allowed)
+            if not split or len(split)!=1:continue
+            key=next(iter(split))
+            if type(split[key]) is str and not re.fullmatch(r'[A-Za-z0-9_ -]{1,48}',split[key]):continue
+            rest=num[:i]+num[i+1:]
+            if any(c.name==key for t in rest for c in t.find_all(exp.Column)):continue
+            base=[t for t in den if nonnull_column(t)!=term.this]
+            if sorted(t.sql() for t in base)!=sorted(t.sql() for t in rest):continue
+            unit='fraction' if pair['multiplier']==1 else '%'
+            result[col]=dict(m,label='Share of counted rows',unit=unit,split=split,quantity=f'share:{key}:{b}')
+            break
+    return result
 
 
 def _comparable(metrics):
@@ -103,7 +170,8 @@ def chart(view, run):
         if not sources:
             method=_method(tab)
             binding=v['statistical']
-            metrics=[dict(binding['metrics'][name],column=name) for name in view.metrics]
+            available=_metrics(binding)
+            metrics=[dict(available[name],column=name) for name in view.metrics]
             if view.display=='scatter':p.require(len(metrics)==2,'scatter needs two measured axes')
             else:p.require(len(metrics)==1 or _comparable(metrics),'different quantities or missing split')
             text=' '.join([*binding['clauses'],*(m['definition'] for m in metrics)])
@@ -175,9 +243,9 @@ def _member(tab, row, metric):
             club=clubs.pop();code=ALIASES.get(club,club)
             scope['subjects']=[club,code,CLUBS.get(code)]
         # A population may have a measured side of the ball without
-        # identifying a player. Only the physical measurement can supply it,
-        # not an alias, a hand split, or the requested role. Counts remain
-        # neutral. This is display scope only, never an identity/card binding.
+        # identifying a player. A verified hand grouping can also establish
+        # the population for otherwise neutral counts or proportions. Never
+        # infer an individual, or a role when both hands are present.
         if not clubs and tab['version']['statistical']['grain']=='pitches':
             field=metric.get('quantity','').partition(':')[2]
             if field in ('release_speed','release_spin_rate','release_extension','release_pos_x','release_pos_y',
@@ -185,6 +253,8 @@ def _member(tab, row, metric):
                 scope['role']='pitcher'
             elif field in ('bat_speed','swing_length','attack_angle','attack_direction','swing_path_tilt'):
                 scope['role']='batter'
+            elif (scope.get('p_throws') in ('L','R')) != (scope.get('stand') in ('L','R')):
+                scope['role']='pitcher' if scope.get('p_throws') in ('L','R') else 'batter'
     return scope
 
 
@@ -210,7 +280,7 @@ def proposals(tables, needs):
         v=t.get('version',{})
         if not (b:=v.get('statistical')) or v.get('role_bindings'):continue
         if not t.get('inputs') and (code:=t.get('code')):related[code].append(ref)
-        metrics=b['metrics']
+        metrics=_metrics(b)
         counts={m['sample'] for m in metrics.values() if 'sample' in m}
         counts.update(m['counts'][key] for m in metrics.values() if 'counts' in m for key in ('numerator','denominator'))
         columns=[k for k in metrics if k not in counts]
@@ -232,6 +302,9 @@ def proposals(tables, needs):
         sets=[cols for cols in wide.values() if 1<len(cols)<=6 and _comparable([metrics[k] for k in cols])]
         together={k for group in sets for k in group}
         sets.extend([k] for k in columns if k not in together)
+        # Keep measurements with sample sizes ahead of incidental row counts
+        # in the limited selector list. Leave paired-axis order intact.
+        sets.sort(key=lambda cols: not any('sample' in metrics[k] or 'counts' in metrics[k] for k in cols))
         for cols in sets[:4]:
             if PERIODS.intersection(b['groups'].values()):yield dict(select,display='lines',metrics=cols)
             if 'bars' in needs or set(b['groups'].values())-PERIODS or len(cols)>1:yield dict(select,display='bars',metrics=cols)

@@ -115,6 +115,10 @@ def test_static_repair_hints_do_not_expose_cells_or_unapproved_methods(desk):
 ])
 def test_shadowing_row_recovery_and_unreduced_paths_remain_private(statement):
     for source in ('parquet','postgres'):
+        if source == 'parquet' and 'AS PITCHER' in statement:
+            with pytest.raises(sql_tools.ToolError, match='same column'):
+                sql_tools.compile_query(statement, source, {'pitches'})
+            continue
         tree = sql_tools.compile_query(statement, source, {'pitches'})[2]
         assert sql_tools.private_result(tree, {})
 

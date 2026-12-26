@@ -60,7 +60,9 @@ def project(register, pin, root, years):
 
 
 def enabled(run):
-    return (os.getenv('BASEBALL_FOUNDATION_NAMES')=='1' and not run.context.local_material_excluded
+    from .foundation_reader import logs_allowed
+    return (os.getenv('BASEBALL_FOUNDATION_NAMES')=='1' and
+            (not run.context.local_material_excluded or run.context.named_logs and logs_allowed(run))
             and run.context.publisher_scope is None and not run.required_publishers and not run.context.verify_prior
             and not run.context.required_collection and not run.strict_campaign and run.rag_campaign is None)
 

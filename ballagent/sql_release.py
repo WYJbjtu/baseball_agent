@@ -29,7 +29,8 @@ def reduces(scope):
     # COUNT(*) OVER (...) and COUNT(*) FILTER (...) OVER (...) do not reduce.
     # But COUNT(*) *inside* RANK() OVER (ORDER BY COUNT(*)) is a real reduction.
     for node in scope.walk():
-        if not isinstance(node, (exp.Count, exp.Avg, exp.Sum, exp.Min, exp.Max, exp.Corr,
+        if not isinstance(node, (exp.Count, exp.CountIf, exp.Avg, exp.Sum, exp.Min, exp.Max, exp.Corr,
+                                 exp.Median, exp.PercentileCont, exp.PercentileDisc,
                                  exp.Stddev, exp.StddevPop, exp.StddevSamp, exp.Variance, exp.VariancePop)):
             continue
         call = node.parent if isinstance(node.parent, exp.Filter) else node
@@ -70,34 +71,54 @@ def groupable(term, sources):
     return True
 
 
-def checked_group(select, sources):
+def grouping_error(select, sources):
     group = select.args.get('group')
     if not group:
-        return True
-    if any(k != 'expressions' and v for k, v in group.args.items()):
-        return False
+        return None
+    allowed={'expressions','grouping_sets','grouping_sets_as_group_by_element','rollup'}
+    if any(k not in allowed and v for k, v in group.args.items()):
+        return KEY
+    # A subtotal omits some dimensions. The union of all keys in all
+    # grouping sets must be safe, including ordinals and input aliases.
+    terms=list(group.expressions)
+    for item in [*group.args.get('grouping_sets',[]),*group.args.get('rollup',[])]:
+        for field in item.expressions:
+            if isinstance(field,exp.Tuple):terms.extend(field.expressions)
+            else:terms.append(field)
     aliases = {}
     for item in select.expressions:
         if item.alias:
             aliases.setdefault(item.alias.casefold(), []).append(item.this)
-    for term in group.expressions:
+    unverified=[]
+    # Report catalog keys and positions only. SQL fragments, private
+    # measurement values and model-defined aliases stay out of diagnostics.
+    native={field for values in NATIVE.values() for field in values}
+    for i,term in enumerate(terms,1):
         term = term.unnest()
+        label=f'group term {i}'
         if term.is_int:
             if not isinstance(term, exp.Literal):
-                return False
+                return KEY
             position = int(term.this)
             if not 1 <= position <= len(select.expressions) or any(e.is_star for e in select.expressions):
-                return False
-            term = select.expressions[position-1].unalias()
+                return KEY
+            field=select.expressions[position-1]
+            label=f'output {position}'
+            if isinstance(field,exp.Column) and field.name.casefold() in native:label+=f' ({field.name.casefold()})'
+            term = field.unalias()
         elif isinstance(term, exp.Column) and not term.table and term.name.casefold() in aliases:
             # GROUP BY may bind to an input ahead of an output alias. Prove both.
             name = term.name.casefold()
             if len(aliases[name]) != 1 or any(s is not None and name in s and not s[name] for s in sources.values()):
-                return False
+                unverified.append(name if name in native else label)
+                continue
             term = aliases[name][0]
+        elif isinstance(term,exp.Column) and term.name.casefold() in native:
+            label=term.name.casefold()
         if not groupable(term, sources):
-            return False
-    return True
+            unverified.append(label)
+    if unverified:return KEY+' Check '+', '.join(dict.fromkeys(unverified))[:140]+'.'
+    return None
 
 
 def projection(select, sources):
@@ -189,8 +210,8 @@ def native_blocker(tree, inputs, pitch_columns):
         select = scope.expression
         if not isinstance(select, exp.Select):
             return RAW
-        if not checked_group(select, sources):
-            return KEY
+        if error:=grouping_error(select, sources):
+            return error
         if reduces(scope):
             continue
         if (select.args.get('limit') or select.args.get('offset') or

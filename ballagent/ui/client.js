@@ -227,6 +227,9 @@ function visualInspector(card,receipt,disposition){
     placed=true;
     if(card.pendingFigures)return;
     browser.textContent='Browser: '+counts(Object.fromEntries(rendered));
+    if(rendered.get('python') && Object.keys(receipt.missing).some(k=>['trend','bars','relationship','scatter'].includes(k))){
+      incomplete('the figure is visible, but its requested type or scope could not be verified automatically · '+counts(receipt.missing));
+    }
     if(card.visualFailure)return;
     if(receipt.matched_items?.some(i=>!placedItems.has(i))){
       incomplete('could not display a requested comparison member · see Visual delivery');return;

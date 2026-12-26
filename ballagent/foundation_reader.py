@@ -65,7 +65,8 @@ def validate(directory,table,year,name):
 
 def logs_allowed(run):
     return (os.getenv('BASEBALL_FOUNDATION_LOGS')=='1' and retrosheet.available(run)
-            and not run.context.local_material_excluded)
+            and (not run.context.local_material_excluded or
+                 run.context.named_logs and run.context.publisher_scope is None))
 
 
 def allowed(run):
@@ -153,7 +154,21 @@ def overview(work,years):
                'batter':'batter → age_bat, stand (side per decision), batting_team',
                'age':'Dec 31; *_legacy Jun 30. Check missingness by ID and season.'}
     if any(missing.values()):selection['no_observed_values']={k:v for k,v in missing.items() if v}
-    return {'relations':relations,'pitches_selection_keys':selection,**({'logs_span_all_competitions':logs} if logs else {}),
+    # A verified field may be present in every schema and still have no
+    # measured values over whole seasons. Coalesce identical gaps (including
+    # disjoint years) without projecting metadata for any private field.
+    empty={}
+    for k in PITCHES:
+        absent=tuple(y for y,v in index.items() if v['non_null'].get(k)==0)
+        if absent:empty.setdefault(absent,[]).append(k)
+    gaps=[dict(years=list(span),fields=' '.join(fields)) for span,fields in empty.items()]
+    competition={code:[y for y,v in index.items() if code in v['observed']]
+                 for code in sorted(set().union(*(v['observed'] for v in index.values())))}
+    return {'relations':relations,'relation_columns':{k:' '.join(RELATIONS[k]) for k in relations},
+            'statcast_competition_years_not_census':competition,
+            **({'pitches_all_null':gaps} if gaps else {}),
+            'pitches_selection_keys':selection,**({'logs_span_all_competitions':logs,
+                'logs_retro_team_to_team':retrosheet.LOG_CLUBS} if logs else {}),
             'regular_span_not_census':{y:[r['first'],r['last']] for y,v in index.items() if (r:=v['observed'].get('R'))},
             'population':'Decisions include automatic awards and missing tracking. inspect_schema for field coverage by year.'}
 

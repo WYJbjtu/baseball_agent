@@ -129,10 +129,13 @@ def check_local_identities(findings, passages):
         # A single matching season must not pay a multi-year comparison. Leave
         # mixed-source findings to assessment: a table or article can fill gaps.
         if len(local)==len(ptrs):
-            from .knowledge import day_bound, season_literals
+            from .knowledge import award_types, day_bound, season_literals
             years=season_literals(part,day_bound(part))
             if len(years)>1 and years.difference(*(p.get('years',[]) for p in local.values())):
                 problems[part]='not all requested seasons covered by local evidence'
+            awards=award_types(part)
+            if len(awards)>1 and awards.difference(p['scope'].get('award') for p in local.values()):
+                problems[part]='not all requested award types covered by local evidence'
         if not (games or people):continue
         # A union of player IDs and a union of game IDs cannot establish
         # which player pitched in which game. Require separate scoped findings.

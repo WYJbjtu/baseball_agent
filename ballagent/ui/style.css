@@ -347,3 +347,41 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
  dialog{padding:1.15rem}.fields{grid-template-columns:1fr}
 }
 @media(max-width:370px){.wrap{padding-inline:11px}.mast nav{gap:.8rem}.brand{font-size:1.18rem}.outline{font-size:.75rem}.mast .wrap{gap:.5rem}.value{font-size:1.25rem}.unit{margin-left:.13rem}}
+
+/* Club identities and batting orders share the scorebook's typographic marks. */
+.native .club-card,.native .batting-order{margin:1rem 0;border:1px solid var(--line);border-top:3px solid var(--ink);background:var(--white);padding:1rem;overflow-wrap:anywhere}
+.native .club-card{display:grid;gap:.7rem;max-width:36rem}
+.native .compact-club{display:inline-grid;max-width:100%;padding:.3rem .6rem .3rem .3rem;border:1px solid var(--line);margin:.4rem .6rem .4rem 0;vertical-align:top}
+.club-heading,.order-heading{display:flex;align-items:center;gap:.85rem}
+.club-heading .bio{min-width:0}
+.club-heading .monogram{min-width:3.5rem;text-align:center}
+.club-heading.badge{gap:.55rem;font:600 .97rem/1.25 var(--sans)}
+.club-heading.badge .monogram{font:600 1rem var(--cond);border-width:3px;padding:.28rem .42rem;min-width:2.5rem}
+.batting-order{container-type:inline-size}
+.order-heading{justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+.order-heading h3,.analysis .order-heading h3{margin:0;font-size:1.45rem;letter-spacing:0}
+.order-status,.binding{font:.83rem/1.45 var(--sans);color:var(--muted)}
+.order-status{margin:.35rem 0 .8rem}
+.batting-order .batting-slots{list-style:none;margin:0;padding:0}
+.batting-order .batter{display:grid;grid-template-columns:2rem 54px minmax(0,1fr) auto;align-items:center;gap:.7rem;margin:0;padding:.7rem 0;border-top:1px solid var(--line)}
+.batting-order .batter:last-child{padding-bottom:0}
+.batting-order .slot{font:600 1.5rem var(--cond);color:var(--brick);font-variant-numeric:tabular-nums}
+.batting-order .portrait{width:100%}
+.batter .bio,.bound-measures{min-width:0}
+.batter .batter-name{font:650 1.12rem var(--sans);color:var(--ink)}
+.batter .batter-position,.batter .batter-side{display:inline-block;font:600 .88rem var(--cond);margin-left:.55rem;padding:.13rem .35rem;background:var(--faint)}
+.batter .note{margin:.15rem 0;font-size:.92rem}
+.batter .attribution{margin-top:.2rem}
+.batter .bound-measures{max-width:18rem}
+.bound-measures .measures{margin:.2rem 0;padding:0;border:none}
+.bound-measures .measure{padding:0 .45rem}
+.bound-measures .measure:first-child{padding-left:0}
+.bound-measures .measure .value{font-size:1.42rem}
+.native .binding{padding:0;border:none;margin:.25rem 0 0}
+.native .binding summary{font:500 .8rem/1.4 var(--sans);padding:0;cursor:pointer}
+.native .binding p{font:.8rem/1.45 var(--sans);margin:.35rem 0}
+@container(max-width:580px){
+ .batting-order .batter{grid-template-columns:1.5rem 40px minmax(0,1fr);gap:.45rem}
+ .batter .bound-measures{grid-column:2/-1;max-width:none}
+ .batter .batter-name{font-size:1rem}
+}

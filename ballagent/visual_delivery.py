@@ -13,22 +13,101 @@ class VisualMember(Strict):
     subject: str | None = Field(default=None, min_length=1, max_length=100)
     year: int | None = Field(default=None, ge=1876, le=2100)
     role: Literal['pitcher', 'batter'] | None = None
-    game_type: Literal['R', 'S', 'F', 'D', 'L', 'W'] | None = None
+    mode: Literal['recorded','proposed','hypothetical'] | None = None
+    game_type: Literal['R', 'S', 'F', 'D', 'L', 'W', 'postseason'] | None = None
+    game_type_quote: str | None = Field(default=None,min_length=1,max_length=80)
     pitch_type: str | None = Field(default=None, pattern='^[A-Z0-9]{1,4}$')
     stand: Literal['L', 'R'] | None = None
     p_throws: Literal['L', 'R'] | None = None
+    vs: Literal['L', 'R'] | None = None
     zone: Literal['fixed', 'personal'] | None = None
 
 
 class VisualNeed(Strict):
     kind: Literal['identity', 'players', 'trend', 'mix', 'locations', 'heat', 'density', 'scatter',
-                  'park', 'field', 'zone', 'board', 'chart', 'bars', 'relationship', 'python']
+                  'park', 'field', 'zone', 'board', 'chart', 'bars', 'relationship', 'python', 'team', 'lineup']
     quote: str = Field(min_length=1, max_length=2400)
     count: int = Field(default=1, ge=1, le=2048)
+    measure_quote: str | None = Field(default=None, min_length=1, max_length=500)
+    measures_per_entry: int | None = Field(default=None, ge=1, le=100)
     members: list[VisualMember] = Field(default_factory=list, max_length=60)
 
 
-INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote from this question. Do not infer a required visual from a comparison, example, suggestion or delegated choice. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line (one chart can show multiple groups), bars = category bar chart, relationship = numeric scatter plot, mix = repertoire, locations = measured plate distribution (heat, density or scatter ONLY for plate locations), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For one multi-line comparison use one trend, count 1 with all its members. Request separate trends only when explicitly asked. Use subject ONLY for a named player, ID, club or venue, copied literally. For population series omit subject and role. A pitch, statistic or population is NOT a named entity: use pitch_type alone for a pitch code. Include only user-specified scope: numeric year, player role, game_type (R regular), pitch_type, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
+INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote of the graphic instruction itself. If the user gives the instruction in its own sentence, copy that whole sentence as quote, not a measurement phrase elsewhere. A comparison, summary, table or list alone never requires a chart. Only copy a graphic instruction, never an example, suggestion or delegated choice. lineup = explicitly requested batting order or lineup card (never pitching rotation). count one per order, NOT per player. For named members of one order keep all together. Use mode only when explicit: recorded actual starting order vs proposed or hypothetical choices. For a lineup against a specified opposing hand use vs (L or R). Use p_throws only for an explicit demand for measurements split by pitcher hand. Keep a common scope on one entry without a named hitter when it applies to all nine. team = explicitly requested club badge or card, optional season. A club name on an order is its subject. Never add a separate team graphic just for that name. For a lineup include game_type only with game_type_quote copying the explicit competition name, never inferred from the date, opponent or score. Dated club display vocabulary is available for names on the graphic, including the proper club name in the requested year. This alone is a visual request. Never assume a user seeking the correct team name wants an official logo, document or verification. Retain any expressly requested history, source, verification or measurements. For team and lineup only, measures_per_entry is the number of statistics explicitly requested ON EACH club or hitter, e.g. two for a lineup card displaying both AVG and OBP. Always copy the exact phrase asking for those numbers into measure_quote. Omit both fields for an ordinary order, names or positions, selection criterion, a separate game total, or stats requested only in prose. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line (one chart can show multiple groups), bars = category bar chart, relationship = numeric scatter plot, mix = repertoire, locations = measured plate distribution (heat, density or scatter ONLY for plate locations), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For one multi-line comparison use one trend, count 1 with all its members. Request separate trends only when explicitly asked. Use subject ONLY for a named player, ID, club or venue, copied literally. For population series omit subject and role. A pitch, statistic or population is NOT a named entity: use pitch_type alone for a pitch code. Include only user-specified scope: numeric year, player role, game_type (R regular, postseason for playoffs/季后赛, S spring training ONLY, F wild card, D division series, L league championship, W World Series), pitch_type, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
+
+
+def _comparison_only(quote):
+    """A generic plot needs a graphic anchor beyond a request to compare.
+
+    Restrict this check to unambiguous English comparison anchors. Leave
+    mixed-language requests and named components to the interpreter.
+    """
+    return (quote.isascii()
+            and re.search(r'\b(?:comparisons?|compare|contrasts?|side[- ]by[- ]side)\b',quote,re.I)
+            and not re.search(r'\b(?:visual\w*|graphs?|charts?|plots?|plotted|plotting|draw\w*|'
+                              r'figures?|graphics?|diagrams?|illustrat\w*|infographics?|maps?|'
+                              r'histograms?|bars?|sparklines?|scatter\w*|timelines?)\b',quote,re.I))
+
+
+_COMPETITION = {
+    'R':r'\bregular[- ]season\b|常[规規][赛賽]|例行[赛賽]|temporada regular',
+    'S':r'\bspring training\b|春[训訓]|entrenamientos de primavera',
+    'postseason':r'\b(?:post[- ]?season|play[- ]?offs?|post?emporada)\b|季[后後][赛賽]|ポストシーズン',
+    'F':r'\b(?:wild[- ]?card|[AN]LWC)\b|外卡',
+    'D':r'\b(?:division series|[AN]LDS)\b|分[区區][赛賽]|分[区區]系列[赛賽]',
+    'L':r'\b(?:league championship series|[AN]LCS)\b|[联聯]盟冠[军軍][赛賽]',
+    'W':r'\b(?:world series|fall classic|WS|serie mundial)\b|世界大[赛賽]|ワールドシリーズ',
+}
+
+
+def _lineup_competition(member, sources):
+    """Bind a named competition, never one guessed from a calendar date."""
+    literal = (member.game_type_quote or '').strip()
+    spans = [literal] if literal and any(literal in source for source in sources) else []
+    for text in [*spans, *sources]:
+        candidates = {code for code,pattern in _COMPETITION.items() if re.search(pattern,text,re.I)}
+        if member.game_type in candidates:
+            return member.game_type
+        if len(candidates)==1:
+            return candidates.pop()
+        if candidates:
+            return None
+    # An explicit literal can name a competition in another language.
+    if (spans and literal!=member.subject and not literal.isascii()
+            and any(c.isalpha() for c in literal) and not any(c.isdigit() for c in literal)):
+        return member.game_type
+
+
+def _order_subject(need, orders, question):
+    """A bare club label shared with an order is not a second instruction."""
+    if need.kind!='team' or not any(need.quote.strip()==m.subject for m in need.members):
+        return False
+    if not any(need.quote in v.quote or any(m.subject==need.quote for m in v.members) for v in orders):
+        return False
+    rest=re.sub(r'\b(?:batting[- ]order|line[- ]?up) cards?\b|打[序线線]卡','',question,flags=re.I)
+    return not re.search(r'\b(?:cards?|badges?|crests?|monograms?|logos?|emblems?|insignia|escudos?|tarjetas?)\b'
+                         r'|徽章|[队隊]徽|[队隊]卡|标志|標誌|バッジ|ロゴ',rest,re.I)
+
+
+def _visual_anchor(quote, question):
+    """Restore typography to the original span. Never extend to semantic claims."""
+    if not quote.strip():return ''
+    if quote in question:return quote
+    # Models sometimes normalize a dash inside an order or year range.
+    pattern=r'[-–—‑]'.join(re.escape(p) for p in re.split('[-–—‑]',quote))
+    match=re.search(pattern,question)
+    return match[0] if match else ''
+
+
+def _kind(need):
+    # In baseball "scatter" also describes the location of individual pitches.
+    # Explicit axes for a statistical comparison belong to the relationship plot.
+    if (need.kind=='scatter' and not any(m.zone for m in need.members)
+            and not re.search(r'\b(?:plate|locations?|zone|field)\b|好球带|落点',need.quote,re.I)
+            and re.search(r'\bhorizontal\b|\bx[- ]axis|横轴',need.quote,re.I)
+            and re.search(r'\bvertical\b|\by[- ]axis|纵轴',need.quote,re.I)):
+        return 'relationship'
+    return need.kind
 
 
 def record(run, question, needs, *, prior=(), continuing=False):
@@ -38,12 +117,25 @@ def record(run, question, needs, *, prior=(), continuing=False):
     if continuing and run.context.prior:
         sources.extend(run.context.prior[k] for k in ('question','subject_question','refinement') if run.context.prior.get(k))
     numbers = {v for source in sources for v in re.findall(r'\d+', source)}
-    for need in needs:
-        if not need.quote.strip() or need.quote not in question:
+    anchored=[v.model_copy(update={'quote':quote,'kind':_kind(v)}) for v in needs
+              if (quote:=_visual_anchor(v.quote,question))]
+    orders = [v for v in anchored if v.kind=='lineup']
+    for need in anchored:
+        if need.kind == 'chart' and _comparison_only(need.quote) and _comparison_only(question):
+            continue
+        if _order_subject(need, orders, question):
             continue
         members = []
         for member in need.members:
-            scope = member.model_dump(exclude_none=True)
+            scope = member.model_dump(exclude_none=True,exclude={'game_type_quote'})
+            if need.kind=='lineup' and member.game_type:
+                if code:=_lineup_competition(member,sources):
+                    scope['game_type']=code
+                else:
+                    scope.pop('game_type')
+            if need.kind!='lineup':
+                scope.pop('mode',None)
+                scope.pop('vs',None)
             if member.subject and not (member.subject in numbers if member.subject.isdecimal() else
                                        member.subject.strip() and any(member.subject in s for s in sources)):
                 scope.pop('subject')
@@ -52,10 +144,19 @@ def record(run, question, needs, *, prior=(), continuing=False):
             if scope and scope not in members:
                 members.append(scope)
         spec = dict(kind=need.kind, quote=need.quote, count=need.count)
+        # A slot number, team score or duration is not a statistic per
+        # player. Require a separate literal measurement anchor or an
+        # explicit per-entry expression in the original request.
+        if (need.kind in ('team','lineup') and need.measures_per_entry and (
+                need.measure_quote and need.measure_quote.strip() and need.measure_quote in question
+                or re.search(r'\b(?:per|each|every) (?:batter|hitter|player|club|team)\b|每(?:位|个|個|名|支)?(?:人|球员|球員|球隊|队|隊|打者)',question,re.I))):
+            spec['measures_per_entry']=need.measures_per_entry
         if members and need.kind not in ('chart', 'python'):
             spec['members'] = members
-            if need.kind not in ('trend','bars','relationship'):
+            if need.kind not in ('trend','bars','relationship','lineup'):
                 spec['count'] = max(need.count, len(members))
+        if need.kind=='team' and re.search(r'\b(?:pair of|two) (?:club |team )?(?:badges|cards)\b',need.quote,re.I):
+            spec['count']=max(spec['count'],2)
         if spec not in active:
             active.append(spec)
     run.task.visuals = active
@@ -83,15 +184,35 @@ def component(spec):
     return kind
 
 
+def _visible_measures(item):
+    if item['spec']['kind'] not in ('team','lineup'):
+        return 0
+    return min((sum(metric.get('value') is not None
+                    for metric in item['records'][ref].get('measurement',{}).get('metrics',{}).values())
+                for ref in item['spec']['refs']),default=0)
+
+
 def _units(run, *, scoped=False):
     """Distinct records in the final packet, not pre-checkpoint compiler events."""
     seen = set()
     plan = run.presentation or {}
     if plan.get('v') == 1 and plan.get('request') == run.id:
-        for index, item in enumerate(plan['items']):
+        # Prefer a complete measured version of a repeated card while
+        # counting one identity or order only once.
+        for index, item in sorted(enumerate(plan['items']),key=lambda pair:-_visible_measures(pair[1])):
             spec = item['spec']
             name = component(spec)
             separate = spec['kind'] in ('identity', 'players', 'locations')
+            if spec['kind'] in ('team','lineup'):
+                # Placement, editorial notes and metric changes do not make
+                # a second order. Repeated team editions are one identity.
+                signature = (name,tuple(spec['refs']),spec.get('mode')=='recorded',spec.get('vs'),
+                             (spec.get('team') or {}).get('teamId'),spec.get('year'),
+                             tuple(item['records'][r].get('year') for r in spec['refs']),
+                             tuple(sorted((spec.get('game') or {}).items())))
+                if signature in seen:
+                    continue
+                seen.add(signature)
             if spec['kind']=='chart':
                 from .statistical import units
                 per_line=name=='trend' and requested(run).get('trend',0)>1
@@ -135,7 +256,7 @@ def delivered(run):
     return dict(Counter(name for name, _, _ in _units(run)))
 
 
-FAMILIES = {'locations': ('heat', 'density', 'scatter'), 'board': ('field', 'zone'),
+FAMILIES = {'identity':('identity','team'), 'locations': ('heat', 'density', 'scatter'), 'board': ('field', 'zone'),
             'chart': ('trend', 'mix', 'heat', 'density', 'scatter', 'bars', 'relationship', 'python')}
 
 
@@ -156,9 +277,27 @@ def _matches(member, scope):
                         names.add(normal(first+' '+last))
             if normal(value) not in names:
                 return False
+        elif key=='mode' and value in ('proposed','hypothetical'):
+            # One editorial order can be both proposed and hypothetical.
+            # Neither label substitutes for a recorded start.
+            if scope.get(key) not in ('proposed','hypothetical'):
+                return False
+        elif key=='game_type' and value=='postseason':
+            from .domain import COMPETITIONS
+            if scope.get(key) not in COMPETITIONS['postseason']:
+                return False
         elif scope.get(key) != value:
             return False
     return True
+
+
+def _covered_member(kind,member,scopes):
+    if kind!='lineup':
+        return any(_matches(member,s) for s in scopes)
+    # An individual batter can have a distinct split or season in a
+    # cross-era order. A club-wide or unnamed constraint covers all nine.
+    matched=[s for s in scopes if 'subject' not in member or _matches({'subject':member['subject']},s)]
+    return bool(matched) and all(_matches(member,s) for s in matched)
 
 
 def _coverage(run):
@@ -167,13 +306,22 @@ def _coverage(run):
     if not needs:
         return missing(requested(run), delivered(run)), [], []
     units = list(_units(run, scoped=any(n.get('members') for n in needs)))
+    measures={i:_visible_measures(run.presentation['items'][i]) for _,i,_ in units if i is not None}
     slots = []
     for i, need in enumerate(needs):
         members = need.get('members', [])
         # A single common scope applies across a requested quantity. Trend
         # points must occur together, not on unrelated charts.
         trend = need['kind'] == 'trend'
-        groups = [members] if need['kind'] in ('trend','bars','relationship') or len(members) <= 1 else [[m] for m in members]
+        groups = [members] if need['kind'] in ('trend','bars','relationship','lineup') or len(members) <= 1 else [[m] for m in members]
+        if need['kind']=='lineup' and need['count']>1:
+            # Preserve explicit alternatives such as orders vs LHP and RHP.
+            # Keep all specified batters for one order together.
+            for key in ('vs','p_throws','mode','year','subject'):
+                choices = {m.get(key) for m in members}
+                if None not in choices and len(choices)==need['count']:
+                    groups = [[m for m in members if m[key]==choice] for choice in sorted(choices)]
+                    break
         if trend and need['count'] > 1:
             # One request may enumerate all points for two distinct roles or
             # subjects. Never spread one series' required years across charts.
@@ -183,13 +331,15 @@ def _coverage(run):
                 by_series.setdefault(key, []).append(member)
             if len(by_series) == need['count']:
                 groups = list(by_series.values())
-        repeat = len(groups) == 1 and (trend or not any('subject' in m for m in members))
+        repeat = len(groups) == 1 and (trend or need['kind']=='lineup' or not any('subject' in m for m in members))
         for j in range(max(len(groups), min(need['count'], len(units)))):
             group = groups[0] if repeat else groups[j] if j < len(groups) else []
             kinds = FAMILIES.get(need['kind'], (need['kind'],))
-            candidates = [k for k, (kind, _, scopes) in enumerate(units) if kind in kinds and
-                          all(any(_matches(m, s) for s in scopes) for m in group)]
-            slots.append((i, bool(group), candidates))
+            minimum=need.get('measures_per_entry')
+            candidates = [k for k, (kind, index, scopes) in enumerate(units) if kind in kinds and
+                          (not minimum or measures.get(index,0)>=minimum) and
+                          all(_covered_member(kind,m,scopes) for m in group)]
+            slots.append((i, bool(group or minimum), candidates))
     assigned = {}
     def place(slot, seen):
         for k in slot[2]:
@@ -222,6 +372,10 @@ def outstanding(run):
 def terminal(run):
     """Separate evidence closure (often before composition) from overall delivery."""
     result = next((e for e in reversed(run.events) if e['event'] == 'objective_terminal'), {})
+    method = next((e.get('method') for e in reversed(run.events) if e['event']=='final'),None)
+    if method in ('native fallback','assessed fallback') and result.get('status') in ('supported','measured','explained'):
+        return {**result, 'status':'unanswered' if result['status']=='explained' else 'partial',
+                'reason':'composition_incomplete'}
     if result.get('status') in ('supported', 'measured', 'explained') and requested(run):
         if _coverage(run)[0]:
             reason = result.get('reason')

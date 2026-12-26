@@ -12,25 +12,50 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
-from . import identity
+from . import identity, lineups
 from .domain import Strict
-from .teams import ALIASES, CLUBS
+from .teams import ALIASES, CLUBS, badge_options
 from .visual_delivery import component, requested
 
 ASSETS = Path(__file__).with_name('ui') / 'assets'
 FENCE = re.compile(r'(?im)^[ \t]*(?:```|:::)[ \t]*visuals?\b[ \t]*')
+INLINE = re.compile(r'(?m)^[ \t]*(?:```(?:json)?[ \t]*\n[ \t]*)?(?P<obj>\{(?=[^\n]*"kind"\s*:|\s*"kind"\s*:))')
 MAX_VIEWS = 6
 
 
 def split(answer):
     """A suffix is not part of the answer, including when its JSON is broken."""
     marker = FENCE.search(answer)
-    return (answer[:marker.start()].rstrip(), answer[marker.end():]) if marker else (answer, '')
+    body, suffix = (answer[:marker.start()].rstrip(), answer[marker.end():]) if marker else (answer, '')
+    # A standalone selection occasionally appears in place of a paragraph.
+    # Remove the control from prose and send it through the normal compiler.
+    # Broken or ambiguous boundaries fail closed just like a broken suffix.
+    controls = []
+    parts = []
+    offset = 0
+    while match := INLINE.search(body, offset):
+        parts.append(body[offset:match.start()])
+        try:
+            obj, end = json.JSONDecoder(object_pairs_hook=unique).raw_decode(body, match.start('obj'))
+            if not isinstance(obj,dict) or 'kind' not in obj:raise ValueError
+            controls.append(body[match.start('obj'):end])
+        except (ValueError,RecursionError):
+            offset = len(body)
+            break
+        closing = re.match(r'[ \t]*(?:\n[ \t]*```[ \t]*)?(?:\n|$)',body[end:])
+        offset = end + closing.end() if closing else end
+    if parts:
+        body = re.sub(r'\n{3,}', '\n\n', ''.join(parts)+body[offset:]).strip()
+        suffix = '\n'.join([*controls,suffix]).strip()
+    return body,suffix
 
 
 def stream_text(text):
     # Don't flash a partial fence (SSE deltas can end anywhere).
-    body, _ = split(text)
+    # An incomplete JSON key could be any selector field. Wait for the
+    # terminal compiler once a model starts a standalone object.
+    start = re.search(r'(?m)^[ \t]*\{',text)
+    body, _ = split(text[:start.start()] if start else text)
     line = body.rsplit('\n', 1)[-1].lstrip().lower()
     if line and any(start.startswith(re.sub(r'[ \t]', '', line)) for start in (':::visuals', '```visuals')):
         body = body[:-len(line)].rstrip()
@@ -50,7 +75,7 @@ Write the complete answer FIRST. Deliver explicitly requested components (see re
 • For tactics check outs and give conditional timing and a safe fallback. On a grounder the defense can retire the batter-runner by controlling the ball on first before he arrives. R1 is AHEAD of that runner and forced ONLY to second, not third/home. Force only through an unbroken chain from first. The defense may tag a forced runner off base OR touch the base before arrival with possession. Retiring the leading runner does not remove the play on the batter-runner at first. Retiring a trailing runner removes the force ahead. Touching the bag then is NOT enough: tag the runner OFF base; a runner who reached safely and stays on the bag cannot be tagged out. Distinguish a retouch appeal. Backup comes from another available player beyond the target, not the thrower or receiver. On an outfield throw home the pitcher often backs up beyond home, leaving third covered. Don't assign simultaneous conflicting jobs. Line up relay on ball–target line; if home is too late, name a viable other play or hold to contain the trailing runner. Do not invent runner starts or outs.
 • When useful, compose a NEW teaching diagram, not tracking, measured flight or a real event. No observations needed. Use a short valid object like {"kind":"board","view":"field","focus":"infield","occupied":["1B"],"title":"Covering second","after":1,"marks":[{"type":"marker","at":"F4","label":"4"},{"type":"arrow","action":"move","points":["F4","2B"],"ink":"blue"}]}. Design the play to match the prose. Always view:"field" for defense/running; focus auto (default), full, infield or action. Optional brief text or legend:[{"ink":"blue","label":"Cover"}]. Up to 32 marks: marker/point at (≤3-character label), label at (≤24), arrow/line/area with points (2–16, polygon ≥3). ink navy|brick|blue|gold.
 • Field points in feet [x,y], +x right, +y center. Named points: H [0,0], 1B [64,64], 2B [0,127], 3B [-64,64] are BAGS. Defender anchors F1 through F9, in scorekeeping order P,C,F3,F4,F5,SS,LF,CF,RF. Each typed action adds badges for named fielders; don't duplicate them or mark the bags. Only use these defender and bag names or [x,y] as points. Never use runner IDs as coordinates. occupied lists ALL initially occupied bases ([] if empty). Automatic square badges R1/R2/R3/BR for occupants and route starts; no duplicate markers. For each advancing runner ONE {"type":"route","points":["1B","2B","3B","H"]} with adjacent bags from their start (H for batter-runner). For a lead, type runner at a point with their ID.
-• For each play verify the sequence: fielder → receiver → next receiver. Movement {"type":"move","points":["F3","1B"]} (blue dotted) starts at the COVERING fielder, not the thrower. A throw {"type":"throw","points":["SS","2B"]} (brick solid) goes to the receiving bag or exact cutoff point. Actions are chronological. After a move, the named defender is at that destination for subsequent actions. Start the next throw THERE. One per leg, in order. Draw NO throw when holding. No other action types. No simultaneous alternative outcomes: use separate boards near their paragraphs or explain the alternative in prose. Only use view:"zone" for pitching targets, never a field or decision tree. Catcher view [0,0] lower left to [1,1] upper right, numbered markers for illustrative targets, not trajectories.
+• For each play verify the sequence: fielder → receiver → next receiver. Movement {"type":"move","points":["F3","1B"]} (blue dotted) starts at the COVERING fielder, not the thrower. A throw {"type":"throw","points":["SS","2B"]} (brick solid) goes to the receiving bag or exact cutoff point. Actions are chronological. After a move, the named defender is at that destination for subsequent actions. Start the next throw THERE. One per leg, in order. Draw NO throw when holding. For an aligned relay use ONE {"type":"relay","points":["LF","3B"],"via":"SS","fraction":0.55} instead of manual coordinates. Choose your own thrower, target bag and distinct pivot fielder. The pivot moves onto the line this fraction of the way from thrower to target, then receives and throws on. Use type:"cutoff" with the same keys for lining up but letting the throw go through. Do not also move that pivot manually. Show one decision only and explain the other options in prose. This is illustrative positioning, never evidence of flight, timing or a successful out. No simultaneous alternative outcomes: use separate boards near their paragraphs or explain the alternative in prose. Only use view:"zone" for pitching targets, never a field or decision tree. Catcher view [0,0] lower left to [1,1] upper right, numbered markers for illustrative targets, not trajectories.
 • Dated schematic: {"kind":"park","park":"CODE@2025","after":1} (ONLY these three keys, never title or view) or add "park":"CODE@2025" to a field board. Replace CODE with the club abbreviation. Markers use short position initials; describe responsibilities in legend instead of long marker labels. For a named park lesson use the same dated park key on both the field board and any requested park profile; these built-in presentation assets work without research or images. Select the exact key from park_editions for an appropriate venue, never depict another season with it. For unsupported years omit park; generic field. Park assets are not evidence for facts in prose. Do not claim you cannot show an illustration simply because no figures are attached.
 '''
 MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. For player comparisons COPY the compatible_selectors object as is, adding only after. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. A compatible single-table annual population trend can also show contact shares or measured characteristics without player cards. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Needs native player ID column or unique scoped subject, year/season column or single year. For lines across years COPY the compatible selector (chart with display lines, or trend when offered). Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
@@ -63,7 +88,14 @@ def suggestions(run):
         catalog = {'park_editions': {k: CLUBS[k.split('@')[0]] + ' · ' + p[2] for k, p in atlas().items()}}
     except (OSError, ValueError, KeyError, TypeError):
         catalog = {}
-    guide = GUIDE
+    guide = GUIDE + lineups.GUIDE
+    if set(requested(run)) & {'field','board'}:
+        guide += '''• For an initial alignment declare phase:"alignment". Fielder starts must be in fair territory (y >= |x| except catcher). For custom depth prefer {"type":"marker","at":"F5","label":"5","depth":0.7}. This places that third baseman 70% of his normal distance from home. Choose any multiplier 0.25–1.5 for F3 through F9. A marker labeled by position at [x,y] also sets that fielder's start. Later named moves and throws follow those starts. Use phase:"play" for a snapshot after action begins, e.g. backing up in foul territory. State outs (0, 1 or 2) at the start when given. In prose, track each branch separately. Increment the out count for each successful tag, force or catch, even when another runner reaches safely. Explain which spatial or timing tradeoff the alignment itself creates. Match the initial formation and actual actions to the diagram.\n'''
+    if requested(run).get('lineup'):
+        guide += '''• For a proposal decide the order before writing. For a recorded start give the nine slots exactly once, with their citation. Do not add batting sides, defensive positions, venue, history or game context from memory. Give one consistent order per requested scenario. Use a compact numbered list or one sentence, plus the lineup selector with any requested measurements. Check who bats before and after each pick. Explain your choices for proposals. Workload alone does not establish actual batting slot or health. Do not infer contact skill or speed from power, or quantify changes in runs or opportunities without a calculation. If identification is limited to MLBAM IDs, copy player:ID keys from identity_options or use measured rows.\n'''
+    if labels := badge_options(run.task.question,run.task.visuals):
+        catalog['club_editions'] = labels
+        guide += '''• Built-in club_editions give the exact display name and abbreviation for each listed team/year. Copy team and year into a team selector, using display:"badge" for compact badges. Give those same labels directly in the article. Do not say the labels are unknown or add unverified warnings to these assets. This provides no evidence of events, roster status, name origins or official artwork.\n'''
     try:
         options = identity.options(run)
     except (OSError, ValueError, KeyError, TypeError):
@@ -71,14 +103,19 @@ def suggestions(run):
     if options:
         catalog['identity_options'] = options
         guide += '''• For editorial identification alone use {"kind":"identity","refs":["REF"],"after":1}. Replace REF with an exact key from identity_options; group up to 10 independent player or team refs. No metrics, season, affiliation or logo. A portrait when available (otherwise silhouette), or club monogram; never infer a relationship or current team from a picture. Use for explicit identity requests or to orient readers near a substantial profile or comparison, not as decoration for a simple fact. This is not a statistical player card.\n'''
+    if previous := lineups.prior_choices(run):
+        catalog['prior_proposal'] = dict(slots=previous,vs=run.context.prior_lineup.get('vs'))
+        guide += '''• To edit the selected prior_proposal, use the exact slot:N keys as players, in your NEW batting order. Preserve positions when relevant using {"player":"slot:2","position":"SS"}. These refer to the previous slots, not names or evidence of eligibility. Explain the changes by slot where names are unavailable. Never guess names or claim a recorded lineup.\n'''
     if run.published:
         catalog['published'] = {f'o{i}': row['scope'] for i, row in enumerate(run.published[:24])}
         guide += '• For published observations use kind players, mix (one breakdown) or trend with refs:["o0","o1"], no metrics.\n'
     if run.assessment and run.assessment.table_lines:
-        guide += MEASURES
+        guide += MEASURES + lineups.MEASURED
         catalog['compatible_selectors'] = selectors(run)
         if any(s['kind']=='chart' for s in catalog['compatible_selectors']):
-            guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset, scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Preserve the exact population, metric, filters and selected rows; name a subset as such.\n'''
+            guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset, scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Keep the exact metric and scope. If a ranking table includes extra groups to check a cutoff, select only the requested ranked groups using zero-based rows, preserving ties. Exclude reference rows from the graphic and name the subset.\n'''
+            if any(s.get('display')=='lines' and len(s['metrics'])>1 for s in catalog['compatible_selectors']):
+                guide += '• For several series in one plot, copy ONE chart with display:"lines" and all corresponding metric columns together. Two separate trends cannot deliver a shared plot.\n'
     if run.assessment and run.assessment.private_lines:
         guide += ' Board labels are unavailable for this turn due to source rights. Do not select boards.\n'
     return guide, catalog
@@ -116,10 +153,13 @@ class Legend(Strict):
 
 
 class Mark(Strict):
-    type: Literal['marker', 'runner', 'point', 'label', 'line', 'arrow', 'area', 'route']
+    type: Literal['marker', 'runner', 'point', 'label', 'line', 'arrow', 'area', 'route', 'relay', 'cutoff']
+    via: str | None = Field(default=None,max_length=3)
+    fraction: float | None = Field(default=None,gt=0,lt=1)
     action: Literal['throw', 'move'] | None = None
     ink: Ink = 'navy'
     at: Point | None = None
+    depth: float | None = Field(default=None,ge=.25,le=1.5)
     points: list[Point] | None = Field(default=None, min_length=2, max_length=16)
     label: str = Field(default='', max_length=24)
     dashed: bool = False
@@ -129,6 +169,7 @@ BASES = ('H','1B','2B','3B')
 RUNNERS = {'H':'BR', '1B':'R1', '2B':'R2', '3B':'R3'}
 FIELDERS = ('P','C','F3','F4','F5','SS','LF','CF','RF')
 DEFENDERS = {f'F{i}':role for i,role in enumerate(FIELDERS,1)} | {role:role for role in FIELDERS}
+BADGES = DEFENDERS | {str(i):role for i,role in enumerate(FIELDERS,1)} | {'1B':'F3','2B':'F4','3B':'F5'}
 
 
 class Board(Placement):
@@ -138,6 +179,8 @@ class Board(Placement):
     view: Literal['field', 'zone']
     focus: Literal['auto', 'full', 'infield', 'action'] = 'auto'
     occupied: list[Literal['1B','2B','3B']] | None = Field(default=None, max_length=3)
+    phase: Literal['alignment','play'] | None = None
+    outs: int | None = Field(default=None,ge=0,le=2)
     park: str | None = None
     marks: list[Mark] = Field(min_length=1, max_length=32)
     text: str = Field(default='', max_length=180)
@@ -231,20 +274,96 @@ class Chart(Selection):
     metrics: list[Column] = Field(min_length=1,max_length=6)
 
 
-SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations | Identity | Chart, Field(discriminator='kind')])
+SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations | Identity | Chart | lineups.Lineup | lineups.Team, Field(discriminator='kind')])
+
+
+def _actions(view, point, moved):
+    """Expand only explicit aligned plays, at their position in the action sequence."""
+    for mark in view.marks:
+        if mark.type not in ('relay','cutoff'):
+            require(mark.via is None and mark.fraction is None, 'via and fraction require a relay or cutoff')
+            yield mark
+            continue
+        require(view.view=='field' and mark.points and len(mark.points)==2 and not mark.dashed
+                and mark.action is None and mark.at is None, 'aligned play needs two field anchors')
+        source, target = mark.points
+        require(isinstance(source,str) and source in DEFENDERS and target in BASES
+                and mark.via in DEFENDERS and DEFENDERS[source]!=DEFENDERS[mark.via],
+                'use distinct thrower and pivot defenders and a target base')
+        via = DEFENDERS[mark.via]
+        require(via not in moved, 'remove separate pivot move or use explicit throw legs')
+        origin, end = point(source,True), point(target)
+        require(origin!=end, 'throw must start away from target')
+        fraction = .5 if mark.fraction is None else mark.fraction
+        pivot = [a + fraction*(b-a) for a,b in zip(origin,end)]
+        require(pivot!=origin and pivot!=end, 'pivot must lie between thrower and target')
+        if point(via)!=pivot:
+            yield Mark(type='arrow',action='move',points=[via,pivot])
+        ink = mark.ink if 'ink' in mark.model_fields_set else 'brick'
+        if mark.type=='relay':
+            yield Mark(type='arrow',action='throw',points=[source,via],ink=ink,
+                       label=mark.label or f'{source} → {via} → {target}')
+            yield Mark(type='arrow',action='throw',points=[via,target],ink=ink)
+        else:
+            # The cutoff fielder lines up but makes no second throw.
+            yield Mark(type='arrow',action='throw',points=[source,target],ink=ink,
+                       label=mark.label or f'{source} → {target} past {via}')
+
+
+def _board_legend(marks, editorial, annotations):
+    """Color keys describe compiled actions. Arrow captions stay with their actual ink."""
+    names={'run':'Runner', 'move':'Fielder movement', 'throw':'Throw'}
+    actions={}
+    for mark in marks:
+        if action:=mark.get('action'):
+            labels=actions.setdefault(mark['ink'],[])
+            if names[action] not in labels:
+                labels.append(names[action])
+    if actions:
+        # Free color descriptions cannot be safely bound to a route, a pivot
+        # or a throw. Build those keys after defaults and relay expansion.
+        keys=[dict(ink=ink,label=' / '.join(labels)) for ink,labels in actions.items()]
+        remaining=[key for key in keys if key not in annotations]
+        return remaining[:max(0,10-len(annotations))]+annotations
+    return editorial+[item for item in annotations if item not in editorial]
 
 
 def drawing(view, question):
     spec = {'kind': view.kind}
     if isinstance(view, Board):
-        spec.update(**view.model_dump(exclude_none=True, exclude={'after', 'park', 'kind'}))
+        spec.update(**view.model_dump(exclude_none=True, exclude={'after', 'park', 'kind', 'marks'}))
         field = json.loads((ASSETS / 'templates.json').read_bytes())['field']
         diamond = view.view == 'field'
-        require(diamond or view.focus == 'auto' and view.occupied is None, 'field settings on a zone')
+        require(diamond or view.focus == 'auto' and view.occupied is None and view.phase is None
+                and view.outs is None, 'field settings on a zone')
         anchors = dict(field['bases']) if diamond else {}
         if diamond:
             for number, role in enumerate(FIELDERS, 1):
                 anchors[role] = field['positions'][f'{number-2}B' if 3 <= number <= 5 else role]
+        # An explicit marker is a starting position, even if it follows a
+        # throw in the JSON. Resolve these before walking chronological play.
+        positioned={}
+        for m in view.marks:
+            if not diamond or m.type!='marker':
+                require(m.depth is None,'depth requires a fielder marker')
+                continue
+            named=DEFENDERS.get(m.at) if isinstance(m.at,str) else None
+            role=named or BADGES.get(m.label.upper())
+            if m.depth is not None:
+                require(named and named not in ('P','C'), 'depth requires a named infielder or outfielder')
+            if not role:
+                continue
+            at=anchors.get(named or m.at) if isinstance(m.at,str) else m.at
+            require(at is not None,'fielder start missing')
+            if m.depth is not None:
+                at=[round(v*m.depth,3) for v in at]
+            if view.phase!='play' and role!='C':
+                require(at[1]>=abs(at[0]), 'initial defender outside fair territory')
+            require(role not in positioned or positioned[role]==at,'conflicting fielder starts')
+            positioned[role]=at
+        if positioned and not view.phase:
+            spec['phase']='alignment'
+        anchors.update(positioned)
         moved = {}
         def point(p, action=False):
             if not isinstance(p, str):
@@ -259,7 +378,11 @@ def drawing(view, question):
         starts = {}
         runners = []
         fielders = {}
-        for m, mark in zip(view.marks, spec['marks'], strict=True):
+        annotations = []
+        spec['marks'] = []
+        for m in _actions(view,point,moved):
+            mark = m.model_dump(exclude_none=True, exclude={'depth'})
+            spec['marks'].append(mark)
             single = m.type in ('marker', 'runner', 'point', 'label')
             require(not m.action or diamond and m.type == 'arrow', 'movement or throw needs a field arrow')
             require(single == bool(m.at) and single != bool(m.points))
@@ -297,8 +420,8 @@ def drawing(view, question):
                 require(m.label)
             elif m.label and not single:
                 item = {'ink':mark['ink'], 'label':m.label}
-                if item not in spec['legend']:
-                    spec['legend'].append(item)
+                if item not in annotations:
+                    annotations.append(item)
                 del mark['label']
             elif len(m.label) > 3:
                 mark['type'] = 'label'
@@ -316,6 +439,7 @@ def drawing(view, question):
             for x, y in mark.get('points') or [mark['at']]:
                 require((-310 <= x <= 310 and -75 <= y <= 460) if view.view == 'field'
                         else (-.48 <= x <= 1.48 and -.33 <= y <= 1.18), 'point outside drawing bounds')
+        spec['legend']=_board_legend(spec['marks'],spec['legend'],annotations)
         require(len(spec['legend']) <= 10, 'too many legend entries')
         if diamond:
             # Reserved runner IDs are not defenders. A lead with an explicit
@@ -708,8 +832,20 @@ def player_aliases(pid):
 
 def bound_scope(run, spec, ref, record):
     """Resolve a compiled record's scope without interpreting a caption or exposing more data."""
-    if spec['kind'] == 'identity':
-        return {'subjects':identity.labels(ref, record)}
+    if spec['kind'] in ('identity','team'):
+        return {**record.get('measurement',{}).get('scope',{}),
+                'subjects':identity.labels(ref, record), 'year':record.get('year')}
+    if spec['kind'] == 'lineup':
+        labels = identity.labels(ref,record)
+        if club := spec.get('team'):
+            labels += identity.labels('team:'+club['team'],club)
+        measurement=record.get('measurement',{})
+        scope=dict(measurement.get('scope',{}), subjects=labels,role='batter',mode=spec['mode'],
+                   year=measurement.get('year',spec.get('year')))
+        # A proposed opponent is an editorial scenario. It never provides
+        # or overrides a measured handedness split.
+        scope['vs']=spec.get('vs')
+        return scope
     if spec['kind'] in ('park', 'board'):
         scope = {'year':spec.get('season')}
         if 'venue' in spec:
@@ -767,7 +903,8 @@ def selectors(run):
     def offer(**selector):
         try:
             view = SPEC.validate_python(selector)
-            bind = statistical.chart if isinstance(view, Chart) else locations if isinstance(view, Locations) else cards
+            bind = {Chart:statistical.chart, Locations:locations, lineups.Team:lineups.team,
+                    lineups.Lineup:lineups.batting_order}.get(type(view),cards)
             spec, records = bind(view, run)
             batch = pages(spec, records, None)
             require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch))
@@ -786,6 +923,11 @@ def selectors(run):
             offer(ref=ref, kind='locations')
             continue
         tables[ref] = t
+        try:
+            for option in lineups.proposals(ref,t,requested(run)):
+                offer(**option)
+        except (KeyError,TypeError,ValueError,IndexError,OSError):
+            pass  # Do not lose other offers for an unsupported team or game.
         if counts := version.get('pitch_counts'):
             offer(ref=ref, kind='mix', count=counts[0])
         if version.get('population_metrics'):
@@ -843,6 +985,8 @@ def selectors(run):
             trend={k:v for k,v in option.items() if k!='display'} | {'kind':'trend'}
             if trend in result:continue
         offer(**option)
+    if requested(run).get('trend')==1:
+        result.sort(key=lambda s:not (s.get('display')=='lines' and len(s['metrics'])>1))
     return result
 
 
@@ -873,7 +1017,7 @@ def pages(spec, records, after):
 
 def selection(raw):
     # Never echo unknown keys, free text, metric aliases or model-provided values.
-    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations','chart'):
+    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations','chart','team','lineup'):
         return 'unknown'
     kind = raw['kind']
     if kind == 'board' and raw.get('view') in ('field','zone','infield','action','full'):
@@ -904,7 +1048,7 @@ def rejection(exc):
             return 'unexpected property'
         if error['type'] in ('union_tag_invalid','union_tag_not_found'):
             return 'unknown or missing component kind'
-        fields = set(Board.model_fields) | set(Cards.model_fields) | set(Locations.model_fields) | set(Mark.model_fields)
+        fields = set(Board.model_fields) | set(Cards.model_fields) | set(Locations.model_fields) | set(Mark.model_fields) | set(lineups.Team.model_fields) | set(lineups.Lineup.model_fields) | set(lineups.Pick.model_fields)
         field = next((s for s in reversed(error['loc']) if s in fields), 'specification')
         if field in ('points','at'):
             return 'invalid coordinates or unknown anchor'
@@ -936,6 +1080,15 @@ def normalize(raw):
         item['refs']=[item['refs']]
     if item.get('kind')=='identity' and 'refs' not in item and isinstance(item.get('ref'),str):
         item['refs']=[item.pop('ref')]
+    if item.get('kind')=='team' and isinstance(item.get('team'),str):
+        match=re.fullmatch(r'(?:team:)?([A-Z]{2,3})@([0-9]{4})',item['team'])
+        if match and 'year' not in item:
+            item['team'],item['year']=match[1],int(match[2])
+    if item.get('kind')=='lineup' and 'players' in item and 'order' not in item:
+        item['order']=item.pop('players')
+    if item.get('kind') in ('lineup','team'):
+        for layout in ('compact','width','height','size','align','spacing','padding','margin'):
+            item.pop(layout,None)
     if item.get('kind') in ('field','zone') and 'view' not in item:
         item.update(view=item['kind'],kind='board')
     if item.get('kind')=='board':
@@ -944,7 +1097,7 @@ def normalize(raw):
         if isinstance(item.get('marks'),list):
             marks=[]
             for mark in item['marks']:
-                if isinstance(mark,dict) and mark.get('type') in ('move','throw','arrow','line','route'):
+                if isinstance(mark,dict) and mark.get('type') in ('move','throw','arrow','line','route','relay','cutoff'):
                     if 'from' in mark and 'to' in mark and 'points' not in mark:
                         mark=mark.copy()
                         mark['points']=[mark.pop('from'),mark.pop('to')]
@@ -965,11 +1118,13 @@ def line_alternative(item):
     """An equivalent line renderer, never a new selection or metric scale."""
     if item.get('kind')!='trend' or any(k in item for k in ('role','rank','count','display')):return None
     metrics=item.get('metrics')
-    if not isinstance(metrics,list) or len(metrics)!=1:return None
-    metric=metrics[0]
-    if isinstance(metric,dict) and set(metric)=={'column'}:metric=metric['column']
-    if not isinstance(metric,str):return None
-    return dict(item,kind='chart',display='lines',metrics=[metric])
+    if not isinstance(metrics,list) or not metrics:return None
+    columns=[]
+    for metric in metrics:
+        if isinstance(metric,dict) and set(metric)=={'column'}:metric=metric['column']
+        if not isinstance(metric,str):return None
+        columns.append(metric)
+    return dict(item,kind='chart',display='lines',metrics=columns)
 
 
 def same_component(old, new):
@@ -984,7 +1139,7 @@ def same_component(old, new):
         # A cosmetic repair cannot rewrite any labels, geometry, chronology,
         # line styles, or the legend tying colors to a particular action.
         if old.get('mode','illustrative')!=new.get('mode','illustrative'):return False
-        keys=('view','park','occupied','title','text','legend')
+        keys=('view','park','occupied','phase','outs','title','text','legend')
         if any(old.get(k)!=new.get(k) for k in keys):return False
         def scene(board):
             marks=board.get('marks')
@@ -1035,6 +1190,11 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
             if normalized!=raw:run.event('visual_normalized',selection=selection(normalized))
             raw=normalized
             view = SPEC.validate_python(raw)
+            if isinstance(view,Cards) and view.kind=='trend' and len(view.metrics)>1 and (lines:=line_alternative(raw)):
+                # A single plural trend selection requests exactly one plot.
+                # Keep its metrics and rows. Chart validates actual comparability.
+                view=Chart.model_validate(lines)
+                run.event('visual_normalized',selection=selection(lines))
             if isinstance(view, (Board, Park)):
                 # Check decoded strings (including unicode escapes), not the JSON spelling.
                 if isinstance(view, Board):
@@ -1044,6 +1204,10 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
                     labels = [view.title, view.text, *(m.label for m in view.marks), *(l.label for l in view.legend)]
                     require(publishable(run, ' '.join(labels)), 'copy protection')
                 spec, records = drawing(view, question)
+            elif isinstance(view, lineups.Team):
+                spec, records = lineups.team(view, run)
+            elif isinstance(view, lineups.Lineup):
+                spec, records = lineups.batting_order(view, run)
             elif isinstance(view, Identity):
                 spec, records = identities(view, run)
             elif isinstance(view, Locations):

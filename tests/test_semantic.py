@@ -20,6 +20,8 @@ def test_focused_input_and_explicit_constraints_outrank_suggestions(desk):
     run=product.Limits().run();q='Compare pitch speeds in 2021. You choose the groups.'
     old={'question':'Earlier question','observations':[], 'preferences':['Short labels'],
          'conversation_context':{'question':'Earlier question','previous_discovery':{'query':'web secret'}},
+         'native_tables':{'t2':{'source':'parquet','years':[2021],'inputs':[],
+                     'version':{'subjects':[{'name':'Jane Able','mlbam':123456}]}}},
          'analytical_focus':{'request':'old','tables':[{'ref':'t2','rows':[['private preview']],
                      'version':{'subjects':[{'name':'Jane Able','mlbam':123456}]}}]}}
     calls=[]

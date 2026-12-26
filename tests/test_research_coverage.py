@@ -59,6 +59,11 @@ def test_one_search_reaches_composer_and_copied_draft_is_rewritten(tools,monkeyp
             content=obj['messages'][-1]['content']
             data=json.loads(content[0]['text'] if isinstance(content,list) else content)
             assert data['evidence_lines'][0]['facts_only_do_not_quote']==BODY
+            descriptor=data['evidence_lines'][0]['evidence']
+            assert descriptor['publisher_host']=='beat.example' and descriptor['document']==1
+            assert 'Club report' not in str(descriptor)
+            if decision==prose:
+                assert data['rejected_wording'] and len(str(data['rejected_wording']))<150
             assert obj['stream']
             return streamed(decision[:23],decision[23:])
         return reply({'choices':[{'finish_reason':'stop','message':{'content':json.dumps(decision)}}],

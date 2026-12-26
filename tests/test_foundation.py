@@ -257,8 +257,15 @@ def test_log_identity_projection_and_controls(staged,tmp_path,monkeypatch):
     assert v['rows']==[[1,3]] and w.run.tables['t0']['version']['retrosheet']
     assert retrosheet.CREDIT in answer.finish(w.run,'A result','assessed','composer')
     assert query(w,'select player_id from logs')['local_only']
+    original=lab.Action(tool='execute_sql',years=[2021],source='parquet',
+        sql='select gid,retro_id,COUNT(*) as n from logs group by gid,retro_id')
+    assert lab.dispatch(original,w,{})['rows']==[['HOM202104020','aaa',1]]
+    typo=original.model_copy(update={'sql':"select team,COUNT(*) as n from logs where team='NYA' group by team"})
+    assert lab.dispatch(typo,w,{})['retro_team_to_team']['NYA']=='NYY'
+    assert lab.schema_views(w)['parquet']['logs_retro_team_to_team']['ARI']=='AZ'
     w.run.context.publisher_scope=('example.org',)
     assert 'logs' not in lab.schema_views(w)['parquet']['relations']
+    assert 'logs_retro_team_to_team' not in lab.schema_views(w)['parquet']
     status=serving.describe(w.run)
     assert 'logs' not in status['relations'] and 'retrosheet_dates' not in status
     with pytest.raises(sql_tools.ToolError):query(w,stmt)

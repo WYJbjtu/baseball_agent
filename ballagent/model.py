@@ -142,9 +142,20 @@ async def complete(role, instructions, data, schema, run: Run):
     else:contract,fields=role_contract(schema,product is not None)
     prose=bool(config and role=='composer' and schema.__name__=='Article')
     if not prose and not native:
+        if product and schema.__name__=='TableReview':
+            spec=json.loads(contract)
+            if not data.get('passages'):
+                for k in ('referent','disputed'):spec['properties'].pop(k,None)
+                spec.get('$defs',{}).pop('CitedSubject',None)
+            if data.get('inspection_complete') or data.get('format_errors'):
+                spec['properties'].pop('inspect',None)
+                instructions+=' The inspection opportunity is closed. Return findings now.'
+            contract=json.dumps(spec,separators=(',',':'))
         if product:
             instructions+=' Omit unused optional fields. Use only the property names and enum spellings below. No prose, comments or code fences outside the JSON object.'
             if schema.__name__=='Action':
+                if data.get('format_errors'):
+                    instructions+=' For multiline SQL or Python the sql or code value may also be a JSON array of up to 512 source lines, joined with newline. Keep each line a JSON string. Prefer one simple operation.'
                 instructions+=' Example shape: {"tool":"execute_sql","source":"artifacts","input_artifacts":["t0"],"sql":"SELECT COUNT(*) AS n FROM t0"}. Put Python inside one JSON code string, escaping newlines and double quotes.'
         instructions += '\nReturn one JSON object matching this schema exactly:\n' + contract
     content,images=user_content(run,role,data,config.images if config else 0)
