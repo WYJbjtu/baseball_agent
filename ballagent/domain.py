@@ -140,15 +140,34 @@ class Ranking(Strict):
 TemporalBasis = Literal['historical','timeless','current_state','current_utc_year','previous_year','latest_archive','latest_entity_season','unresolved']
 
 
+Deliverable = Literal['batting_order','recorded_order','defense','rotation','bullpen',
+                      'roster','recommendation','comparison','play_analysis']
+
+
 class Understanding(Strict):
     """A reading of the request, not facts, obligations or a research strategy."""
     intent: str = Field(min_length=1,max_length=1200)
     outcome: str = Field(min_length=1,max_length=600)
     depth: str = Field(min_length=1,max_length=320)
+    # Optional editorial scope. Neither the categories nor the research
+    # dependencies can create a ledger entry or authorize a source.
+    deliverables: list[Deliverable] | None = Field(default=None,max_length=8)
+    support: str | None = Field(default=None,max_length=480)
+    fielding: Literal['specified','alignment','experience'] | None = None
+    change_hitters: bool | None = None
     # Advisory comparison axes, not extra requirements, tool choices or findings.
     objectives: list[Annotated[str, Field(min_length=1,max_length=200)]] | None = Field(default=None,max_length=8)
     delegated: str | None = Field(default=None,max_length=480)
     assumptions: str | None = Field(default=None,max_length=480)
+
+    @field_validator('deliverables',mode='before')
+    @classmethod
+    def known_deliverables(cls,items):
+        # A stray advisory tag should not discard a valid reading, literal
+        # evidence anchors, time basis and conversation constraints with it.
+        if isinstance(items,list) and len(items)<=8 and all(type(s) is str for s in items):
+            return [s for s in items if s in get_args(Deliverable)] or None
+        return items
 
 
 class Need(Strict):

@@ -596,3 +596,149 @@ def test_recorded_preview_uses_only_admitted_slots_and_positive_dh_flag():
     tab['rows'][0][3]=1
     lineups.annotate_starts(run,choices,[preview])
     assert 'recorded_starts' not in preview
+
+
+def test_ordered_positions_and_measured_choices_across_tables():
+    from test_player_profiles import pair
+    source=season_credits().memory['native_tables']['t0']
+    other=season_credits().memory['native_tables']['t0']
+    other['years']=[2023]
+    for row in other['rows']:
+        row[2]+=100
+    run=pair(source,other)
+    positions=['CF','SS','3B','RF','DH','C','LF','1B','2B']
+    sel=dict(kind='lineup',mode='proposed',ref='t0',rows=list(reversed(range(9))),positions=positions)
+    item,=views(run,sel)
+    row=item['records']['player:999108']
+    assert (row['slot'],row['position'],row['measurement']['team'])==(1,'CF','MIN')
+    assert [m['column'] for m in row['measurement']['metrics'].values()]==['trips','h']
+    assert not views(run,sel|dict(positions=['CF']*9),sel|dict(mode='recorded'))
+    picks=[dict(ref='t'+str(i%2),row=i,position=pos) for i,pos in enumerate(positions)]
+    mixed=dict(kind='lineup',mode='proposed',order=picks,metrics=['trips'])
+    item,=views(run,mixed)
+    assert item['spec']['team'] is None and item['spec']['year'] is None
+    first,second,*_=item['records'].values()
+    assert first['measurement']['year']==2024 and second['measurement']['year']==2023
+    assert first['measurement']['source'].startswith('[1]') and second['measurement']['source'].startswith('[2]')
+    assert second['position']=='SS' and second['measurement']['metrics']['m0']['value']==39
+    assert not views(run,mixed|dict(year=2024),mixed|dict(ref='t0'),mixed|dict(order=picks[:-1]+[picks[0]]))
+    other['local_only']=True
+    assert not views(run,mixed)
+
+
+def test_position_join_can_display_only_the_direct_prejoin_batting_totals():
+    stmt="""WITH offense AS (
+          SELECT player_id,SUM(hits) AS h,SUM(at_bats) AS ab
+          FROM player_seasons WHERE role='batter' AND game_type='R' GROUP BY 1),
+        eligibility AS (
+          SELECT fielder_6 AS player_id,'SS' AS spot,COUNT(DISTINCT game_pk) AS games FROM pitches GROUP BY 1
+          UNION ALL SELECT fielder_5,'3B',COUNT(DISTINCT game_pk) FROM pitches GROUP BY 1),
+        candidates AS (
+          SELECT a.player_id,a.spot,a.games,b.h,b.ab,b.h/NULLIF(b.ab,0) AS rate,
+                 ROW_NUMBER() OVER (PARTITION BY a.spot ORDER BY b.h DESC) AS priority
+          FROM eligibility a JOIN offense b ON a.player_id=b.player_id WHERE a.games>=30)
+        SELECT * FROM candidates WHERE priority<=7"""
+    def candidate(query):
+        tree=sql_tools.compile_query(query,'parquet',{'pitches','player_seasons'})[2]
+        v=sql_tools.display_bindings(tree)
+        return request(dict(version=v,source='parquet',years=[2021],
+            columns='player_id spot games h ab rate priority'.split(),
+            rows=[[800001+i,'SS' if i<5 else '3B',35,20-i,100,(20-i)/100,1+i%5] for i in range(9)]))
+    r=candidate(stmt)
+    selection=dict(kind='lineup',ref='t0',rows=list(range(9)),mode='proposed',metrics=['h','ab'])
+    item,=views(r,selection)
+    row=item['records']['player:800001']
+    assert [m['value'] for m in row['measurement']['metrics'].values()]==[20,100]
+    explicit=stmt.replace('SELECT * FROM candidates','SELECT player_id,spot,games,h,ab,rate,priority FROM candidates')
+    assert views(candidate(explicit),selection)==[item]
+    for changed in ('ab,h','h+2 AS h,ab','games AS h,ab'):
+        assert not views(candidate(explicit.replace('games,h,ab,','games,'+changed+',')),selection)
+    assert 'position' not in row
+    for name in ('games','rate','priority'):
+        assert not views(r,selection|dict(metrics=[name]))
+    for bad in [stmt.replace('a.player_id=b.player_id','a.games=b.h'),
+                stmt.replace('b.h,b.ab','(b.h+0) AS h,b.ab'),stmt.replace("'batter'","'pitcher'"),
+                stmt.replace('fielder_5','fielder_5 + 1')]:
+        assert not views(candidate(bad),selection)
+
+
+def test_game_selection_join_proves_only_native_start_identity():
+    statement="""WITH chosen AS (
+        SELECT gid,team,game_date,game_number,MAX(runs) AS score FROM logs
+        WHERE team='NYM' AND game_type='D'
+        GROUP BY gid,team,game_date,game_number ORDER BY game_date LIMIT 1)
+      SELECT g.gid,g.team,g.game_date,g.game_number,l.player_id,l.lineup_slot,g.score,COUNT(*) AS n
+      FROM chosen g JOIN logs l ON g.gid=l.gid AND g.team=l.team AND l.lineup_order=1 AND l.game_type='D'
+      GROUP BY g.gid,g.team,g.game_date,g.game_number,l.player_id,l.lineup_slot,g.score"""
+    rows=[['test_game','NYM','2024-10-10',0,880000+i,i,5,1] for i in range(9,0,-1)]
+    r=measured(statement,'gid team game_date game_number player_id lineup_slot score n',rows)
+    spec=dict(kind='lineup',mode='recorded',ref='t0')
+    assert presentation.selectors(r)==[spec]
+    item,=views(r,spec)
+    assert item['spec']['refs']==[f'player:{880000+i}' for i in range(1,10)]
+    assert item['spec']['game']['game_type']=='D'
+    assert not views(r,spec|dict(metrics=['score']),spec|dict(metrics=['n']),spec|dict(mode='proposed',rows=list(range(9))))
+    rows[0][0]='different_game'
+    assert not views(r,spec)
+    for old,new in [
+            ('AND g.team=l.team',''),('g.gid=l.gid','g.game_date=l.game_date'),
+            ('JOIN logs','LEFT JOIN logs'),('l.lineup_order=1','l.lineup_order=2'),
+            ('l.lineup_order=1','(l.lineup_order=1 OR l.lineup_order=2)'),
+            ('l.player_id,l.lineup_slot,g.score,COUNT','l.player_id + 0 AS player_id,l.lineup_slot,g.score,COUNT'),
+            ('SELECT gid,team','SELECT gid,MAX(team) AS team'),('SELECT gid,team',"SELECT 'fake' AS gid,team")]:
+        tree=sql_tools.compile_query(statement.replace(old,new),'parquet',{'logs'})[2]
+        assert 'recorded_order' not in sql_tools.display_bindings(tree)
+
+
+def test_start_keys_survive_scalar_date_filter_without_granting_metrics():
+    query="""SELECT game_date,team,game_number,lineup_slot,player_id,COUNT(*) AS n
+      FROM logs WHERE team='NYM' AND lineup_order=1 AND
+      game_date=(SELECT MIN(game_date) FROM logs WHERE game_type='R')
+      GROUP BY 1,2,3,4,5"""
+    rows=[['2024-03-28','NYM',0,i,880000+i,1] for i in range(1,10)]
+    r=measured(query,'game_date team game_number lineup_slot player_id n',rows)
+    spec=dict(kind='lineup',mode='recorded',ref='t0')
+    assert presentation.selectors(r)==[spec]
+    item,=views(r,spec)
+    assert 'game_type' not in item['spec']['game']
+    assert not views(r,spec|dict(metrics=['n']))
+    rows[0][2]=1
+    assert not views(r,spec)
+    for old,new in [('AND\n      game_date','OR\n      game_date'),('lineup_order=1','lineup_order=2'),
+                    ('lineup_slot,','lineup_slot+1 AS lineup_slot,'),
+                    ('player_id,','player_id+1 AS player_id,')]:
+        tree=sql_tools.compile_query(query.replace(old,new),'parquet',{'logs'})[2]
+        binding=sql_tools.display_bindings(tree)
+        assert not {'statistical','recorded_order'} & binding.keys()
+
+
+def test_distinct_game_with_matching_club_and_separate_score_side():
+    query="""WITH day AS (
+        SELECT DISTINCT gid,game_date FROM logs WHERE team='MIN' AND opponent='DET'),
+      totals AS (
+        SELECT x.gid,x.team,MAX(x.runs) AS score FROM logs x JOIN day d ON d.gid=x.gid
+        GROUP BY x.gid,x.team),
+      result AS (
+        SELECT gid,MAX(score) AS high FROM totals GROUP BY gid)
+      SELECT g.gid,g.game_date,l.lineup_slot,l.player_id,s.high,COUNT(*) AS n
+      FROM day g JOIN logs l ON l.gid=g.gid AND l.team='MIN' AND l.opponent='DET' AND l.lineup_order=1
+      LEFT JOIN result s ON s.gid=g.gid GROUP BY 1,2,3,4,5"""
+    rows=[['game','2024-08-10',i,830000+i,5,1] for i in range(1,10)]
+    run=measured(query,'gid game_date lineup_slot player_id high n',rows)
+    spec=dict(kind='lineup',mode='recorded',ref='t0')
+    assert presentation.selectors(run)==[spec]
+    item,=views(run,spec)
+    assert item['spec']['team']['team']=='MIN' and item['spec']['game']==dict(gid='game',game_date='2024-08-10')
+    assert not views(run,spec|dict(metrics=['high']),spec|dict(metrics=['n']))
+    for old,new in [
+            ("team='MIN' AND opponent","team='DET' AND opponent"),
+            ("team='MIN' AND opponent","(team='MIN' OR team='DET') AND opponent"),
+            ("l.team='MIN' AND ",""),("l.opponent='DET'","l.opponent='CLE'"),
+            ('DISTINCT gid','DISTINCT game_pk AS gid'),('l.gid=g.gid','l.game_date=g.game_date'),
+            ('l.player_id,s.high','l.player_id+0 AS player_id,s.high'),
+            ('l.lineup_slot','l.lineup_slot AS slot'),('s.high,COUNT','s.high AS team,COUNT'),
+            ('SELECT gid,MAX','SELECT MAX(gid) AS gid,MAX'),('LEFT JOIN','JOIN'),
+            ('result s ON s.gid','result L ON L.gid'),('s.gid=g.gid','s.gid=g.game_date'),
+            ('d.gid=x.gid','d.gid=x.team'),('GROUP BY 1,2,3','GROUP BY 1,2,l.lineup_slot+0')]:
+        tree=sql_tools.compile_query(query.replace(old,new),'parquet',{'logs'})[2]
+        assert not {'statistical','recorded_order'} & sql_tools.display_bindings(tree).keys()

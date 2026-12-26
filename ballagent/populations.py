@@ -1,0 +1,170 @@
+"""Review cues over already eligible SQL results. No new query or inferred user intent."""
+from .foundation_catalog import FIELDERS
+
+
+def fields(node):
+    from sqlglot import exp
+    return {c.name.casefold() for c in node.find_all(exp.Column)} if node is not None else set()
+
+
+def positive_weight_base(predicate):
+    """A recognized restriction on the rows, not a nonzero group total."""
+    from sqlglot import exp
+    if predicate is None:return False
+    node=predicate.this if isinstance(predicate,exp.Where) else predicate
+    node=node.unnest()
+    if isinstance(node,exp.And):return any(positive_weight_base(term) for term in node.flatten())
+    if not isinstance(node,(exp.GT,exp.GTE,exp.EQ)):return False
+    if not isinstance(node.this,exp.Column) or node.this.name.casefold()!='woba_denom':return False
+    bound=node.expression
+    return (isinstance(bound,exp.Literal) and not bound.is_string
+            and (float(bound.this)>0 or isinstance(node,exp.GT) and float(bound.this)==0))
+
+
+def batting_checks(tree):
+    from sqlglot import exp
+    for agg in tree.find_all(exp.Sum,exp.Avg):
+        if 'woba_value' not in fields(agg.this):continue
+        parent=agg.find_ancestor(exp.Select)
+        if parent and positive_weight_base(parent.args.get('where')):continue
+        if isinstance(agg.parent,exp.Filter) and positive_weight_base(agg.parent.expression):continue
+        case=agg.this
+        if (isinstance(case,exp.Case) and not case.this and 'woba_value' not in fields(case.args.get('default'))
+                and all(positive_weight_base(arm.this) for arm in case.args['ifs']
+                        if 'woba_value' in fields(arm.args['true']))):continue
+        yield ('Source weights can be positive even when woba_denom is zero or NULL. COALESCE and a '
+               'positive group denominator do not fix this. For a weighted rate restrict BOTH sums '
+               'with FILTER (WHERE woba_denom>0) before ranking. Keep other PA stats separate.')
+        break
+    used=fields(tree)
+    if 'iso_value' in used and tree.find(exp.Div) and 'at_bats' not in used:
+        yield ('Check the ISO denominator. Strikeouts count as AB. Subtracting walks, HBP and strikeouts from PA '
+               'does not give AB. Use completed plate_appearances, SUM(iso_value)/NULLIF(SUM(at_bats),0) '
+               'or verify extra bases and scoring exclusions independently.')
+
+
+def role_checks(tree):
+    """A recruitment criterion, a split and an aggregate population are different."""
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+    from .sql_lineage import BATTER_CREDITS
+    roles={'pitcher_order','is_starter'}
+    pitching={'strikeouts','outs','earned_runs','batters_faced'}
+    for scope in traverse_scope(tree):
+        select=scope.expression
+        if not isinstance(select,exp.Select):continue
+        sources={obj.name for _,obj in scope.selected_sources.values() if isinstance(obj,exp.Table)}
+        if 'logs' not in sources:continue
+        # scope.columns omits unqualified HAVING fields (possible aliases).
+        used={c.name.casefold() for c in scope.walk() if isinstance(c,exp.Column)}
+        if not used & roles:continue
+        if used & BATTER_CREDITS and fields(select.args.get('where')) & roles:
+            yield ('Pitching order filters remove batting credits on days when a hitter also pitched. '
+                   'For total batting lines use all participants and qualify by positive batting workload. '
+                   'Retain the pitching filter only for a specifically requested split.')
+        if 'is_starter' in used and 'pitcher_order' not in used:
+            where=select.args.get('where')
+            if where and any('is_starter' in fields(test) and (isinstance(test,exp.Not) or
+                             (flag:=test.find(exp.Boolean)) is not None and not flag.this)
+                             for test in where.find_all(exp.Not,exp.EQ,exp.Is)):
+                yield 'is_starter=false also selects non-pitchers. Use pitcher_order>1 for relief appearances and their workloads.'
+        if sources & {'pitches','plate_appearances','appearances'} and 'game_pk' not in used:
+            yield 'No game_pk in this role join. A player ID alone cannot match outings. Check game, player and club together before aggregating.'
+        if 'player_seasons' in sources and used & pitching:
+            yield 'Season totals cannot be partitioned by joining them to pitching appearances. Compute starts and relief from their own outings.'
+        # Requiring a non-null order merely excludes non-pitchers. It still
+        # pools starts with relief if the split is only a HAVING condition.
+        where=select.args.get('where')
+        if where and any(c.name.casefold() in roles and not isinstance(c.parent,exp.Is)
+                         for c in where.find_all(exp.Column)):continue
+        if fields(select.args.get('group')) & roles:continue
+        if not any(c.name.casefold() in roles and not c.find_ancestor(exp.Where)
+                   for c in scope.walk() if isinstance(c,exp.Column)):continue
+        # Resolve positional GROUP BY keys before warning about a lost split.
+        group=select.args.get('group')
+        if group and any(k.is_int and 1<=int(k.this)<=len(select.expressions)
+                         and fields(select.expressions[int(k.this)-1]) & roles for k in group.expressions):continue
+        if any(isinstance(node,exp.Sum) and fields(node) & pitching and not fields(node) & roles
+               and not isinstance(node.parent,exp.Filter) for node in scope.walk()):
+            yield ('Check mixed pitching roles. An unfiltered total can include BOTH starts and relief even when '
+                   'HAVING or another aggregate tests role. Split all role-specific credits and denominators by outing.')
+
+
+def expression_checks(tree):
+    from sqlglot import exp
+    from .sql_lineage import LOG_TOTALS
+    from .foundation_catalog import TOTALS
+    counts=set(LOG_TOTALS) | set(TOTALS.split()) | {'is_starter','completed','is_dh'}
+    for aggregate in tree.find_all(exp.Max,exp.Min):
+        if (isinstance(aggregate.this,exp.Column)
+                and aggregate.this.name.casefold() in ('player_id','batter','pitcher','retro_id')):
+            yield ('A minimum or maximum ID is not a verified identity for an aggregate. For player comparisons '
+                   'group on the unchanged player ID and project it directly, including through CTEs. '
+                   'In logs group on player_id and retro_id to retain unmapped players. A team extremum '
+                   'cannot establish affiliation. Keep club stints separate from whole-player totals.')
+            break
+    for counted in tree.find_all(exp.Count):
+        operand=counted.this
+        if isinstance(operand,exp.Column) and operand.name.casefold() in counts:
+            yield 'COUNT of a credit or flag counts non-NULL rows, including zeros. Check whether the intended total requires SUM or a conditional count.'
+            break
+        if isinstance(operand,(exp.Predicate,exp.And,exp.Or,exp.Not)) or (
+                isinstance(operand,exp.Case) and isinstance(operand.args.get('default'),exp.Literal)
+                and all(isinstance(arm.args['true'],exp.Literal) for arm in operand.args['ifs'])):
+            yield 'COUNT includes false and zero. For successes use COUNT(*) FILTER (WHERE condition) and keep the eligible population separately.'
+            break
+    for avg in tree.find_all(exp.Avg):
+        case=avg.this
+        if isinstance(case,exp.Case) and (case.args.get('default') is None or isinstance(case.args['default'],exp.Null)):
+            outcomes={arm.args['true'] for arm in case.args['ifs']}
+            if len(outcomes)==1 and isinstance(next(iter(outcomes)),exp.Literal):
+                yield 'AVG of a single literal with NULL otherwise skips all failures. Define eligible opportunities and include zeros for failures.'
+                break
+    for div in tree.find_all(exp.Div):
+        base=div.expression.unnest()
+        if isinstance(base,exp.Nullif):base=base.this.unnest()
+        if div.this.unnest()==base:
+            yield 'Identical numerator and denominator. Check the population and any shadowed aliases.'
+            break
+    yield from batting_checks(tree)
+    yield from role_checks(tree)
+
+
+def flat_rates(tree,out):
+    """Look at complete results, never an ordered top-page sample or guessed metric names."""
+    from sqlglot import exp
+    rows=out['rows']
+    if (len(rows)<3 or not isinstance(tree,exp.Select) or len(tree.expressions)!=len(out['columns'])
+            or any(e.is_star for e in tree.expressions)):return []
+    results=[]
+    for i,item in enumerate(tree.expressions):
+        if not item.find(exp.Div,exp.Avg):continue
+        values={row[i] for row in rows if row[i] is not None}
+        if len(values)<=1 and (not values or type(next(iter(values))) in (int,float)):
+            results.append(str(i+1))
+    return results
+
+
+def inspect(tree,out,version):
+    """Only defer Analytics' shortcut on an actionable concern. Preserve valid siblings."""
+    checks=list(dict.fromkeys(expression_checks(tree)))
+    if columns:=flat_rates(tree,out):
+        checks.append('No variation among defined values or no defined results in output column(s) '
+                      +', '.join(columns)+' (1-based). Check event counts, NULLs, numerator and denominator '
+                      'over the intended population before ranking. A tie or missing coverage can be real.')
+    if checks:
+        version['review_calculation']=True
+    used=fields(tree)
+    if 'woba_value' in used:
+        checks.append('If reporting a weighted rate, describe it as a source-weighted estimate and identify '
+                      'the eligible denominator. Do not call it official wOBA without checking event treatment and season weights.')
+    if used & FIELDERS.keys():
+        checks.append('Fielders identify pre-pitch defensive assignments. Distinct games can overlap across positions. '
+                      'Neither exposure nor batting performance establishes defensive quality.')
+    spans=version.get('source_spans_not_census',{}).get('statcast_R',{})
+    # A warning about a calendar boundary, never a certificate of completeness.
+    if early:=[end for _,end in spans.values() if end[5:]<'09-25']:
+        checks.append('Regular-season Statcast coverage ends early ('+', '.join(early)+'). '
+                      'Use actual observation dates and check common periods before comparing totals. Logs can have different coverage.')
+    if checks:
+        version['population_checks']=checks+version.get('population_checks',[])

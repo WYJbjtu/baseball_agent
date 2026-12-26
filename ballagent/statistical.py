@@ -16,7 +16,9 @@ def _scope(tab, values):
     binding=tab['version']['statistical']
     scope={**binding['scope'], **{field:values[k] for k,field in binding['groups'].items()}}
     # Do not make a filtered date, LIMIT, or a multi-year aggregate a dated point.
-    period=next((k for k in binding['groups'].values() if k in PERIODS),None)
+    period=next((k for k in PERIODS if k in scope),None)
+    if PERIODS<=scope.keys():
+        p.require(scope['season']==scope['game_year'],'inconsistent season dimensions')
     year=scope.get(period) if period else tab['years'][0] if len(tab['years'])==1 else None
     if period or year is not None:
         year=p.integer(year,1876)
@@ -60,6 +62,7 @@ def _value(metric, values):
             p.require((value is None if not b else value is not None and math.isclose(value,pair['multiplier']*a/b)),
                       'inconsistent ratio operands')
             item['counts']=dict(numerator=a,denominator=b,columns=[num,den])
+            if pair['multiplier']!=1:item['counts']['multiplier']=pair['multiplier']
     return item
 
 
@@ -137,6 +140,12 @@ def _comparable(metrics):
 
 def _native(tab, tables):
     inputs=tab.get('inputs',())
+    if tab['version'].get('statistical',{}).get('shortlist'):
+        digest=tab['version'].get('shortlist_digest')
+        if not digest or tab['source']!='parquet' or len(inputs)!=1:return False
+        parent=tables.get(inputs[0])
+        return (parent and not parent.get('inputs') and not parent.get('local_only')
+                and parent['source']=='parquet' and parent.get('digest')==digest)
     if tab['source'] in ('parquet','postgres'):return not inputs
     projection=tab['version'].get('projection_of')
     if tab['source']!='artifacts' or not projection or len(inputs)!=1:return False
@@ -145,6 +154,86 @@ def _native(tab, tables):
             parent['source'] in ('parquet','postgres') and parent['source']==projection['source'] and
             parent['years']==tab['years'] and parent['digest']==projection['digest'] and
             parent['version'].get('statistical'))
+
+
+def player_record(run,view,ref,index,tab,values,role,selected):
+    """Bind one checked group, independently of the legacy pitch-metric path.
+
+    Only direct, retained group keys or a verified selection on those
+    keys identify a role. A roster join, label, rank or position cannot.
+    """
+    from . import lineups, teams
+    b=tab['version']['statistical']
+    grain=b['grain']
+    known=b['metrics']
+    scope=_scope(tab,values)
+    tagged={k:scope[k] for k in ('pitcher','batter') if scope.get(k) is not None}
+    if grain in ('pitches','plate_appearances'):
+        if not role:
+            p.require(len(tagged)==1,'missing or ambiguous player role')
+            role=next(iter(tagged))
+        p.require(role in tagged,'player ID not bound to role')
+        pid=p.integer(tagged[role],1)
+        club=scope.get('pitching_team' if role=='pitcher' else 'batting_team')
+    else:
+        p.require(grain in ('player_seasons','appearances','logs'),'not a participant group')
+        pid=p.integer(scope['player_id'],1)
+        club=scope.get('team')
+    ranks=tab['version'].get('rank_columns',[])
+    rank=view.rank or (ranks[0] if len(ranks)==1 else None)
+    fields=[m for m in selected if m.column!=rank or m.unit or m.n]
+    if selected:
+        p.require(fields,'missing measured metric')
+        columns=[m.column for m in fields]
+    else:
+        sole={m.get('credit_role') for m in known.values()}-{None}
+        pick=role or (sole.pop() if len(sole)==1 else None)
+        columns=preferred(known, pick if grain=='logs' else None)[:6]
+    if grain=='logs':
+        roles={known[key].get('credit_role') for key in columns}
+        p.require(len(roles)==1 and None not in roles,'mixed or unknown credit roles')
+        actual=roles.pop()
+        # Zero credits are possible on the other side of a two-way line.
+        # A role needs a positive credit or native participation evidence.
+        p.require(actual=='pitcher' and scope.get('pitcher_order') is not None
+                  or actual=='batter' and scope.get('lineup_slot') in range(1,10)
+                  or any(m.get('credit_role')==actual and not m.get('counts') and
+                         values[k] is not None and p.integer(values[k])>0 for k,m in known.items()),
+                  'no credited participation')
+    elif not tagged:
+        actual=scope.get('role')
+    else:
+        actual=role
+    p.require(actual in ('pitcher','batter') and role in (None,actual),'missing or ambiguous player role')
+    p.require(columns,'missing measured metric')
+    scope,row,_=lineups._row(run,view,index,player_columns=columns,table_ref=ref)
+    year=row['year']
+    for m,metric in zip(fields,row['metrics'].values()):
+        p.require(not m.unit or m.unit==metric['unit'],'metric unit mismatch')
+        p.require(not m.n or m.n==metric.get('sampleColumn'),'metric sample mismatch')
+        if m.places is not None:metric['places']=m.places
+    period={'R':'Regular season','S':'Spring','F':'Wild Card','D':'Division Series',
+            'L':'LCS','W':'World Series'}.get(row['scope'].get('game_type'),'Scoped sample')
+    filters={k:v for k,v in {**scope,**row['scope']}.items()
+             if k not in ('year','season','game_year','player_id','retro_id','role','team','game_type',actual)}
+    club=teams.canonical(club)
+    result=dict(player=pid, name=p.names(tab,actual,pid,values,tab['version']),role=actual,year=year,
+                team=club if year and club in teams.CLUBS else None,period=period,source=row['source'],
+                filters=' · '.join(f'{k.replace("_"," ")} {v}' for k,v in filters.items()),
+                metrics=row['metrics'],measurement={k:v for k,v in row.items() if k!='metrics'})
+    if year is None:result['pooledYears']=sorted(tab['years'])
+    if rank:
+        p.require(rank in ranks,'unverified rank column')
+        result['rank']=p.integer(values[rank],1)
+    return result
+
+
+def preferred(metrics,role=None):
+    """Prefer informative quantities to their already displayed witnesses."""
+    supporting={m['sample'] for m in metrics.values() if 'sample' in m}
+    supporting.update(m['counts'][k] for m in metrics.values() if 'counts' in m for k in ('numerator','denominator'))
+    eligible=[k for k,m in metrics.items() if k not in supporting and (not role or m.get('credit_role')==role)]
+    return sorted(eligible,key=lambda k:not (metrics[k].get('counts') or metrics[k].get('sample')))
 
 
 def _method(tab):

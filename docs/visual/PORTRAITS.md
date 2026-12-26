@@ -58,12 +58,22 @@ Thus **45.72%** have any reviewed photo, **16.61%** have one matching the roster
 - Club scope comes first from a verified pitching/batting team in the result. Otherwise show the [Wiki seasons](../../ballagent/wiki_assets/affiliations.json) or [supplementary spans](../../ballagent/ui/assets/season-clubs.json) as a **season annotation**, not a performance split. The latter contains 699 identities: 697 linked Wikipedia revision references for selected MLB playing seasons and two retained MLB profile entries. These are facts, not copied biographies. Codes are normalized, e.g. Oakland → ATH. Overlapping years remain multiple; spans do not claim days, transactions, current rights or appearances. `python -m tools.prepare_affiliations /absolute/private/proposal.json` proposes literal spans from linked public biographies with unique matching MLB profile IDs. Verify revisions, aliases, non-MLB leagues, coaching sections, mixed years and unsupported franchises before merging. Some histories are deliberately partial.
 - For a single team choose a verified same-team picture nearest the season (same year first, unknown date last), then reviewed neutral. For a mixed season prefer neutral; never choose one of two clubs based on gallery order. If there is no club information, an unambiguous same-year picture may identify the person, with photo club and date explicitly labeled. Otherwise show the anonymous illustration. A failed download also leaves it visible. Photos never establish names by resemblance or change the analysis. Search the gallery by name, alias, ID, club or capture date.
 
+## Photo credits and period selection
+
+Each nameplate group, statistical comparison, profile and batting order includes one expandable **Photo credits** section when a picture is available. In the searchable gallery, each figure has its own control. Tap or click the summary, or focus it and press Enter or Space. Each entry identifies the player, creator credit, image title and source, Commons revision, capture context, changes and linked license. Multiple copies of the same derivative in a component share an entry. A failed image leaves the silhouette and removes its credit only once every copy has failed. Missing attribution information prevents the derivative from being displayed.
+
+Keep the [full register](../../ballagent/ui/assets/players.json) with the derivatives. For a screenshot or other export, include the corresponding credits and links, including applicable change and ShareAlike notices. The license of the specific image controls its reuse. See the [attribution file](../../ATTRIBUTION.md) and the image's original source. The disclosure links to the applicable Creative Commons terms, including [BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/legalcode.en), [BY 3.0](https://creativecommons.org/licenses/by/3.0/legalcode.en) and [BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en).
+
+A nameplate can use a named player's requested seasons or a common historical research period solely to select an archive picture. This hint cannot supply a measurement, satisfy a statistical card request or establish a club. In the same article, measured cards and orders supply the picture for companion nameplates. A disagreement leaves the silhouette. Pooled and multi-season profiles use an in-period uniform only if all selected seasons have the same single club, independently established. Conflicting or incomplete affiliations call for a reviewed neutral image or silhouette. Undated identities may use a dated archive photo, with the uniform and date confined to its credits.
+
 ## Verify locally
 
 ```sh
 python tools/prepare_portraits.py coverage
 python tools/prepare_portraits.py coverage --archive "$BASEBALL_ARCHIVE"  # optional, DuckDB
 python -m pytest -q tests/test_portraits.py tests/test_visuals.py
+node --test tests/client.test.cjs
+python -m tools.visual_smoke  # loopback fixture, free port 8765 and Chromium
 # With separate authorization to collect roster facts, in a new private directory:
 umask 077
 work=$(mktemp -d)

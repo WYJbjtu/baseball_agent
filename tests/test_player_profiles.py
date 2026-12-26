@@ -14,6 +14,46 @@ def pair(left, right):
     return run
 
 
+def test_native_population_trend_matches_only_the_selected_verified_role():
+    # Misleading aliases share a unit and a row, but measure different roles.
+    t = native("""SELECT EXTRACT(YEAR FROM game_date) AS yr,
+                   AVG(release_speed) AS bat, COUNT(release_speed) AS n1,
+                   AVG(bat_speed) AS arm, COUNT(bat_speed) AS n2
+                 FROM pitches WHERE game_type='R' AND pitch_type='CH' GROUP BY 1""",
+               'yr bat n1 arm n2', [[2023, 86., 50, 71., 20], [2024, 87., 45, 72., 19]], [2023, 2024])
+    run = request(t)
+    members = [dict(year=y, role='pitcher', game_type='R', pitch_type='CH') for y in (2023, 2024)]
+    run.task.visuals = [dict(kind='trend', count=1, members=members)]
+    for col, side in [('bat', 'pitcher'), ('arm', 'batter')]:
+        trend = dict(kind='trend', ref='t0', metrics=[col])
+        item, = views(run, trend)
+        run.presentation = dict(v=1, request=run.id, items=[item])
+        assert all(r['player'] is None for r in item['records'].values())
+        for m in members:
+            m['role'] = side
+        assert visual_delivery.report(run)['matched_items'] == [0]
+        for change in [dict(role='batter' if side=='pitcher' else 'pitcher'),
+                       dict(pitch_type='FF'), dict(subject='123456'), dict(year=2022)]:
+            run.task.visuals[0]['members'] = [members[0], members[1] | change]
+            assert visual_delivery.report(run)['missing'] == {'trend': 1}
+        run.task.visuals[0]['members'] = members
+
+
+def test_native_population_trend_does_not_guess_an_ambiguous_role():
+    for field, filters in [('launch_speed', ''), ('launch_speed', "AND p_throws='R'"),
+                           ('launch_speed', "AND p_throws='R' AND stand='L'")]:
+        t = native(f"""SELECT EXTRACT(YEAR FROM game_date) AS yr,
+                        AVG({field}) AS pitch_speed, COUNT({field}) AS n
+                       FROM pitches WHERE game_type='R' {filters} GROUP BY 1""",
+                   'yr pitch_speed n', [[2021, 90., 25], [2022, 91., 30]], [2021, 2022])
+        run = request(t)
+        item, = views(run, dict(kind='trend', ref='t0', metrics=['pitch_speed']))
+        run.presentation = dict(v=1, request=run.id, items=[item])
+        for side in ('pitcher', 'batter'):
+            run.task.visuals = [dict(kind='trend', count=1, members=[dict(role=side)])]
+            assert visual_delivery.report(run)['missing'] == {'trend': 1}
+
+
 def test_two_way_measurement_in_one_tagged_union_has_two_separate_series(tmp_path):
     w = work(tmp_path, [dict(year=y, pitcher=p, batter=b, release_speed=v, launch_speed=ev)
         for y in (2021, 2022) for p,b,v,ev in [(123456,765432,93.,None),(123456,765432,95.,None),
@@ -195,3 +235,88 @@ def test_matchup_perspectives_and_trend_checks_apply_to_selected_rows():
     item, = views(run, trend)
     assert all('vs batter MLBAM 765432' in r['filters'] for r in item['records'].values())
     assert not views(run, dict(trend,rows=[0,2]), dict(kind='players',ref='t0'))
+
+
+def test_pooled_native_groups_preserve_subject_role_period_and_conditional_sample():
+    t=native("""SELECT batter AS player_id,
+        COUNT(launch_speed) FILTER (WHERE p_throws='L') AS measured,
+        AVG(launch_speed) FILTER (WHERE p_throws='L') AS speed
+        FROM pitches WHERE game_type='R' GROUP BY 1""",
+        'player_id measured speed',[[123456,50,91.25]],(2019,2022))
+    run=request(t)
+    card=dict(kind='players',ref='t0')
+    assert card in presentation.selectors(run)
+    item,=views(run,card)
+    row=item['records']['t0:0']
+    assert row['year'] is None and row['pooledYears']==[2019,2022]
+    assert row['team'] is None and row['player']==123456 and row['role']=='batter'
+    assert row['metrics']['m0']['n']==50 and row['metrics']['m0']['unit']=='mph'
+    assert set(row['metrics'])=={'m0'}
+    scope=presentation.bound_scope(run,item['spec'],'t0:0',row)
+    assert scope['p_throws']=='L' and scope['game_type']=='R' and scope['year'] is None
+    for change in [dict(role='pitcher'),dict(kind='trend',metrics=['speed']),
+                   dict(metrics=[dict(column='speed',unit='rpm')]),dict(metrics=['player_id'])]:
+        assert not views(run,card|change)
+    t['rows'][0][1]=0
+    assert not views(run,card)
+
+
+def test_per_nine_and_large_group_offer_do_not_invent_a_rank_or_mix_log_roles():
+    from test_lineups import measured
+    sql="""SELECT player_id,SUM(outs) AS ip_outs,SUM(earned_runs) AS er,
+           COUNT(DISTINCT gid) AS appearances,27.0*SUM(earned_runs)/NULLIF(SUM(outs),0) AS rate
+           FROM logs WHERE pitcher_order>=2 AND game_type='R' GROUP BY player_id"""
+    run=measured(sql,'player_id ip_outs er appearances rate',[[812345+i,54,7,18,3.5] for i in range(70)])
+    proposal,=[v for v in presentation.selectors(run) if v['kind']=='players']
+    assert proposal['rows']==[0,1,2]
+    item,=views(run,proposal|dict(rows=[69]))
+    row=item['records']['t0:69']
+    assert 'rank' not in row and row['role']=='pitcher' and 'Relief' in row['filters']
+    m=row['metrics']['m0']
+    assert (m['value'],m['counts']['multiplier'],m['counts']['numerator'],m['counts']['denominator'])==(3.5,27,7,54)
+    assert not views(run,proposal|dict(role='batter'))
+    run.memory['native_tables']['t0']['rows'][0][-1]=3.6
+    assert not views(run,proposal)
+    wrong=measured(sql.replace('SUM(outs),0','SUM(pa),0'),'player_id ip_outs er appearances rate',[[812345,54,7,18,3.5]])
+    assert not views(wrong,dict(kind='players',ref='t0',metrics=['rate']))
+
+
+def test_outing_bridge_requires_verified_keys_and_role_not_pitch_multiplied_credits():
+    from ballagent import sql_tools
+    query="""SELECT p.pitcher,COUNT(p.release_speed) AS n,AVG(p.release_speed) AS velocity
+             FROM pitches p JOIN logs g ON p.game_pk=g.game_pk AND g.team=p.pitching_team
+             AND p.pitcher=g.player_id WHERE p.game_type='R' AND g.pitcher_order=1 GROUP BY p.pitcher"""
+    def compiled(stmt):
+        tree=sql_tools.compile_query(stmt,'parquet',{'pitches','logs'})[2]
+        return request(dict(source='parquet',years=[2022,2023],columns=['pitcher','n','velocity'],
+                            rows=[[812345,26,99.1]],version=sql_tools.display_bindings(tree)))
+    selector=dict(kind='players',ref='t0')
+    item,=views(compiled(query),selector)
+    row=item['records']['t0:0']
+    assert row['metrics']['m0']['n']==26 and row['role']=='pitcher' and 'Starter' in row['filters']
+    for change in [('AND g.team=p.pitching_team',''),('p.pitcher=g.player_id','p.batter=g.player_id'),
+                   ('g.pitcher_order=1','g.is_starter=false'),('JOIN','LEFT JOIN'),
+                   ('AVG(p.release_speed)','SUM(g.earned_runs)')]:
+        assert not views(compiled(query.replace(*change)),selector)
+
+
+def test_invalid_measure_keeps_separate_verified_nameplate_after_repair():
+    import json
+    t=native('SELECT pitcher,COUNT(*) AS n FROM pitches GROUP BY pitcher','pitcher n',[[123456,10]])
+    t['labels']={'123456':'Test Player'}
+    run=request(t)
+    run.task.visuals=[dict(kind='players',quote='card',count=1)]
+    spec=dict(kind='players',ref='t0',metrics=[dict(column='missing',label='fiction')],after=1)
+    def compile_siblings(*specs):
+        suffix='\n'.join(map(json.dumps,specs))
+        packet=presentation.compile_views(run,suffix,'')
+        presentation.retain_identities(run,packet,suffix)
+        return packet
+    run.presentation=compile_siblings(spec)
+    item,=run.presentation['items']
+    assert item['after']==1 and item['records']=={'player:123456':{'name':'Test Player','player':123456}}
+    assert visual_delivery.report(run)['missing']=={'players':1}
+    assert len(compile_siblings(spec,dict(kind='players',ref='t0'))['items'])==1
+    assert not compile_siblings(spec|dict(rows=[8]),spec|dict(role='batter'),spec|dict(records={}))['items']
+    t['local_only']=True
+    assert not compile_siblings(spec)['items']

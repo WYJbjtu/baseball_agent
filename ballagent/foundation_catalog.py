@@ -114,8 +114,9 @@ for side in ('arm','batter_in'):
         '. Guide says inches but cache magnitudes match pfx_x feet. Prefer pfx_x for scaled comparisons.')
 for k in ('sz_top','sz_bot'):
     NOTES[k] = 'Strike zone '+('top' if k=='sz_top' else 'bottom')+' (ft), operator through 2025; ABS-defined from 2026.'
-for pos, label in enumerate(('catcher','1B','2B','3B','SS','LF','CF','RF'), 2):
-    NOTES[f'fielder_{pos}'] = f'Pre-pitch {label} MLBAM ID; not exact positioning.'
+FIELDERS = {f'fielder_{pos}': label for pos, label in enumerate(('C','1B','2B','3B','SS','LF','CF','RF'), 2)}
+for field, label in FIELDERS.items():
+    NOTES[field] = f'Pre-pitch {"catcher" if label=="C" else label} MLBAM ID. Count distinct game_pk for observed games here. No starting, innings or skill inference.'
 for k in ('if','of'):
     NOTES[k+'_fielding_alignment'] = ('Infield' if k=='if' else 'Outfield')+' alignment category; not coordinates.'
 for k in INTEGERS:

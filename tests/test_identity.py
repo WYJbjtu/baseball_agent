@@ -8,6 +8,57 @@ from ballagent.runtime import Passage, Run
 from test_research_desk import desk
 
 
+def test_artifact_order_only_preserves_checked_native_identities():
+    from types import SimpleNamespace
+    from ballagent import lab, sql_tools
+    parent=dict(source='parquet',columns=['player_id','hits'],years=[2022],inputs=[],
+                rows=[[900001,3],[900002,9],[900001,3]],digest='a'*64,
+                version=dict(identity_columns={'player_id':'batter'},dimensions=[],register_identity=True),
+                labels={'900001':'First Player','900002':'Second Player'})
+    result=dict(columns=parent['columns'],rows=[parent['rows'][1],parent['rows'][0],parent['rows'][2]])
+    query='SELECT player_id,hits FROM t0 ORDER BY hits DESC,player_id'
+    def bind(sql=query,source=parent,rows=result):
+        tree=sql_tools.compile_query(sql,'artifacts',{'t0'})[2]
+        return identity.joined_keys(tree,{'t0':source},rows)
+    version=bind()
+    assert version['identity_columns']=={'player_id':'player_id'}
+    assert not {'statistical','role_columns','projection_of'} & version.keys()
+    child=dict(result,version=version,source='artifacts',inputs=['t0'],years=[2022],digest='b'*64)
+    run=Run()
+    run.tables['t0']=parent
+    assert not identity.retained_join(child,run.tables)
+    version['register_identity']=True
+    ref=lab.register(child,SimpleNamespace(run=run),{})
+    assert run.tables[ref]['labels']==parent['labels']
+    for change in (dict(local_only=True),dict(digest='c'*64),dict(source='python'),dict(inputs=['t1'])):
+        assert not identity.retained_join(child,{'t0':parent|change})
+    for change in (dict(local_only=True),dict(source='python'),dict(inputs=['t1']),dict(digest=None),
+                   dict(version={'dimensions':[]}),dict(version=parent['version']|{'statistical':{'metrics':{}}})):
+        assert not bind(source=parent|change)
+    for replacement in ('player_id+0 AS player_id,hits','hits AS player_id,player_id AS hits',
+                        'player_id,hits+0 AS hits','DISTINCT player_id,hits','*'):
+        assert not bind(query.replace('player_id,hits',replacement))
+    assert not bind(query+' LIMIT 3') and not bind(query.replace(' DESC','+1 DESC'))
+    for altered in ([900001,3.0],[900002,9],[900001,7],[900001.0,3]):
+        changed=[*result['rows'][:2],altered]
+        assert not bind(rows=result|dict(rows=changed))
+        assert not identity.retained_join(child|dict(rows=changed),run.tables)
+
+
+def test_historical_photo_hint_does_not_certify_a_statistical_period_or_affiliation():
+    run = Run()
+    q = run.task.question = 'Show 2019 Gerrit Cole and 2024 Shohei Ohtani.'
+    visual_delivery.record(run,q,[visual_delivery.VisualNeed(kind='players',quote=q,
+        members=[dict(subject='Gerrit Cole',year=2019),dict(subject='Shohei Ohtani',year=2024)])])
+    run.presentation = presentation.compile_views(run,'{"kind":"identity","refs":["player:543037","player:660271"]}',q)
+    item, = run.presentation['items']
+    for key,years in [('player:543037',[2019]),('player:660271',[2024])]:
+        row=item['records'][key]
+        assert row['portraitYears']==years and 'year' not in row and 'team' not in row
+        assert presentation.bound_scope(run,item['spec'],key,row)['year'] is None
+    assert visual_delivery.report(run)['missing']=={'players':2}
+
+
 def test_editorial_cards_without_research_or_statistical_delivery(desk):
     run = product.Limits().run()
     q = '请为大谷翔平和道奇各配一张身份卡，不要统计。'

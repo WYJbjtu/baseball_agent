@@ -2,6 +2,7 @@
 from datetime import date
 from hashlib import sha256
 import json
+import mmap
 import os
 import re
 import stat
@@ -9,7 +10,7 @@ import stat
 import pyarrow as pa
 
 from . import archive, retrosheet
-from .foundation_catalog import GRAINS, LOG_FIELDS, NATIVE, PITCHES, PITCH_FLAGS, REALS, RELATIONS, TEXT
+from .foundation_catalog import FIELDERS, GRAINS, LOG_FIELDS, NATIVE, PITCHES, PITCH_FLAGS, REALS, RELATIONS, TEXT
 
 
 def read_at(directory, name, limit):
@@ -153,6 +154,11 @@ def overview(work,years):
     selection={'pitcher':'pitcher → age_pit, p_throws, pitching_team',
                'batter':'batter → age_bat, stand (side per decision), batting_team',
                'age':'Dec 31; *_legacy Jun 30. Check missingness by ID and season.'}
+    if positions:={k:pos for k,pos in FIELDERS.items() if any(v['non_null'].get(k) for v in index.values())}:
+        selection['defense']=dict(pre_pitch_MLBAM=positions,
+            use='Group each ID separately with COUNT(DISTINCT game_pk) for games seen at position on pitching_team. Positions overlap. No fielding grade or lineup slot.')
+    if logs:
+        selection['pitching_roles']='logs.pitcher_order=1 starts, >1 relief. Filter outings BEFORE summing credits. Join pitches on game_pk, pitching_team=team and pitcher=player_id for role-specific pitch stats.'
     if any(missing.values()):selection['no_observed_values']={k:v for k,v in missing.items() if v}
     # A verified field may be present in every schema and still have no
     # measured values over whole seasons. Coalesce identical gaps (including
@@ -207,7 +213,13 @@ def bind(db, stack, root, years, relations, pitch_columns):
                         or pa.types.is_string(f.type) or pa.types.is_date(f.type) or pa.types.is_timestamp(f.type)
                         or pa.types.is_null(f.type)) for f in schema):
                 raise ValueError('unsupported physical field type')
-            data=ds.FileSystemDataset([fmt.make_fragment(handle)],schema,fmt)
+            # Repeated scans of a Python file share its mutable seek cursor.
+            # Arrow readers can overlap even with one DuckDB thread. Bind a
+            # read-only buffer on the same checked descriptor so each scanner
+            # has independent offsets. The buffer owns the mapping until all
+            # fragments release it, without reopening a path or loading a copy.
+            buffer=pa.py_buffer(mmap.mmap(handle.fileno(),0,access=mmap.ACCESS_READ))
+            data=ds.FileSystemDataset([fmt.make_fragment(buffer)],schema,fmt)
             token=f'__ba_{name}_{y}'
             db.register(token,data)
             bound=(f'season = {y}' if name in ('player_seasons','team_seasons') else

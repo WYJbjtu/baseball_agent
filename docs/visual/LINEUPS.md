@@ -1,6 +1,6 @@
 # Club cards and batting orders
 
-These are ordinary Composer choices in [the native presentation contract](PRESENTATION.md). The editor writes a self-contained answer and appends compact JSON selectors. The server resolves identities and measurements. The browser receives inert records, displays them in context, records insertion failures locally and preserves useful prose and valid siblings. There is no new model role, optimization service or acquisition for layout.
+These are ordinary Composer choices in [the native presentation contract](PRESENTATION.md). Composer can settle a single batting order before writing its explanation or append compact selectors to the finished answer. The server resolves identities and measurements. The browser receives inert records, displays them in context, records insertion failures locally and preserves useful prose and valid siblings. There is no new model role, optimization service or acquisition for layout.
 
 ## Club identification
 
@@ -41,6 +41,28 @@ A joined query can also bind original slots through direct grouped log fields wi
 For example, with permitted logs and a verified game and club, an analyst can group the original participants by `game_date, game_number, team, lineup_slot, player_id, is_dh` and return `COUNT(*)` per group. Use the normalized `team` code or bind the original code against `retro_team`. A pitching-order field cannot establish a batting slot. No component changes release rules. Unverified joins, opaque formulas and incomplete lineups can still support narrower prose if independently admitted.
 
 Semantic Interpreter distinguishes requested orders from optional illustrations and factual needs. Planner and Analytics see the grouping guidance, and Judge reviews factual claims before any rendering occurs. The visual receipt checks matched members and counts each distinct order once. A proposed fantasy lineup can be hypothetical. Neither editorial label can cover a requested recorded order. The receipt checks structure and supported scope, leaving editorial quality, role fit and the accuracy of the explanation to separate review.
+
+### One editorial order across text and graphics
+
+For a single eligible order, Composer can select a structured proposal first. The same checked slots supply the text order, graphic and facts for the explanation. The server checks identity, order, position conflicts, scope and measured values. Composer decides the batting order and the reasons for it. An assigned position makes no claim about fielding experience. The evidence must support any claim of real eligibility.
+
+This example uses zero-based row indices from one cited table. The parallel position list follows the new batting order. Use `null` for an unassigned position. A repeated position or a conflict with an explicitly supplied pick rejects the order.
+
+```json
+{"kind":"lineup","mode":"proposed","ref":"t0","rows":[4,0,1,2,3,6,7,5,8],"positions":["CF","SS","RF","1B","DH","LF","3B","C","2B"],"metrics":["trips","hits"]}
+```
+
+For multiple measured populations, supply `order` with nine objects such as `{"ref":"t1","row":3,"position":"C","metrics":["trips","hits"]}`. Use each table’s own column names and row numbers. Each pick retains its source, season or pooled years, measurement definition and checked operands. The compiler rejects a mixture of unsupported name-only picks and measured picks. Omitted metrics use the proposal’s checked defaults. An explicit empty metric list at order level selects no measures. A common measured batting side describes the selected sample only. Recorded starts retain the stricter native slot and game requirements.
+
+### Verified player cards
+
+Player cards can use checked participant groups on pitches, plate appearances, appearances, player seasons and Daily Logs. Workload belongs to the underlying observation grain. A participant key alone cannot establish a role. In Logs a positive credit or a native role indicator is needed. On role-specific relief and starting lines the display respects the actual outing predicate. The supported pitch-to-Logs inner join needs the same game, club and pitcher plus an explicit pitching-order filter. Only measures from the primary observations qualify. A separate supported membership filter uses a positive `IN` over one unchanged participant column in a retained native shortlist. Compilation requires the corresponding retained parent digest. No eligibility or measurement is inherited from the shortlist.
+
+Pooled cards identify source years and have no invented single season. They cannot cover an individual season request or act as annual trend points. Ratios retain their actual numerator, denominator and scale. Strikeouts or earned runs per nine innings use 27 times the credited total divided by credited outs, with arithmetic checked against both projected inputs. The card keeps the exact method available for inspection. Large populations can offer an editable example subset even when the entire cohort would exceed the visual limit. The example implies no recommendation.
+
+When a measured selector fails, bounded repair can still preserve independent components. A separate identity check may retain a valid nameplate for a small selection of verified keys. This carries no measurement, statistical role or membership, and leaves a requested statistical card outstanding. Ambiguous identities, missing or private source rows and unknown scope constraints fail closed.
+
+Position lists can combine different fielder IDs through `UNION ALL` if every corresponding field is a participant key. A two-input artifact join can retain the exact ID and a consistent directory label when both parents have that key and the join uses equality on it. The result cannot inherit batting metrics from that identity check. For a direct native query that first aggregates one batting row per hitter, then joins a position list and ranks candidates, the order alone can display unchanged batting columns. A hitter may qualify at two positions. Both rows carry the same batting sample, and the hitter can appear just once in the chosen order. Derived rates and ranking columns created after the join remain outside this binding.
 
 ### Editing a previous proposal
 

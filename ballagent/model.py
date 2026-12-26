@@ -299,7 +299,11 @@ async def complete(role, instructions, data, schema, run: Run):
                     from .presentation import split
                     # A cut-off optional graphic must not cost a complete article.
                     body,suffix=split(content)
-                    if body.strip() and body!=content:
+                    from .presentation import FENCE
+                    from .product_composer import misplaced_prose
+                    marker=FENCE.search(content)
+                    if (marker and body.strip() and body==content[:marker.start()].rstrip()
+                            and not misplaced_prose(suffix)):
                         # Keep preceding complete selectors; never parse a cut line as prose.
                         complete=suffix.rstrip()
                         if not complete.endswith('}'):complete=complete.rpartition('\n')[0].rstrip()

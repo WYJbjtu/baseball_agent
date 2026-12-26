@@ -29,6 +29,8 @@ async def article(response, run, allowed, output):
     from .model import unique_object
     from .product_composer import publishable, render
     from .presentation import stream_text
+    from .editorial import defer_preview
+    delayed=defer_preview(run)
     usage=reason=name=None
     text='';last='';sent=0;first=True
     async for payload in events(response, max(1_000_000,output*1024)):
@@ -55,6 +57,12 @@ async def article(response, run, allowed, output):
         if not isinstance(part,str) or len(text)+len(part)>48000:raise Stop('invalid_model_output')
         text+=part
         if sent and monotonic()-sent<.08:continue
+        # A provisional selection or replacement may be superseded. Maintain
+        # SSE progress but delay those previews until the composed packet.
+        if delayed:
+            if first and part.strip():
+                run.event('answer_token');first=False
+            continue
         prose=stream_text(text)
         stripped=prose.lstrip()
         if not stripped or 'INSPECT'.startswith(stripped) or stripped.startswith('INSPECT'):continue

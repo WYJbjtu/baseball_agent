@@ -4,6 +4,10 @@ The designated remote is [WYJbjtu/baseball_agent](https://github.com/WYJbjtu/bas
 
 The implementation commit is `e53fffce3d02553c6914030608e571aea120ad8d`. The publication commit's **`Development-Revision:`** trailer identifies the exact subsequent development revision including documentation and captures. Use `git log -1 --format='%H%n%B'` on the initial public commit to see the public SHA and the corresponding private revision. A private SHA is an identifier, not a Git parent or a remote that collaborators need to fetch.
 
+## Intent, delivery and presentation update
+
+This reviewed source sync starts at public `60774eb44290c90f2683f6cf09f4791267197f17`. Additional public files are `ballagent/editorial.py`, `ballagent/populations.py`, `tests/test_editorial.py`, `tests/test_populations.py` and [the editorial review](engineering/EDITORIAL_REFINEMENT.md). Other differences are reviewed changes to tracked runtime, browser, tests, smoke checks and documentation. Keep private development history, run questions, replies, screenshots, operator scripts, fixture caches, usage records and serving files out of the public history. The separate public commit carries the exact local `Development-Revision:` trailer. Source publication does not establish product acceptance.
+
 ## Comprehensive audit update
 
 This sync starts at public `7b2fb8f3e492b3e44d191d88db04cea887d56c26`. Export only reviewed differences on the separate public parent. New code includes the isolated DuckDB worker, grouped pivot validation, dated order and name support and the optional private name-index builder. New tests cover interruption, permission carryover, SQL projections, grouped extrema, web navigation, dated orders and aligned throws. New documents are [the audit](engineering/V2_COMPREHENSIVE_AUDIT.md), [workbench review](engineering/WORKBENCH_AUDIT.md), [retrieval review](engineering/RETRIEVAL_AUDIT.md) and [club and lineup guide](visual/LINEUPS.md).

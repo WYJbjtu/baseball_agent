@@ -162,7 +162,7 @@ test('statistical renderer keeps exact groups, units, source and missingness wit
 
 test('measured orders and their identity tags share a local season-aware portrait',async()=>{
   class Element {
-    children=[];text='';classList={contains:()=>false};
+    children=[];text='';classList={contains:()=>false,add(){}};
     setAttribute(){}
     addEventListener(){}
     querySelector(){return null;}
@@ -171,7 +171,9 @@ test('measured orders and their identity tags share a local season-aware portrai
     set textContent(s){this.text=s;}
     get textContent(){return this.text+this.children.map(x=>x.textContent??x).join(' ');}
   }
-  const photo=(team,capture,digit)=>({team,capture,file:digit.repeat(64)+'.webp',mlbam:'101',credit:'Example',license:'CC BY'});
+  const photo=(team,capture,digit)=>({team,capture,file:digit.repeat(64)+'.webp',mlbam:'101',credit:'Example',license:'CC BY 4.0',
+    source:'https://commons.wikimedia.org/wiki/File:Example',licenseUrl:'https://creativecommons.org/licenses/by/4.0/',
+    title:'File:Example',changes:'Square crop',version:'2021-09-01',context:'Verified uniform'});
   const fixtures={
     players:{players:{101:{assets:['early','late']}},assets:{
       early:photo('SEA','2021-07-03','a'),late:photo('NYY','2023-05-01','b')}},
@@ -198,8 +200,44 @@ test('measured orders and their identity tags share a local season-aware portrai
   assert.match(solo.textContent,/NYY · 2023/);
   const [both]=await placed(identity,order(2021),order(2023));
   assert.doesNotMatch(both.textContent,/Photo/);
+  const historical=structuredClone(identity);
+  historical.records['player:101'].portraitYears=[2021];
+  const [old]=await placed(historical);
+  assert.match(old.textContent,/SEA · 2021/);
+  assert.match(old.textContent,/Verified uniform/);
+  const row={player:101,name:'Example',year:2021,role:'batter',period:'Regular season',source:'test',
+    metrics:{hits:{value:3}},measurement:{year:2021,source:'test',grain:'logs',group:'batter',clauses:['Verified sample']}};
+  const players={spec:{v:1,kind:'players',refs:['a']},records:{a:row}};
+  const [tagged,measured]=await placed(identity,players);
+  assert.match(tagged.textContent,/SEA · 2021/);
+  assert.match(measured.textContent,/Verified sample/);
+  const rate={...row,role:'pitcher',metrics:{m0:{value:9,unit:'',label:'K/9',places:2,
+    counts:{numerator:27,denominator:81,multiplier:27,columns:['strikeouts','outs']}}}};
+  const [pitcher]=await placed({spec:players.spec,records:{a:rate}});
+  assert.match(pitcher.textContent,/27 × 27 \/ 81/);
+  rate.metrics.m0={value:25,unit:'%',label:'Share',places:1,
+    counts:{numerator:7,denominator:28,multiplier:100,columns:['hits','ab']}};
+  const [percent]=await placed({spec:players.spec,records:{a:rate}});
+  assert.match(percent.textContent,/100 × 7 \/ 28/);
+  assert.equal(ctx.Scorebook.resolvePortrait({player:101,year:null,pooledYears:[2021,2023]}),null);
+  const [multi,profile]=await placed(identity,{spec:{...players.spec,refs:['a','b'],profile:true},
+    records:{a:row,b:{...row,year:2023,measurement:null}}});
+  assert.doesNotMatch(multi.textContent,/Photo/);
+  assert.doesNotMatch(profile.textContent,/Photo/);
   const bad=order(2021);
   bad.records['player:109'].slot=1;
   const [after]=await placed(identity,bad);
   assert.match(after.textContent,/NYY · 2023/);
+  const canonical=Array.from('①②③④⑤⑥⑦⑧⑨',(n,i)=>n+' Example '+i).join(' · ');
+  const fallback=async (item,text)=>{
+    const answerBody=Object.assign(new Element(),{tagName:'P',textContent:text});
+    await ctx.Scorebook.place({answerBody},{request:'x',presentation:{v:1,request:'x',items:[item]}});
+    return Boolean(answerBody.hidden);
+  };
+  assert.ok(await fallback(order(2021),canonical));
+  assert.ok(!await fallback(bad,canonical));
+  assert.ok(!await fallback(order(2021),canonical+' · caveat'));
+  fixtures.players.assets.late.credit='';
+  const [invalid]=await placed(identity);
+  assert.doesNotMatch(invalid.textContent,/Photo/);
 });

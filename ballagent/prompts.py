@@ -155,7 +155,7 @@ class Prompts:
     def build(self,role,data,schema):
         # No accumulated agent messages. Reject over-cap inputs rather than truncating
         # a required filter, body passage or attribution silently at a token boundary.
-        if self.run.product_meter and (role=='semantic_interpreter' or schema.__name__=='VisualRepair'):
+        if self.run.product_meter and (role=='semantic_interpreter' or schema.__name__ in ('Proofread','VisualRepair')):
             # The one optional repair has its own closed payload. Do not
             # expand it with Wiki guidance, a reading or the research plan.
             if role=='semantic_interpreter':
@@ -176,17 +176,18 @@ class Prompts:
             if labels:=badge_options(self.run.task.question,self.run.task.visuals or data.get('requested_graphics',())):
                 data={**data,'built_in_team_display_labels':labels,
                       'label_scope':'A dated club badge or card using these exact names and years can go directly to explain. No research needed just for identity labels. Keep independent facts, verification, sources and statistics as research.'}
-        if self.run.product_meter and any(v['kind']=='lineup' for v in (self.run.task.visuals or data.get('requested_graphics',()))) and role in (
+        orders={'batting_order','recorded_order'} & set(data.get('reading_not_evidence',{}).get('deliverables') or ())
+        if self.run.product_meter and (orders or any(v['kind']=='lineup' for v in (self.run.task.visuals or data.get('requested_graphics',())))) and role in (
                 'planner','analytics','judge','orchestrator','web_research'):
             from .foundation_reader import logs_allowed
             from .lineups import BRIEF, LOGS
             instructions=BRIEF
-            if logs_allowed(self.run) and self.work.root is not None:
+            if role!='orchestrator' and logs_allowed(self.run) and self.work.root is not None:
                 instructions+=' '+LOGS
             data={**data,'lineup_capabilities_not_evidence':instructions}
         if self.run.product_meter and role in ('planner','analytics','judge','composer'):
             from .visual_delivery import requested
-            if needs:=requested(self.run):
+            if (needs:=requested(self.run)) and not (role=='composer' and data.get('article_only')):
                 data={**data,'requested_visuals_minimum':needs}
                 if self.run.task.visuals:data['requested_graphics']=self.run.task.visuals
                 if role=='judge':
@@ -340,7 +341,7 @@ class Prompts:
             data={k:v for k,v in data.items() if k not in ('knowledge_guidance_not_evidence','method_scope')}
             if role=='composer' and 'presentation_options_not_evidence' in data:
                 required={n['kind'] for n in self.run.task.visuals}
-                keep={'compatible_selectors','published','identity_options','prior_proposal','club_editions'}
+                keep={'compatible_selectors','published','identity_options','prior_proposal','club_editions','position_groups_to_check','verified_batting_rows'}
                 if required & {'field','park','board'}:keep.add('park_editions')
                 options={k:v for k,v in data.pop('presentation_options_not_evidence').items() if k in keep}
                 if options:data['presentation_options_not_evidence']=options
@@ -371,7 +372,7 @@ class Prompts:
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
             raise FinalizationReserve('context_capacity')
         r=self.run
-        if config and role in ('judge','composer') and schema.__name__!='VisualRepair':
+        if config and role in ('judge','composer') and schema.__name__ not in ('Proofread','VisualRepair'):
             catalog=data.get('presentation_options_not_evidence',{})
             from .presentation import selection
             r.event('visual_context', role=role, tables=[v['ref'] for v in data.get('analysis_tables',[])

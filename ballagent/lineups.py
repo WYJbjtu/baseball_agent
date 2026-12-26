@@ -16,13 +16,16 @@ from .domain import Strict, normal
 Year = Annotated[int, Field(ge=1876, le=2100)]
 Row = Annotated[int, Field(ge=0, le=2047)]
 Text = Annotated[str, Field(min_length=1, max_length=96)]
+Position = Literal['P','C','1B','2B','3B','SS','LF','CF','RF','DH']
+Table = Annotated[str, Field(pattern=r'^t[0-9]{1,3}$')]
+Column = Annotated[str, Field(pattern=r'^[a-zA-Z_][a-zA-Z_0-9]{0,62}$')]
 
 
 class Selection(Strict):
     after: int | None = Field(default=None, ge=1, le=128)
     year: Year | None = None
-    ref: str | None = Field(default=None, pattern=r'^t[0-9]{1,3}$')
-    metrics: list[Annotated[str, Field(pattern=r'^[a-zA-Z_][a-zA-Z_0-9]{0,62}$')]] = Field(default_factory=list,max_length=3)
+    ref: Table | None = None
+    metrics: list[Column] = Field(default_factory=list,max_length=3)
 
     @field_validator('metrics',mode='before')
     @classmethod
@@ -45,23 +48,33 @@ class Team(Selection):
 class Pick(Strict):
     player: Text
     slot: int | None = Field(default=None, ge=1, le=9)
-    position: Literal['P','C','1B','2B','3B','SS','LF','CF','RF','DH'] | None = None
+    position: Position | None = None
     role: Text | None = None
+
+
+class MeasuredPick(Strict):
+    ref: Table
+    row: Row
+    position: Position | None = None
+    role: Text | None = None
+    metrics: list[Column] | None = Field(default=None,min_length=1,max_length=3)
 
 
 class Lineup(Selection):
     kind: Literal['lineup']
     mode: Literal['hypothetical','proposed','recorded']
-    order: list[Text | Pick] | None = Field(default=None,min_length=9,max_length=9)
+    order: list[Text | Pick | MeasuredPick] | None = Field(default=None,min_length=9,max_length=9)
+    positions: list[Position | None] | None = Field(default=None,min_length=9,max_length=9)
     team: Text | None = None
     vs: Literal['L','R'] | None = None
     rows: list[Row] | None = Field(default=None,min_length=9,max_length=9)
 
 
-GUIDE = '''• Club identity: {"kind":"team","team":"CODE","display":"badge","after":1} or larger display:"card", include year for historical references, optional note (short editorial angle, no figures). Use the atlas code even for earlier names. No evidence needed to identify a club. For a measured card include ref plus zero-based row and metrics (one to three exact columns of a measured club group). No claims about current membership.
-• Give a concise, consistent order in prose before the native lineup selector. For recorded starts use the verified slots in order, identify a DH only with a positive flag and limit commentary to requested facts backed by the cited results. {"kind":"lineup","mode":"hypothetical","order":["Full Name",{"player":"player:ID","position":"DH","role":"Drive in runners"},...]} Replace placeholders with nine distinct players in batting order; every entry is a unique full name or exact identity_options key, or an object as shown. Optional vs:"L" or "R" = opposing pitcher in the scenario. A matchup label cannot establish a measured split. Use compatible groups for every hitter, and never put opposite-hand statistics under that label. Positions are proposed, use only unique P or DH, C, 1B, 2B, 3B, SS, LF, CF, RF. Omit unneeded positions. Preserve cross-team/era freedom. No claims of optimization, announcement, availability or roster status. Different orders get separate selectors.
+CLUB_GUIDE = '''• Club identity: {"kind":"team","team":"CODE","display":"badge","after":1} or larger display:"card", include year for historical references, optional note (short editorial angle, no figures). Use the atlas code even for earlier names. No evidence needed to identify a club. For a measured card include ref plus zero-based row and metrics (one to three exact columns of a measured club group). No claims about current membership.
 '''
-MEASURED = '''• For an order drawn from a measured batter table, use {"kind":"lineup","mode":"proposed","ref":"t0","rows":[0,2,1,3,4,5,6,7,8]} with the nine zero-based row indices in YOUR batting order. An offered proposed selector demonstrates eligible rows in source order. Choose and REORDER the rows to match your actual lineup. For requested statistics add metrics as an array of 1–3 exact column strings without labels, units or values. Omit order when using rows. Add team and year only when all nine rows establish that same club and season. For a historical starting nine copy a checked mode:"recorded" selector exactly. Never invent or rearrange recorded orders.
+GUIDE = CLUB_GUIDE + '''• Present each resolved order once. Cite and explain it without repeating the nine selections in different formats. For recorded starts use the verified slots in order, identify a DH only with a positive flag and limit commentary to requested facts backed by the cited results. {"kind":"lineup","mode":"hypothetical","order":["Full Name",{"player":"player:ID","position":"DH","role":"Drive in runners"},...]} Replace placeholders with nine distinct players in batting order; every entry is a unique full name or exact identity_options key, or an object as shown. Optional vs:"L" or "R" = opposing pitcher in the scenario. A matchup label cannot establish a measured split. Use compatible groups for every hitter, and never put opposite-hand statistics under that label. Positions are proposed, use only unique P or DH, C, 1B, 2B, 3B, SS, LF, CF, RF. Omit unneeded positions. Preserve cross-team/era freedom. No claims of optimization, announcement, availability or roster status. Different orders get separate selectors.
+'''
+MEASURED = '''• For measured orders prefer {"kind":"lineup","mode":"proposed","ref":"t0","rows":[0,2,1,3,4,5,6,7,8],"metrics":["pa","avg"]} with 1–3 useful EXACT checked columns. An offer demonstrates source order only. Reorder the nine zero-based row indices into YOUR batting order. Optional positions:["LF","SS","CF","DH","1B","3B","RF","C","2B"] aligned with rows, null for unassigned. No names with rows. Across multiple tables use order of nine {"ref":"t0","row":1,"position":"SS","metrics":["avg"]} objects instead of top-level ref and rows. Add team and year only if verified on all nine. For recorded starts copy a checked mode:"recorded" selector exactly. Never rearrange a recorded order.
 '''
 BRIEF = '''A batting order is nine distinct players, separate from pitching order. Preserve hypothetical choices and cross-era freedom. Composer can choose additional hitters and arrange grounded identities without statistics. A supplied player name in a fantasy order is a choice, not by itself a historical finding. Use explanation for a purely editorial exercise and investigate any actual factual requirements. Verify factual constraints including current availability when requested. A measured club sample can use one group per player_id, team, season with role='batter' and a count or sum. Preserve native IDs for directory labels. Never cast an ID to a name. Missing names need not exclude qualified hitters. Check factual eligibility, not optimality of a proposed order.'''
 LOGS = '''When requested, Retrosheet Daily Logs are directly queryable as logs via execute_sql parquet. Use normalized logs.team codes (AZ, ATH, otherwise directory codes), NOT Retrosheet codes (retro_team). For player totals on that source, group directly by team, player_id and retro_id and sum batting credits e.g. SUM(pa), SUM(hits), SUM(home_runs). Include substitutes. Order the aggregate and keep enough rows to check any cutoff. Only for an actual recorded starting nine, filter lineup_order=1 and team/date. GROUP BY game_date, game_number, team, lineup_slot, player_id, optionally is_dh and game_type. Include COUNT(*) per group. Retain gid or game_pk or date + game_number to distinguish doubleheaders.'''
@@ -90,11 +103,11 @@ def _editorial(run, value):
     return value
 
 
-def _row(run, view, i):
+def _row(run, view, i, *, player_columns=None, table_ref=None):
     """Repurpose the statistical compiler's physical grouping and metric checks."""
     from . import presentation as p, statistical as stats
     from .product_composer import publishable
-    tab, source = p.table(run, view.ref)
+    tab, source = p.table(run, table_ref or view.ref)
     tab = _order_table(tab,view)
     b = tab['version']['statistical']
     p.require(stats._native(tab, run.memory['native_tables']) and tab['years'], 'requires native measured groups')
@@ -107,14 +120,21 @@ def _row(run, view, i):
         year = date.fromisoformat(scope['game_date']).year
         p.require(year in tab['years'] and scope['year'] in (None, year), 'inconsistent game season')
         scope['year'] = year
-    p.require(view.year is None or scope['year'] == view.year, 'measurement season mismatch')
-    p.require(len(view.metrics) == len(set(view.metrics)), 'duplicate measure')
+    p.require(getattr(view,'year',None) is None or scope['year'] == view.year, 'measurement season mismatch')
+    columns=view.metrics if player_columns is None else player_columns
+    if (isinstance(view,Lineup) and view.mode!='recorded' and 'metrics' not in view.model_fields_set):
+        # Omitted measures opt in to the same checked defaults as an
+        # offered proposal. An explicit [] requests no measures.
+        columns=stats.preferred(b['metrics'],'batter' if b['grain']=='logs' else None)[:3]
+    p.require(len(columns) == len(set(columns)), 'duplicate measure')
     result = dict(source=source, years=tab['years'], year=scope['year'], grain=b['grain'], metrics={},
                   group=stats._labels(tab,scope), clauses=b['clauses'])
     text = ' '.join(b['clauses'])
     splits=[]
-    for j, name in enumerate(view.metrics):
+    for j, name in enumerate(columns):
         meta = b['metrics'][name]
+        if isinstance(view,Lineup):
+            p.require(meta.get('credit_role','batter')=='batter', 'pitching credits are not batting measures')
         split=meta.get('split',{})
         p.require(all(scope.get(k,v)==v for k,v in split.items()), 'measure contradicts group scope')
         splits.append({**scope,**split})
@@ -123,9 +143,10 @@ def _row(run, view, i):
         label = meta['label']
         if meta.get('split'):
             label += ' · '+stats._series(meta)
-        result['metrics'][f'm{j}'] = dict(stats._value(dict(meta,column=name), values), column=name,
+        item=stats._value(dict(meta,column=name), values)
+        result['metrics'][f'm{j}'] = dict(item, column=name,
             unit=meta.get('unit',''), label=label if len(label)<=64 else name, definition=definition,
-            places=0 if meta.get('quantity','').startswith(('COUNT(', 'SUM(')) else 3)
+            sampleColumn=meta.get('sample'),places=0 if type(item['value']) is int else 3)
     # Individual conditional aggregates may have different scopes. Only
     # advertise a split common to every selected measure on the card.
     scopes=splits or [scope]
@@ -140,10 +161,13 @@ def _row(run, view, i):
 
 
 def _order_table(tab,view=None):
-    """Use verified slot identity edges without inheriting any join metrics."""
+    """Separate historical slots from pre-join batting-only measurements."""
     binding=tab.get('version',{}).get('recorded_order')
     if binding and (view is None or isinstance(view,Lineup) and view.mode=='recorded'):
         return dict(tab,version={**tab['version'],'statistical':dict(binding,metrics={})})
+    batting=tab.get('version',{}).get('proposal_batting')
+    if batting and (view is None or isinstance(view,Lineup) and view.mode!='recorded'):
+        return dict(tab,version={**tab['version'],'statistical':batting})
     return tab
 
 
@@ -273,20 +297,26 @@ def _one_complete_game(tab, year):
 
 
 def batting_order(view, run):
-    from .presentation import names, integer, require
+    from .presentation import names, integer, require, Rejected
     recorded = view.mode == 'recorded'
-    require(view.ref or view.order and not (view.rows or view.metrics or view.team or view.year),
+    mixed = any(isinstance(p,MeasuredPick) for p in view.order or ())
+    if mixed:
+        require(not view.ref and not view.rows and all(isinstance(p,MeasuredPick) for p in view.order),
+                'use nine measured picks without separate table or rows')
+    require(view.ref or mixed or view.order and not (view.rows or view.metrics or view.team or view.year),
             'club, season and measures require verified batter rows')
-    require(not recorded or view.ref and not view.order and not view.vs, 'recorded order needs native slots')
+    require(not recorded or view.ref and not view.order and not view.vs and not view.positions,
+            'recorded order needs native slots')
     require(view.order or view.rows or recorded, 'supply a batting order')
     rows = view.rows or list(range(9))
     require(len(set(rows)) == 9, 'repeated batter row')
     if view.ref and not view.rows:
         from .presentation import table
         require(len(table(run,view.ref)[0]['rows']) == 9, 'choose nine specific rows')
-    options = identity.options(run) if view.order else {}
-    historical = lineup_names.lookup(run) if view.order else {}
-    previous = prior_order(run,historical) if view.order else {}
+    resolve = view.order and not mixed
+    options = identity.options(run) if resolve else {}
+    historical = lineup_names.lookup(run) if resolve else {}
+    previous = prior_order(run,historical) if resolve else {}
     records = {}
     aliases = {}
     positions = set()
@@ -300,8 +330,16 @@ def batting_order(view, run):
         if isinstance(pick,str):
             pick = Pick(player=pick)
         position = pick.position if pick else None
-        literal = _supplied(pick.player,historical,run) if pick and not view.ref else None
-        if literal:
+        if view.positions:
+            require(position in (None,view.positions[i]),'conflicting proposed position')
+            position=view.positions[i]
+        literal = _supplied(pick.player,historical,run) if resolve and not view.ref else None
+        binding=view
+        if mixed:
+            row=pick.row
+            binding=view.model_copy(update={'ref':pick.ref,**({'metrics':pick.metrics} if pick.metrics else {})})
+            chosen=None
+        elif literal:
             chosen = None, literal[1]
         elif pick and pick.player in previous:
             prior = previous[pick.player]
@@ -309,10 +347,13 @@ def batting_order(view, run):
             if not prior['public'] and not any(e['event']=='register_identity' for e in run.events):
                 run.event('register_identity')
         else:
-            chosen = _resolve(pick.player,options,historical,run) if pick else None
+            try:chosen = _resolve(pick.player,options,historical,run) if pick else None
+            except Rejected as exc:
+                # No candidate labels or register values in repair feedback.
+                raise Rejected(f'slot {slot}: {exc}') from None
         entry = {}
-        if view.ref:
-            scope, measurement, tab = _row(run,view,row)
+        if binding.ref:
+            scope, measurement, tab = _row(run,binding,row)
             grain = measurement['grain']
             pid,code = _batter(scope,tab['version']['statistical'],dict(zip(tab['columns'],tab['rows'][row],strict=True)))
             require(not chosen or chosen[0]==pid,'batter measurement mismatch')
@@ -320,8 +361,10 @@ def batting_order(view, run):
             if name == f'MLBAM {pid}':
                 name = identity.directory()[0].get(f'player:{pid}', [name])[0]
             entry['measurement'] = measurement
-            if scope.get('stand') in ('L','R'):
-                entry['observedSide'] = scope['stand']
+            if teams.canonical(code) in teams.CLUBS:
+                measurement['team']=teams.canonical(code)
+            if measurement['scope'].get('stand') in ('L','R'):
+                entry['observedSide'] = measurement['scope']['stand']
             if recorded:
                 require(grain == 'logs' and tab['version'].get('retrosheet') and scope.get('lineup_order') == 1,
                         'unverified original batting order')
@@ -350,7 +393,7 @@ def batting_order(view, run):
         base=re.sub(r' (jr|sr|ii|iii|iv)$','',lineup_names.key(name))
         require(base not in aliases or pid and aliases[base], 'ambiguous duplicate batter')
         aliases[base]=pid
-        require(not pick or pick.slot in (None,slot), 'batting slot disagrees with list order')
+        require(not resolve or pick.slot in (None,slot), 'batting slot disagrees with list order')
         if position:
             require(position not in positions and not ({'P','DH'} <= positions | {position}), 'conflicting positions')
             positions.add(position)
@@ -360,6 +403,8 @@ def batting_order(view, run):
         elif pick and (note := _editorial(run,pick.role)):
             entry['role'] = note
         records[key] = dict(slot=slot,player=pid,name=name,**entry)
+        if not binding.ref and pid and (years:=identity.portrait_years(run,key,records[key])):
+            records[key]['portraitYears']=years
     refs = sorted(records,key=lambda k:records[k]['slot'])
     require([records[k]['slot'] for k in refs] == list(range(1,10)), 'invalid batting slots')
     return dict(kind='lineup',mode=view.mode,refs=refs,team=team,year=team['year'] if team else view.year,
@@ -369,7 +414,7 @@ def batting_order(view, run):
 def proposals(ref, tab, needs):
     """Offer starts by game and editable row bindings in source order."""
     from .presentation import MAX_VIEWS
-    from .statistical import _scope
+    from .statistical import _scope, preferred
     tab=_order_table(tab)
     b = tab.get('version',{}).get('statistical')
     if not b or not tab.get('rows'):
@@ -411,7 +456,7 @@ def proposals(ref, tab, needs):
             clubs.add(teams.canonical(code))
             years.add(scope['year'])
             if len(indices)==9:
-                fields=sorted(b['metrics'],key=lambda k:not b['metrics'][k].get('batting_credit'))
+                fields=preferred(b['metrics'],'batter' if b['grain']=='logs' else None)
                 choice=dict(kind='lineup',mode='proposed',ref=ref,rows=list(indices.values()),metrics=fields[:3])
                 if len(years)==1 and None not in years:
                     choice['year']=years.pop()
@@ -424,7 +469,7 @@ def proposals(ref, tab, needs):
             scope = _scope(tab,dict(zip(tab['columns'],row,strict=True)))
             code = scope.get('team') or scope.get('batting_team') or scope.get('pitching_team')
             if code:
-                yield dict(kind='team',team=code,ref=ref,row=i,metrics=list(b['metrics'])[:3])
+                yield dict(kind='team',team=code,ref=ref,row=i,metrics=preferred(b['metrics'])[:3])
 
 
 def annotate_starts(run, selectors, tables):

@@ -29,6 +29,21 @@ LOG_TOTALS = {
     'rbi':'RBI', 'batting_strikeouts':'batting strikeouts', 'outs':'pitching outs',
     'strikeouts':'pitching strikeouts', 'earned_runs':'earned runs', 'batters_faced':'batters faced',
 }
+BATTER_CREDITS = {'pa','ab','hits','home_runs','rbi','batting_strikeouts'}
+
+
+def log_credit(aggregate):
+    """Recognize only unchanged additive credits on a native participant row."""
+    from sqlglot import exp
+    if not isinstance(aggregate,exp.Sum):return
+    field=aggregate.this
+    if isinstance(field,exp.Coalesce):
+        # These batting credits are non-null in the sealed Logs schema.
+        # Pitching credits are nullable. Never reinterpret a missing outing.
+        if (field.expressions!=[exp.Literal.number(0)] or not isinstance(field.this,exp.Column)
+                or field.this.name not in BATTER_CREDITS):return
+        field=field.this
+    if isinstance(field,exp.Column) and field.name in LOG_TOTALS:return field.name
 
 
 def row_version(tab, values, role=None):
@@ -278,6 +293,32 @@ def count_ratio_scale(expr):
         return factor
 
 
+def _per_nine(value,cols):
+    """Only the same projected, unrounded K or ER and credited outs."""
+    from sqlglot import exp
+    if not isinstance(value,exp.Div) or not isinstance(value.this.unnest(),exp.Mul):return
+    num,den=value.this.unnest(),value.expression.unnest()
+    if isinstance(den,exp.Nullif) and den.expression==exp.Literal.number(0):den=den.this
+    factor,term=num.this,num.expression
+    if not isinstance(factor,exp.Literal):factor,term=term,factor
+    if (not isinstance(factor,exp.Literal) or factor.is_string or factor.this not in ('27.0','27')
+            or factor.this=='27' and value.args.get('typed') is not False
+            or not all(isinstance(a,exp.Sum) and isinstance(a.this,exp.Column) for a in (term,den))
+            or den.this.name!='outs' or term.this.name not in ('earned_runs','strikeouts')):return
+    a,b=([k for k,v in cols.items() if v==expr] for expr in (term,den))
+    if len(a)==len(b)==1:
+        return dict(label='K / 9 IP' if term.this.name=='strikeouts' else 'ER / 9 IP',
+                    counts=dict(numerator=a[0],denominator=b[0],multiplier=27),credit_role='pitcher')
+
+
+def _outing_role(term):
+    from sqlglot import exp
+    if (isinstance(term,(exp.EQ,exp.GT,exp.GTE)) and isinstance(term.this,exp.Column)
+            and term.this.name=='pitcher_order'):
+        return {(exp.EQ,'1'):'Starter',(exp.GT,'1'):'Relief',(exp.GTE,'2'):'Relief'}.get(
+            (type(term),term.expression.sql()))
+
+
 def _explicit_mean(value, cols):
     """Display equivalence only. Require the native non-null sample as an output."""
     from sqlglot import exp
@@ -345,6 +386,143 @@ def measured_projection(tree, inputs, result):
                 statistical=dict(binding,metrics=metrics,clauses=clauses),dimensions=list(binding['groups']))
 
 
+def shortlist_binding(tree, inputs, result):
+    """A positive IN over one retained identity set cannot multiply credits.
+
+    Bind statistics only on the primary aggregate. Do not inherit the
+    earlier table's periods, roles, positions or candidate eligibility.
+    """
+    from sqlglot import exp
+    from .sql_tools import where_terms
+    if (len(inputs)!=1 or not isinstance(tree,exp.Select) or tree.find(exp.Join,exp.With,exp.Union)
+            or len(list(tree.find_all(exp.Subquery)))!=1 or any(a.columns for a in tree.find_all(exp.TableAlias))):
+        return
+    ref,parent=next(iter(inputs.items()))
+    if (parent.get('local_only') or parent.get('inputs') or parent.get('source')!='parquet'
+            or not parent.get('digest') or 'dimensions' not in parent.get('version',{})):return
+    term=next((t for t in where_terms(tree) if isinstance(t,exp.In) and t.args.get('query')),None)
+    if (not term or not isinstance(term.this,exp.Column)
+            or term.this.name not in ('pitcher','batter','player_id')):return
+    query=term.args['query'].this
+    if (not isinstance(query,exp.Select) or not query.args.get('from_')
+            or not isinstance(source:=query.args['from_'].this,exp.Table) or source.name!=ref
+            or any(v for k,v in query.args.items() if k not in ('from_','expressions','distinct'))
+            or len(query.expressions)!=1 or not isinstance(key:=query.expressions[0],exp.Column)
+            or key.table not in ('',source.alias_or_name) or key.name not in id_columns(parent)):return
+    native=[t.copy() for t in where_terms(tree) if t!=term]
+    primary=tree.copy()
+    primary.set('where',exp.Where(this=exp.and_(*native)) if native else None)
+    b=display_bindings(primary).get('statistical')
+    if not b or term.this.name not in b['groups'].values():return
+    column=next(k for k,v in b['groups'].items() if v==term.this.name)
+    if column not in result['columns'] or key.name not in parent['columns']:return
+    pos=result['columns'].index(column)
+    i=parent['columns'].index(key.name)
+    ids={r[i] for r in parent['rows'] if type(r[i]) is int and r[i]>0}
+    if not all(type(row[pos]) is int and row[pos] in ids for row in result['rows']):return
+    clauses=[*b['clauses'],f'Participants restricted to {ref}.{key.name}']
+    if sum(map(len,clauses))<=560:
+        return dict(b,clauses=clauses,shortlist=True)
+
+
+def _selected_game_order(tree):
+    """Link a native Logs game lookup to original hitters, by game AND club."""
+    from sqlglot import exp
+    from .sql_tools import where_terms
+    if (not tree.ctes or len({c.alias.casefold() for c in tree.ctes})!=len(tree.ctes)
+            or len(list(tree.find_all(exp.Select)))!=len(tree.ctes)+1
+            or not isinstance(lookup:=tree.ctes[0].this,exp.Select)
+            or not lookup.args.get('from_') or lookup.args.get('joins')
+            or not isinstance(source:=lookup.args['from_'].this,exp.Table) or source.name!='logs'
+            or not tree.args.get('joins')):return
+    distinct=lookup.args.get('distinct')
+    if distinct:
+        if distinct.args.get('on') or lookup.args.get('group'):return
+    elif not lookup.args.get('group'):return
+    join=tree.args['joins'][0]
+    game,logs=tree.args['from_'].this,join.this
+    if not isinstance(logs,exp.Table) or join.side or join.method or join.kind not in ('','INNER'):return
+    if game.name=='logs':game,logs=logs,game
+    if logs.name!='logs' or game.name!=tree.ctes[0].alias:return
+    g,l=game.alias_or_name,logs.alias_or_name
+    if g.casefold()==l.casefold():return
+    def fields(node):
+        group=node.args.get('group')
+        keys=group.expressions if group else []
+        return {c.name:c.table for i,e in enumerate(node.expressions,1)
+                if isinstance(c:=e.unalias(),exp.Column) and c.name==e.output_name
+                and (not group or c in keys or exp.Literal.number(i) in keys)}
+    for node in (tree,*(c.this for c in tree.ctes)):
+        if (not isinstance(node,exp.Select) or any(e.is_star for e in node.expressions)
+                or len({e.output_name.casefold() for e in node.expressions})!=len(node.expressions)):return
+        if group:=node.args.get('group'):
+            if any(v for k,v in group.args.items() if k!='expressions'):return
+            for key in group.expressions:
+                if key.is_int and 1<=int(key.this)<=len(node.expressions):
+                    key=node.expressions[int(key.this)-1].unalias()
+                if not isinstance(key,exp.Column):return
+    game_fields={'gid','team','game_date','game_pk','game_number','game_type','opponent','is_home'}
+    player_fields={'lineup_slot','player_id','retro_id','is_dh','lineup_order'}
+    for node in (lookup,tree):
+        if any(isinstance(e.this,exp.Column) and e.this.name in game_fields|player_fields
+               and e.this.name!=e.output_name for e in node.expressions):return
+    physical={k for k,v in fields(lookup).items() if k in game_fields and v in ('',source.alias_or_name)}
+    if 'gid' not in physical or distinct and len(physical)!=len(lookup.expressions):return
+    # Extra score columns must come from a separate side of a LEFT JOIN.
+    # Trace just its native grouped game key. No score or count is a
+    # measured player field, even when the join is one-to-one.
+    def by_game(edge,owner,other):
+        on=edge.args.get('on')
+        return (not edge.method and isinstance(on,exp.EQ)
+                and all(isinstance(c,exp.Column) and c.name=='gid' for c in (on.this,on.expression))
+                and {on.this.table,on.expression.table}=={owner,other} and owner.casefold()!=other.casefold())
+    scores={}
+    for cte in tree.ctes[1:]:
+        node=cte.this
+        if (not node.args.get('group') or not node.args.get('from_')
+                or not isinstance(origin:=node.args['from_'].this,exp.Table)
+                or origin.name not in scores.keys()|{'logs'} or fields(node).get('gid') not in ('',origin.alias_or_name)):return
+        for edge in node.args.get('joins',[]):
+            if (not isinstance(edge.this,exp.Table) or edge.this.name!=game.name
+                    or edge.side or edge.kind not in ('','INNER')
+                    or not by_game(edge,origin.alias_or_name,edge.this.alias_or_name)):return
+        scores[cte.alias]=len(node.args['group'].expressions)==1
+    owners={g.casefold(),l.casefold()}
+    for edge in tree.args['joins'][1:]:
+        if (edge.side!='LEFT' or edge.kind not in ('','OUTER') or not isinstance(edge.this,exp.Table)
+                or not scores.get(edge.this.name) or edge.this.alias_or_name.casefold() in owners
+                or not by_game(edge,g,edge.this.alias_or_name)):return
+        owners.add(edge.this.alias_or_name.casefold())
+    literals={}
+    for term in where_terms(lookup):
+        if (isinstance(term,exp.EQ) and isinstance(a:=term.this,exp.Column)
+                and a.table in ('',source.alias_or_name) and a.name in ('team','opponent','game_type')
+                and term.expression.is_string):
+            if a.name in literals:return
+            literals[a.name]=term.expression.this
+    matched=set();scope={}
+    on=join.args.get('on')
+    for term in [*(on.flatten() if isinstance(on,exp.And) else (on,)),*where_terms(tree)]:
+        if not isinstance(term,exp.EQ) or not isinstance(a:=term.this,exp.Column):return
+        b=term.expression
+        if (isinstance(b,exp.Column) and a.name==b.name and {a.table,b.table}=={g,l} and a.name in physical):
+            matched.add(a.name)
+        elif a.table==l and a.name=='lineup_order' and b==exp.Literal.number(1):
+            scope['lineup_order']=1
+        elif (a.table==l and a.name in ('team','opponent','game_type') and b.is_string and a.name not in scope
+              and literals.get(a.name,b.this if a.name=='game_type' else None)==b.this):
+            scope[a.name]=b.this
+        else:return
+    if 'gid' not in matched or 'team' not in matched|scope.keys() or 'lineup_order' not in scope:return
+    groups={k:k for k,owner in fields(tree).items() if
+            owner==g and k in physical or owner==l and k in game_fields|player_fields}
+    if not {'gid','team','game_date','lineup_slot','player_id'}<=groups.keys()|scope.keys():return
+    if any(e.output_name.casefold() in game_fields|player_fields and e.output_name not in groups
+           for e in tree.expressions):return
+    return dict(grain='logs',groups=groups,scope=scope,metrics={},
+                clauses=['Original Retrosheet starters matched to the selected game and club'])
+
+
 def joined_order(tree):
     """Native starting slots only. Game joins can multiply batting credits.
 
@@ -357,10 +535,12 @@ def joined_order(tree):
     if not isinstance(tree,exp.Select) or not tree.args.get('joins') or not tree.args.get('from_'):return
     base=tree.args['from_'].this
     group=tree.args.get('group')
-    if (not isinstance(base,exp.Table) or base.name!='logs' or not group or tree.args.get('distinct')
+    if (not isinstance(base,exp.Table) or not group or tree.args.get('distinct')
             or any(cte.alias.casefold()=='logs' for cte in tree.ctes)
             or tree.find(exp.Subquery) or any(a.columns for a in tree.find_all(exp.TableAlias))
             or any(v for k,v in group.args.items() if k!='expressions')):return
+    if selected:=_selected_game_order(tree):return selected
+    if base.name!='logs':return
     owner=base.alias_or_name
     for join in tree.args['joins']:
         other=join.this.alias_or_name
@@ -409,6 +589,113 @@ def joined_order(tree):
             or scope.get('lineup_order',1)!=1 or sum(map(len,clauses))>560
             or not (keys & {'gid','game_pk'} or {'game_date','game_number'}<=keys)):return
     return dict(grain='logs',groups=groups,scope=scope,clauses=clauses,metrics={})
+
+
+def proposal_batting(tree):
+    """A position join can repeat a hitter on several candidate lists.
+
+    For one proposed order, allow unchanged per-hitter values calculated
+    BEFORE the join. Neither fielding experience nor the ranking formula
+    becomes a batting measure. Repeated identities cannot enter one nine.
+    """
+    from sqlglot import exp
+    from .identity import whole_source
+    if (not isinstance(tree,exp.Select) or len(tree.ctes)!=3 or tree.find(exp.Subquery)
+            or len(list(tree.find_all(exp.Join)))!=1 or any(a.columns for a in tree.find_all(exp.TableAlias))
+            or not tree.args.get('from_') or not isinstance(final:=tree.args['from_'].this,exp.Table)
+            or final.name!=tree.ctes[-1].alias
+            or any(v for k,v in tree.args.items() if k not in ('from_','with_','expressions','where','order','limit','offset'))):
+        return
+    sources={c.alias:c.this for c in tree.ctes[:2]}
+    ranked=tree.ctes[-1].this
+    if (len(sources)!=2 or not isinstance(ranked,exp.Select) or not ranked.args.get('from_')
+            or not ranked.args.get('joins') or ranked.args.get('group') or ranked.args.get('distinct')
+            or any(e.is_star for e in ranked.expressions)):return
+    projected=[e.output_name for e in ranked.expressions]
+    if not all(projected) or len({c.casefold() for c in projected})!=len(projected):return
+    if not (len(tree.expressions)==1 and whole_source(tree.expressions[0],final.alias_or_name)):
+        # Explicit equivalent of SELECT *. A reordered or replaced column
+        # must not silently inherit the inner expression's measurement.
+        if (len(projected)!=len(tree.expressions) or
+                any(not isinstance(e,exp.Column) or e.table not in ('',final.alias_or_name)
+                    or e.name!=col for e,col in zip(tree.expressions,projected))):return
+    join=ranked.args['joins'][0]
+    a,b=ranked.args['from_'].this,join.this
+    if not isinstance(a,exp.Table) or not isinstance(b,exp.Table) or {a.name,b.name}!=sources.keys():return
+    if isinstance(sources[a.name],exp.Union):a,b=b,a
+    on=join.args.get('on')
+    if (not isinstance(sources[a.name],exp.Select) or not isinstance(sources[b.name],exp.Union)
+            or join.side or join.kind not in ('','INNER') or join.method or not isinstance(on,exp.EQ)
+            or not all(isinstance(c,exp.Column) and c.name=='player_id' for c in (on.this,on.expression))
+            or {on.this.table,on.expression.table}!={a.alias_or_name,b.alias_or_name}
+            or a.alias_or_name.casefold()==b.alias_or_name.casefold()):return
+    if not any(isinstance(c:=e.unalias(),exp.Column) and e.alias_or_name==c.name=='player_id'
+               and c.table in (a.alias_or_name,b.alias_or_name) for e in ranked.expressions):return
+    binding=display_bindings(sources[a.name]).get('statistical')
+    if not binding or binding['groups'] not in ({'player_id':'batter'},{'player_id':'player_id'}):return
+    if binding['groups']['player_id']=='player_id' and binding['scope'].get('role')!='batter':return
+    columns={c.name for e in ranked.expressions if isinstance(c:=e.unalias(),exp.Column)
+             and c.table==a.alias_or_name and e.alias_or_name==c.name}
+    metrics={k:m for k,m in binding['metrics'].items() if k in columns and m.get('sample',k) in columns
+             and m.get('sum_column',k) in columns and (not m.get('counts')
+             or all(m['counts'][name] in columns for name in ('numerator','denominator')))}
+    if metrics:
+        return dict(binding,metrics=metrics,clauses=[*binding['clauses'],
+                    'Batting sample before the participant join. Totals do not split by defensive assignment.'])
+
+
+def outing_binding(tree):
+    """Classify a native pitching sample by the same game's unique log line.
+
+    The sealed bridge is one-to-one on linked games and mapped players.
+    Require all three keys and restrict the measured operands to the primary
+    relation. In particular SUM(logs.earned_runs) after a pitch join would
+    multiply the pitching line by the number of pitches.
+    """
+    from sqlglot import exp
+    from .sql_tools import where_terms
+    if (not isinstance(tree,exp.Select) or not tree.args.get('from_')
+            or len(tree.args.get('joins',()))!=1 or tree.find(exp.With,exp.Subquery,exp.Union)
+            or any(a.columns for a in tree.find_all(exp.TableAlias))):return
+    join=tree.args['joins'][0]
+    primary,logs=tree.args['from_'].this,join.this
+    if not isinstance(primary,exp.Table) or not isinstance(logs,exp.Table):return
+    if primary.name=='logs':primary,logs=logs,primary
+    if (primary.name not in ('pitches','plate_appearances','appearances') or logs.name!='logs'
+            or join.kind not in ('','INNER') or join.side or join.method):return
+    alias,other=primary.alias_or_name,logs.alias_or_name
+    if alias.casefold()==other.casefold():return
+    keys=set()
+    on=join.args.get('on')
+    for term in on.flatten() if isinstance(on,exp.And) else (on,):
+        if (not isinstance(term,exp.EQ) or not isinstance(term.this,exp.Column)
+                or not isinstance(term.expression,exp.Column)
+                or {term.this.table,term.expression.table}!={alias,other}):return
+        pair={c.table:c.name for c in (term.this,term.expression)}
+        keys.add((pair[alias],pair[other]))
+    appearances=primary.name=='appearances'
+    if keys!={('game_pk','game_pk'),('team' if appearances else 'pitching_team','team'),
+              ('player_id' if appearances else 'pitcher','player_id')}:return
+    native=[];role=None
+    for term in where_terms(tree):
+        if (isinstance(term,(exp.EQ,exp.GT,exp.GTE)) and isinstance(term.this,exp.Column)
+                and term.this.table==other and term.this.name=='pitcher_order'):
+            if role:return
+            role=_outing_role(term)
+            if not role:return
+        else:native.append(term)
+    if not role:return
+    projected=tree.copy()
+    projected.set('joins',None)
+    projected.set('from_',exp.From(this=primary.copy()))
+    projected.set('where',exp.Where(this=exp.and_(*native)) if native else None)
+    if any(c.table!=alias for c in projected.find_all(exp.Column)):return
+    b=display_bindings(projected).get('statistical')
+    if (not b or appearances and b['scope'].get('role')!='pitcher'
+            or ('player_id' if appearances else 'pitcher') not in set(b['groups'].values())|b['scope'].keys()):return
+    clauses=[role+' outings · matched game, player and club in Daily Logs',*b['clauses']]
+    if sum(map(len,clauses))<=560:
+        return dict(b,joined=True,clauses=clauses,scope=dict(b['scope'],outing=role))
 
 
 def projected_groups(tree, source, binding, positions, seen):
@@ -477,6 +764,29 @@ def projected_groups(tree, source, binding, positions, seen):
             if c.table not in ('',owner) or not (definition:=source.get(c.name)):return
             if definition!=c.name and definition not in clauses:clauses.append(definition)
         clauses.append(window.sql())
+    # A projected rank can be compared with a scalar cutoff from the same
+    # ranked CTE, including ties. An unprojected ordinal is still explained
+    # by the window definition above. Neither rank becomes a measurement.
+    cutoff=set()
+    if (where:=tree.args.get('where')) and (lookup:=where.find(exp.Subquery)):
+        from .sql_tools import where_terms
+        test=lookup.parent
+        sub=lookup.this
+        if (not isinstance(test,(exp.EQ,exp.LTE,exp.GTE,exp.LT,exp.GT)) or test.expression is not lookup
+                or test not in where_terms(tree) or not isinstance(test.this,exp.Column)
+                or test.this.table not in ('',owner) or test.this.name not in positions
+                or not isinstance(sub,exp.Select) or len(sub.expressions)!=1
+                or any(v for k,v in sub.args.items() if k not in ('from_','expressions','where'))
+                or not sub.args.get('from_') or not isinstance(base:=sub.args['from_'].this,exp.Table)
+                or base.name!=tree.args['from_'].this.name
+                or not isinstance(agg:=sub.expressions[0],(exp.Min,exp.Max))
+                or not isinstance(agg.this,exp.Column) or agg.this.name!=test.this.name
+                or agg.expressions or not where_terms(sub)):return
+        for term in where_terms(sub):
+            if (not isinstance(term,exp.EQ) or not isinstance(term.this,exp.Column)
+                    or not term.expression.is_int or term.this.name not in positions):return
+        if any(c.table not in ('',base.alias_or_name) for c in sub.find_all(exp.Column)):return
+        cutoff=set(positions)
     positions=(positions & mapping.keys())|windows.keys()
     explained=groups.keys()|metrics.keys()|positions
     for key in ('where','order','limit','offset'):
@@ -484,7 +794,8 @@ def projected_groups(tree, source, binding, positions, seen):
         if clause:=tree.args.get(key):
             # A hidden expression used to select points would leave the
             # displayed population unexplained, even with correct values.
-            if any(c.name not in explained for c in clause.find_all(exp.Column)):return
+            if any(c.name not in explained and not (key=='where' and c.name in cutoff)
+                   for c in clause.find_all(exp.Column)):return
             if key=='order' and any(term.this.is_int and not (
                     1<=int(term.this.this)<=len(names) and names[int(term.this.this)-1] in explained)
                     for term in clause.expressions):return
@@ -518,20 +829,34 @@ def statistical_binding(tree, out):
     from sqlglot import exp
     from .foundation_catalog import DERIVED, TOTALS, RELATIONS
     from .sql_tools import COLUMNS, DIMENSIONS, GROUP_FIELDS, ID, where_terms
-    if (not isinstance(tree,exp.Select) or tree.find(exp.Join,exp.Union,exp.Subquery)
+    if (not isinstance(tree,exp.Select) or tree.find(exp.Join,exp.Union)
             or any(a.columns for a in tree.find_all(exp.TableAlias))):return
     if not tree.args.get('from_') or tree.args.get('distinct') or out.get('role_bindings'):return
+    # A scalar lookup in a top-level date predicate only filters the outer
+    # participant rows. Preserve their native start keys, never attribute
+    # measures or any of the inner scope to the resulting order.
+    lookup=tree.find(exp.Subquery)
+    if lookup and tree.ctes:
+        if (len(list(tree.find_all(exp.Subquery)))!=1 or not tree.args.get('where')
+                or tree.args['where'].find(exp.Subquery) is not lookup):return
+    elif lookup:
+        predicate=lookup.parent
+        if (tree.ctes or tree.args['from_'].this.name!='logs'
+                or len(list(tree.find_all(exp.Subquery)))!=1
+                or not isinstance(predicate,exp.EQ) or predicate.expression is not lookup
+                or not isinstance(predicate.this,exp.Column) or predicate.this.name!='game_date'
+                or predicate not in where_terms(tree)):return
     base=tree
     if tree.ctes:
         if (len({cte.alias.casefold() for cte in tree.ctes})!=len(tree.ctes)
-                or len(list(tree.find_all(exp.Select)))!=len(tree.ctes)+1):return
+                or len(list(tree.find_all(exp.Select)))!=len(tree.ctes)+1+int(bool(lookup))):return
         for cte,node in zip(tree.ctes,[*(c.this for c in tree.ctes[1:]),tree],strict=True):
             if (not isinstance(node,exp.Select) or not node.args.get('from_')
                     or node.args['from_'].this.name!=cte.alias):return
         base=tree.ctes[0].this
         if not base.args.get('from_') or base.args.get('distinct'):return
         if base.args.get('group'):return grouped_projection(tree,base,out)
-        if len(tree.ctes)!=1:return
+        if lookup or len(tree.ctes)!=1:return
         # A filtered native projection can introduce a verified season
         # key, never substitute another field behind a native name.
         for e in base.expressions:
@@ -570,7 +895,9 @@ def statistical_binding(tree, out):
               and isinstance(value.expression,exp.Column) and value.expression.name=='game_date'):field='season'
         elif isinstance(value,exp.Year) and isinstance(value.this,exp.Column) and value.this.name=='game_date':field='season'
         else:return
-        if field in groups.values() or name in ('pitcher','batter','player_id','game_year','season','year') and name!=field and not (field in ('season','game_year') and name in ('season','year')):return
+        alias=(field in ('season','game_year') and name in ('season','year')
+               or field in ('pitcher','batter') and name=='player_id')
+        if field in groups.values() or name in ('pitcher','batter','player_id','game_year','season','year') and name!=field and not alias:return
         groups[name]=field
     # Retrosheet participant keys include game identifiers, opposing club,
     # slots and substitution flags. All are checked against native columns.
@@ -578,6 +905,8 @@ def statistical_binding(tree, out):
     if (relation!='logs' and len(groups)>5) or {'game_year','season'}<=set(groups.values()):return
     scope={}
     for term in where_terms(base)+(where_terms(tree) if tree is not base else []):
+        if relation=='logs' and (role:=_outing_role(term)):
+            scope['outing']=role
         if not (isinstance(term,exp.EQ) and isinstance(term.this,exp.Column)
                 and term.this.name in fields & (DIMENSIONS|GROUP_FIELDS)):continue
         value=term.expression
@@ -635,15 +964,23 @@ def statistical_binding(tree, out):
             label='row count' if isinstance(agg.this,exp.Star) else agg.sql()
             metric=dict(label=value.sql() if predicate is not None and not split else label)
             if isinstance(agg.this,(exp.Star,exp.Column)) and not agg.expressions:metric['quantity']=agg.sql()
+            if relation=='logs' and scope.get('outing') and predicate is None:
+                if (isinstance(agg.this,exp.Distinct) and len(agg.this.expressions)==1
+                        and isinstance(col:=agg.this.expressions[0],exp.Column) and col.name=='gid'):
+                    metric.update(label='Games', credit_role='pitcher',participation=True)
+                elif isinstance(agg.this,exp.Star):
+                    metric.update(label='Pitching lines',credit_role='pitcher',participation=True)
         elif isinstance(agg,exp.CountIf):
             metric=dict(label=value.sql())
         elif isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column) and relation in DERIVED and agg.this.name in TOTALS.split():
             metric=dict(label='total '+agg.this.name.replace('_',' '),quantity=agg.sql())
-        elif (relation=='logs' and isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column)
-                and agg.this.name in LOG_TOTALS):
-            metric=dict(label='total '+LOG_TOTALS[agg.this.name],quantity=agg.sql())
-            if agg.this.name in ('pa','ab','hits','home_runs','rbi','batting_strikeouts'):
+        elif relation=='logs' and (credit:=log_credit(agg)):
+            metric=dict(label='total '+LOG_TOTALS[credit],quantity=agg.sql())
+            if credit in BATTER_CREDITS:
                 metric['batting_credit']=True
+            metric['credit_role']='batter' if metric.get('batting_credit') else 'pitcher'
+        elif relation=='logs' and (rate:=_per_nine(value,cols)):
+            metric=rate
         elif relation=='pitches' and (mean:=_explicit_mean(value,cols)):
             metric=mean
         elif pair:=out.get('ratio_components',{}).get(name):
@@ -656,6 +993,25 @@ def statistical_binding(tree, out):
         # Distinct predicates in a wide table are comparable only if the
         # underlying quantity itself (not just its physical unit) agrees.
         metrics[name]=dict(metric,definition=value.sql())
+    for key,m in list(metrics.items()):
+        if not (pair:=m.get('counts')):continue
+        num,den=(metrics.get(pair[k]) for k in ('numerator','denominator'))
+        if not num or not den:continue
+        if num.get('split') and num['split']==den.get('split'):
+            m['split']=num['split']
+        if num.get('credit_role') and num['credit_role']==den.get('credit_role'):
+            m['credit_role']=num['credit_role']
+        # Preserve the ratio's exact definition. A rate is not a percentage
+        # or an official statistic merely because of a model-chosen alias.
+        if (pair['multiplier'] in (1,100) and num['label'].startswith('total ')
+                and den['label'].startswith('total ')):
+            m['label']=('100 × ' if pair['multiplier']==100 else '')+num['label'][6:]+' / '+den['label'][6:]
+    if lookup:
+        keys=set(groups.values())
+        if (scope.get('lineup_order')==1 and {'game_date','lineup_slot','player_id'}<=keys
+                and 'team' in keys|scope.keys() and keys & {'game_number','gid','game_pk'}):
+            out['recorded_order']=dict(grain='logs',groups=groups,scope=scope,clauses=clauses,metrics={})
+        return
     if metrics:
         out['statistical']=dict(grain=relation,groups=groups,scope=scope,clauses=clauses,metrics=metrics)
 
@@ -673,8 +1029,12 @@ def display_bindings(tree, *, extract=None):
                 'binding_warning':'Overlapping grouping sets. Never sum across levels. GROUPING(key)=1 marks a subtotal; without that flag a NULL key can also be a missing value.'}
     if (combined:=variants(tree,display_bindings)) is not None:return combined
     if tree.find(exp.Union):
-        return {'dimensions':[], 'aggregate_columns':[],
+        from .identity import native_keys
+        out={'dimensions':[], 'aggregate_columns':[], **(native_keys(tree) or {}),
                 'binding_warning':'Complex UNION: verify quantities, roles and denominators in the underlying branches.'}
+        if 'player_id' in out.get('identity_columns',{}) and (binding:=proposal_batting(tree)):
+            out['proposal_batting']=binding
+        return out
     scopes={};raw_scopes=set();meta={};direct=False
     for scope in traverse_scope(tree):
         select=scope.expression
@@ -818,5 +1178,6 @@ def display_bindings(tree, *, extract=None):
         if out.get('role_columns'):out['identity_columns']={}
         out.update(keys)
         statistical_binding(tree,out)
+        if outing:=outing_binding(tree):out['statistical']=outing
         if order:=joined_order(tree):out['recorded_order']=order
     return out

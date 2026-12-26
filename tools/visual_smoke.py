@@ -45,6 +45,58 @@ def visual_packet():
     return dict(request=run.id,presentation=run.presentation,activity=api.activity(run),observations=[])
 
 
+def photo_controls(browser):
+    """Test real control behavior with a synthetic order and the shipped catalog."""
+    for width in (1280,390,320):
+        page=browser.new_page(viewport={'width':width,'height':860},has_touch=width<500)
+        page.goto(URL+'/')
+        page.evaluate('''async()=>{
+          const catalog=await Scorebook.load();
+          const players=[660271,605141, ...Array.from({length:7},(_,i)=>900000+i)];
+          const positions=['DH','RF','CF','LF','2B','1B','3B','SS','C'];
+          const records=Object.fromEntries(players.map((player,i)=>['player:'+player,{
+            name:catalog.players.players[player]?.name || 'Fixture '+i,player,position:positions[i],slot:i+1,
+            observedSide:'R',measurement:{year:2022,years:[2022],source:'[1] fixture',grain:'test',group:'slot '+(i+1),
+              scope:{game_type:'R'},clauses:['Regular season'],metrics:{
+                m0:{label:'Hits',column:'h',unit:'',definition:'SUM(hits)',places:0,value:i+10},
+                m1:{label:'At bats',column:'ab',unit:'',definition:'SUM(ab)',places:0,value:i+100}}}
+          }]));
+          const refs=Object.keys(records),spec={v:1,kind:'lineup',mode:'proposed',refs,year:2022};
+          const order=refs.map((k,i)=>'①②③④⑤⑥⑦⑧⑨'[i]+' '+records[k].name+' ('+positions[i]+')').join(' · ');
+          const card=entry('Baseball Agent',order+'\\n\\nSynthetic order.');
+          await Scorebook.place(card,{request:'test',presentation:{v:1,request:'test',items:[{after:1,spec,records}]}});
+        }''')
+        order=page.locator('.batting-order')
+        assert page.locator('.analysis>p').first.is_hidden()
+        assert order.locator('.batter').count()==9 and order.locator('.measure').count()==18
+        assert order.locator('.batter-position').first.inner_text()=='DH'
+        assert order.locator('.batter-side').last.inner_text()=='Batted R'
+        assert order.locator('.binding').count()==1 and order.locator('.photo-credit').count()==1
+        assert 'Archive photo' not in order.inner_text()
+        toggle=order.locator('.photo-credit summary')
+        if width<500:
+            toggle.tap()
+        else:
+            toggle.focus()
+            page.keyboard.press('Enter')
+        assert order.locator('.photo-credit[open]').count()==1
+        assert order.evaluate('''async box=>{
+          const catalog=await Scorebook.load(),entries=box.querySelectorAll('.photo-entry');
+          const imgs=[...box.querySelectorAll('.portrait img')];
+          return imgs.length===2 && imgs.every((img,i)=>{
+            const asset=catalog.players.assets[img.src.split('/').pop().split('.')[0]];
+            const credit=entries[i],links=credit.querySelectorAll('a');
+            return ['credit','context','title','changes','version','license','capture'].every(k=>credit.innerText.includes(asset[k])) &&
+              links[0].getAttribute('href')===asset.source && links[1].getAttribute('href')===asset.licenseUrl;
+          }) && document.body.scrollWidth<=innerWidth &&
+            [...box.querySelectorAll('details')].every(d=>d.scrollWidth<=d.clientWidth+1);
+        }''')
+        toggle.press('Space')
+        assert order.locator('.photo-credit[open]').count()==0
+        page.close()
+    print('Measured order, single fallback, keyboard and touch photograph credits passed')
+
+
 def smoke(browser, out, cancelled, prior):
     page = browser.new_page(viewport={'width':1400, 'height':1000}, reduced_motion='reduce')
     page.set_default_timeout(6000)
@@ -236,7 +288,7 @@ def smoke(browser, out, cancelled, prior):
     page.route('**/assets/portraits/*',lambda r:r.abort())
     page.goto(URL+'/gallery#report');page.wait_for_selector('.analysis .portrait svg')
     wait('document.querySelectorAll(".analysis .portrait img").length===0')
-    assert page.locator('.analysis .portrait svg').count()==2
+    assert page.locator('.analysis .portrait svg').count()==2 and not page.locator('.analysis .photo-credit').count()
     page.route('**/assets/templates.json',lambda r:r.abort())
     page.goto(URL+'/')
     assert page.evaluate('''async data=>{
@@ -246,6 +298,7 @@ def smoke(browser, out, cancelled, prior):
         card.textContent.includes('Explanation survives.') && !card.querySelector('.native');
     }''',packet)
     assert not errors,errors
+    photo_controls(browser)
     print('All 30 venues at 320/390/768/1400, gallery navigation, fallback, CJK, measured & schematic validation passed')
 
 

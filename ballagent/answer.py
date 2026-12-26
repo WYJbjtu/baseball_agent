@@ -55,6 +55,7 @@ def finish(run, answer, reason, method):
             'model_http_error':'The provider returned an HTTP error. Unknown usage remains charged at its reserved bound.',
             'model_transport_failure':'The model connection failed or timed out. No automatic transport retry was made.',
             'model_schema_mismatch':'The model did not return a usable role decision.',
+            'duplicate order':'The batting order is available, but its explanation could not be reconciled with the selection.',
             'unrecognized_model_message':'The provider returned an unrecognized role message; the turn was stopped.',
             'model_refusal':'The provider declined this request.',
             'deadline':'The request reached its time limit.',
@@ -146,6 +147,7 @@ def native_material(run,*,provisional):
         # No reviewer to verify a derivation, status, or named relationship.
         # Keep fresh, stand-alone descriptive readings, not unreviewed scripts.
         usable={k for k in usable if (t:=run.tables.get(k)) and t.get('source') in ('postgres','parquet') and not t['inputs']
+                and not t.get('version',{}).get('review_calculation')
                 and any(type(value) in (int,float) for row in t['rows'] for value in row)}
     parents={p for k in usable if k in run.tables for p in run.tables[k]['inputs']}
     selected=usable.intersection(run.analysis_focus) or usable-parents

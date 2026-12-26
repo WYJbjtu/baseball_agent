@@ -1,6 +1,6 @@
 # Baseball Agent V2 comprehensive audit
 
-**Release blocked.** The last independent wave produced ten full answers and two useful partials out of sixteen. See the [acceptance decision](#acceptance-decision) for the release criteria and outstanding defects. The implementation remains available for local evaluation.
+**Release blocked.** The original audit ended with ten full answers and two useful partials out of sixteen. The [editorial follow-up](EDITORIAL_REFINEMENT.md) adds five series and [A29–A36](#editorial-follow-up-register). The latest broad series delivered nine full and four useful partial answers out of sixteen. See the [acceptance decision](#acceptance-decision) for the release criteria and outstanding defects. The implementation remains available for local evaluation.
 
 The unit of assessment is an answer received by a reader, including its actual graphics, answerable follow-ups, attribution and limitations. The intended assistant chooses a defensible strategy, learns from the available observations and documents, revises unsuccessful approaches, and explains what the results mean in baseball terms.
 
@@ -190,6 +190,25 @@ A further paired experiment changed only the configured Composer policy at launc
 
 ## Acceptance decision
 
+The following decision records the original campaign. Its thresholds still apply.
+
 **Release blocked.** Across nine engineering snapshots, 139 scored first deliveries yielded 80 full, 19 useful partial, 38 failed and two access-blocked results. These totals measure the campaign's difficulty and history, not a pass rate for a single build. The last full wave missed both quality thresholds. Correct evidence and ordinary synthesis are more reliable than the resulting interpretation. In particular, the force-play error, sign reversal, unsupported comparisons, source coverage, unresolved visual compatibility and excessive work on some requests prevent acceptance. Successful targeted corrections cannot replace fresh broad verification.
 
 The public update is a reviewed source snapshot for continued development. The report and its companion registers distinguish implemented corrections, deterministic checks and actual model behavior. No production deployment or acceptance certification accompanies it.
+
+## Editorial follow-up register
+
+The prior issues and original decision above remain in force. The [engineering review](EDITORIAL_REFINEMENT.md) separates delivered results from later repairs. The following entries extend the register.
+
+| ID | Impact and first evidence | Intervention and remaining risk |
+|---|---|---|
+| A29 | High. Subject drift and avoidable work. Orders gained unsupported fielding assignments. A hits-only follow-up also delivered a second home-run comparison. A positional selection took 49 model sends. | Carry deliverables, needed research and editorial discretion separately. Use a names-only choice for a free sequence and preserve the previous slots for an edit. Open. Misreading a position requirement or continuing an old comparison can still cause unnecessary work. |
+| A30 | Critical. F9 selected the same person twice and used incorrect rates. G1 mismatched several names. J1 assigned a player without the required experience at second base despite a large eligible population. | Inspect the position groups across all supported branches, compare by native ID and check assignments before publication. Independent controls reproduced candidate sets and exposed denominator errors. Open for complex selections and methods without verified identity edges. |
+| A31 | Critical. H5 used a runners-on result as a runners-in-scoring-position result and assigned a catcher without supporting games. M5 used the correct totals but misreported ranks and printed raw identifiers. | Keep split cells tied to their columns and review ranks within their exact groups. Preserve labels on verified full reorders. Open. A valid rank can belong to a different context and eligibility alone cannot establish fit. |
+| A32 | Critical. L6 produced two different nines after a revision. A failed fantasy card led K3 to invent a new order when asked to edit the original. | A single compiled decision drives the article and card. Check a second numbered nine even on the revised answer. Fail visibly if the previous lineup is unavailable. Open. Free prose can still repeat an order or conflict with one slot. |
+| A33 | High. A low-output recovery produced complete but erroneous OPS arithmetic and a second consumed the review allowance. H6 lost composition on transport failure. | Restart from evidence after settled exhaustion, preserve the decision through bounded redraft, delay affected previews and adapt the edit budget. A new rate example recovered correctly. No automatic transport retry. Open for mistaken explanations and finite capacity. |
+| A34 | High. J6 and L5 had verified starter rows with no recorded order. L11 lost a measured nine through a rank cutoff. A custom trend delivered accurate points but failed the receipt. | Trace game predicates, distinct game keys, separate score joins and checked ranking cutoffs. Keep population roles tied to exact verified means. Open for complex projections, unsupported names, model selection and generic images. A displayed graphic without the requested measures remains incomplete. |
+| A35 | High. Correct numbers supported overstated mechanisms. G7 misstated run scoring. G14 missed a revised pitching decision. A Finish Now summary mistook a one-pitcher increase for the major expansion. | Review event order, attribution, denominator, interval endpoints and strength of inference. Keep A6, A27 and source limitations open. Controls and arithmetic tests do not certify a rule explanation or causality. |
+| A36 | Medium. Portrait text crowded mobile layouts. Historical and pooled measurements risked suggesting a uniform was an affiliation. | Share keyboard and touch credits, historical period hints, independent club checks and neutral fallbacks. Verified component and browser coverage in the linked review. Continue checking new assets individually and include credit when redistributing images. |
+
+**Continued release block.** Nine full and thirteen useful results among the latest sixteen fall below the original 80% and 90% requirements. The serious decision conflict independently prevents acceptance. The later targeted successes do not supersede this result.

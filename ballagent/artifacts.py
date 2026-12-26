@@ -369,6 +369,14 @@ def comparisons(tables):
             groups={}
             for i,value in sorted(pairs,key=lambda p:-p[1]):groups.setdefault(value,[]).append(i)
             item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
+            if 3<=len(t['rows'])<=12 and t.get('labels') and len(pairs)==len(t['rows']):
+                ids=id_columns(t)&set(t['columns'])
+                if len(ids)==1:
+                    j=t['columns'].index(next(iter(ids)))
+                    names=[t['labels'].get(str(r[j])) for r in t['rows']]
+                    top=next(iter(groups.values()))
+                    if all(names) and len(set(names))==len(names) and len(top)<=3:
+                        item['max_in_returned_rows']={'value':max(groups),'subjects':[names[i] for i in top]}
             if club_keys:
                 ranks={};rank=1
                 for group in groups.values():
@@ -381,7 +389,17 @@ def comparisons(tables):
                 item['largest_adjacent_annual_changes']=steps
             if len(t['rows'])==2:
                 a,b=pairs[0][1],pairs[1][1]
-                if math.isfinite(b-a):item['row1_minus_row0']=b-a
+                if math.isfinite(b-a):
+                    item['row1_minus_row0']=b-a
+                    item['higher_value_row']=0 if a>b else 1 if b>a else 'tie'
+                    # Only name a side using the same verified ID edge used
+                    # for directory labels. Never use an arbitrary name cell.
+                    ids=id_columns(t)&set(t['columns'])
+                    if len(ids)==1 and a!=b and t.get('labels'):
+                        col=t['columns'].index(next(iter(ids)))
+                        names=[t['labels'].get(str(r[col])) for r in t['rows']]
+                        if all(names) and names[0]!=names[1]:
+                            item['higher_value_subject']=names[item['higher_value_row']]
                 if type(a)==type(b)==int and min(a,b)>=0:
                     item['sum_if_disjoint_additive_counts']=a+b
                 if b>=0 and (q:=quotient(b,a)) is not None:item['row1_over_row0']=q

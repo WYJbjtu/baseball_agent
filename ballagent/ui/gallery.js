@@ -34,13 +34,12 @@
       shelf.replaceChildren();const q=normalize(search.value.trim());
       for(const [id,p] of photos){
         if(!/^[0-9a-f]{64}\.webp$/.test(p.file) || !normalize([id,p.name,p.team,p.capture,...(p.aliases || [])].join(' ')).includes(q))continue;
-        const box=el('figure'),img=el('img');img.loading='lazy';img.alt=p.name;
-        img.src='/assets/portraits/'+p.file;img.onerror=()=>img.replaceWith(el('small','','Image unavailable'));
-        const a=el('a','',p.name);a.href=p.source;a.target='_blank';a.rel='noopener noreferrer';
-        const credit=el('small','',`${p.team || (p.neutral?'Neutral':'Club unverified')} · ${p.capture || 'Date unknown'} · MLBAM ${id} · ${p.credit} · `);
-        const license=el('a','',p.license);license.href=p.licenseUrl;license.target='_blank';license.rel='noopener noreferrer';
-        credit.append(license,' · crop');credit.title=p.context;
-        box.append(img,a,credit);shelf.append(box);
+        const box=el('figure'),credits=Scorebook.photoCredits();
+        const caption=el('figcaption','',p.name);
+        caption.append(el('small','','MLBAM '+id));
+        box.append(credits.portrait(p,p.name),caption);
+        credits.appendTo(box);
+        shelf.append(box);
       }
       if(!shelf.children.length)shelf.append(el('p','','No matching local portraits.'));
     }

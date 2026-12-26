@@ -263,8 +263,11 @@ class ConversationStore:
                                              **({'verify_online':True} if focus and focus.get('verify_prior') else {})}
         if run.product_meter:
             ctx=self.context[k]
-            if term.get('status')=='explained':
+            if (term.get('status')=='explained' or
+                    run.explanation and term.get('reason')=='presentation_incomplete'):
                 from .lineups import proposal_context
+                # An unmet display detail such as a matchup label does not
+                # erase a resolved nine. Keep the missing receipt below.
                 if proposal:=proposal_context(run):
                     ctx['editorial_order']=proposal
             elif continuing and pending and prior.get('editorial_order'):

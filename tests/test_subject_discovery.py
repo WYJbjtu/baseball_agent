@@ -70,7 +70,11 @@ def test_duplicate_names_and_missing_age_are_not_absent_candidates(candidates):
     assert identity.options(run)=={'player:90000101':'Pat Fox','player:90000102':'Pat Fox',
                                    'team:LAD':'Los Angeles Dodgers'}
     assert views(run,dict(kind='identity',refs=['player:90000101','team:LAD']))
-    assert not views(run,dict(kind='players',ref='t0'))  # ID alone isn't a measured role
+    card,=views(run,dict(kind='players',ref='t0'))
+    rows=list(card['records'].values())
+    assert [(r['player'],r['role'],r['metrics']['m0']['value']) for r in rows]==[
+        (90000101,'batter',2),(90000102,'batter',1),(90000103,'batter',1)]
+    assert not views(run,dict(kind='players',ref='t0',role='pitcher'))
     case=artifacts.preview('t1',w.run.tables['t1'])
     assert case['rows']==[[90000101,'L',22,1],[90000101,'R',22,1]]
     assert case['directory_labels']=={'90000101':'Pat Fox'}
@@ -130,3 +134,74 @@ def test_admitted_case_not_hidden_behind_larger_candidate_table(candidates):
     run.assessment.refs.append('t1')
     options=identity.options(run)
     assert len(options)==60 and options['player:90000101']=='Pat Fox'
+
+
+def test_shortlist_measurements_keep_child_period_and_require_parent(candidates):
+    w=candidates
+    sql(w,COHORT+' LIMIT 1')
+    result=sql(w,"""SELECT player_id,SUM(hits) AS h,SUM(at_bats) AS ab,
+         SUM(hits)/NULLIF(SUM(at_bats),0) AS sample_avg
+         FROM player_seasons WHERE role='batter' AND game_type='R'
+         AND player_id IN (SELECT DISTINCT actor FROM t0)
+         GROUP BY 1""")
+    assert result['rows']==[[90000101,1,2,.5]]
+    from test_player_profiles import pair
+    run=pair(w.run.tables['t0'],w.run.tables['t1'])
+    spec=dict(kind='players',ref='t1')
+    card,=views(run,spec)
+    row=card['records']['t1:0']
+    assert row['year']==2021 and row['role']=='batter'
+    assert row['metrics']['m0']['counts']['columns']==['h','ab']
+    assert any('t0.actor' in clause for clause in row['measurement']['clauses'])
+    del run.memory['native_tables']['t0']
+    assert not views(run,spec)
+
+
+def test_position_union_id_survives_by_ordinal_but_never_grants_measurements():
+    stm="""WITH positions AS (
+               SELECT fielder_2 AS player_id, 'C' AS spot, COUNT(DISTINCT game_pk) AS games FROM pitches GROUP BY 1
+               UNION ALL
+               SELECT fielder_6, 'SS', COUNT(DISTINCT game_pk) FROM pitches GROUP BY 1
+               UNION ALL
+               SELECT player_id, 'DH', COUNT(DISTINCT game_pk) FROM logs WHERE is_dh GROUP BY 1)
+           SELECT player_id,spot,games FROM positions WHERE games>=10"""
+    def info(s):
+        tree=sql_tools.compile_query(s,'parquet',{'pitches','logs'})[2]
+        return sql_tools.display_bindings(tree)
+    v=info(stm)
+    assert v['identity_columns']=={'player_id':'player_id'} and not v.get('statistical')
+    for change in ('404','fielder_6 + 0','game_pk'):
+        assert not info(stm.replace('fielder_6',change)).get('identity_columns')
+    for alias in ('pitcher','batter'):
+        neutral=info('SELECT player_id AS '+alias+',SUM(outs) AS outs FROM logs GROUP BY 1')
+        assert neutral['identity_columns']=={alias:'player_id'}
+        assert not neutral.get('role_columns') and not neutral.get('statistical')
+
+
+def test_joined_artifact_inherits_only_identical_checked_keys(candidates):
+    w=candidates
+    sql(w,COHORT.replace(' AS actor','').replace('actor','player_id'))
+    sql(w,"SELECT batter AS player_id,COUNT(*) AS decisions FROM pitches GROUP BY 1")
+    stmt="""WITH selected AS (SELECT a.player_id, a.observed, b.decisions FROM t0 a
+                JOIN t1 b ON a.player_id=b.player_id WHERE a.observed>=2),
+            ordered AS (SELECT *,ROW_NUMBER() OVER (ORDER BY decisions DESC) AS ordinal FROM selected)
+            SELECT * FROM ordered ORDER BY ordinal"""
+    def select(s):
+        return lab.dispatch(lab.Action(tool='execute_sql',source='artifacts',sql=s,input_artifacts=['t0','t1']),w,{})
+    page=select(stmt)
+    assert page['directory_labels']=={'90000101':'Pat Fox'}
+    joined=w.run.tables['t2']
+    assert joined['version']['identity_columns']=={'player_id':'player_id'}
+    assert not joined['version']['aggregate_columns']
+    run=request(joined)
+    # The new turn's handles can differ from the original artifact names.
+    joined['inputs']=['t1','t2']
+    run.memory['native_tables'].update(t1=w.run.tables['t0'],t2=w.run.tables['t1'])
+    assert identity.options(run)=={'player:90000101':'Pat Fox'}
+    assert not views(run,dict(kind='players',ref='t0'))
+    run.memory['native_tables'].pop('t1')
+    assert not identity.options(run)
+    for changed in (stmt.replace('a.player_id,','a.player_id + 0 AS player_id,'),
+                    stmt.replace('a.player_id=b.player_id','a.observed=b.decisions'),
+                    stmt.replace('JOIN','LEFT JOIN')):
+        assert not select(changed).get('directory_labels')

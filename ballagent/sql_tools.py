@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from . import archive, foundation_reader, pg
-from .foundation_catalog import NOTES, PITCHES, RELATIONS
+from .foundation_catalog import FIELDERS, NOTES, PITCHES, RELATIONS
 from .runtime import Stop
 from .sql_lineage import MEASURES, display_bindings, grouping_keys, variants
 
@@ -29,15 +29,19 @@ LEGACY = tuple(dict.fromkeys([*FIELDS,*CLUB_FIELDS]))
 COLUMNS = tuple(dict.fromkeys([*LEGACY,*PITCHES]))
 DEFINITIONS = {k:v[0] for k,v in FIELDS.items()} | CLUB_FIELDS | NOTES
 BASES = {'pitches','players',*RELATIONS}
+LOG_SCORE = ('In logs, final scores repeat per participant. Remove runs, against from GROUP BY. '
+             'Use MAX(runs) AS team_runs, MAX(against) AS opponent_runs within each gid, team. '
+             'For starters keep lineup_slot, player_id in the group with lineup_order=1. '
+             'Count the score only once per game and side for totals.')
 # Additional direct grouping vocabulary is NOT permission to declassify a private extract.
 GROUP_FIELDS = set('''type pitch_name pitch_number game_year bb_type launch_speed_angle hit_location
     previous_pitch_type previous_description automatic sequence_ok outs_when_up bat_score_diff home_score_diff
     if_fielding_alignment of_fielding_alignment n_thruorder_pitcher n_priorpa_thisgame_player_at_bat
     team opponent role season entry_inning exit_inning observed_order completed first_outs_when_up
     pitcher_count batter_count game_number park_code gid retro_id retro_team retro_opponent is_home lineup_slot
-    lineup_order is_pinch_hitter is_pinch_runner is_dh pitcher_order'''.split())
+    lineup_order is_pinch_hitter is_pinch_runner is_dh pitcher_order'''.split()) | set(FIELDERS)
 PLAYER_IDS = {'player_id','pitcher','batter','previous_pitcher','first_pitcher','first_batter',
-              *(f'fielder_{k}' for k in range(2,10)),*(f'{prefix}on_{k}b' for prefix in ('','first_') for k in (1,2,3))}
+              *FIELDERS,*(f'{prefix}on_{k}b' for prefix in ('','first_') for k in (1,2,3))}
 FILTER_FIELDS = {'game_type','pitch_type','stand','p_throws','pitching_team','batting_team','balls','strikes','inning','game_date','description'}
 DIMENSIONS = {'pitch_type','game_type','pitcher','batter','player_name','player_id','game_pk','game_date','inning','p_throws','stand','zone','balls','strikes','events','description'} | (set(CLUB_FIELDS)-{'at_bat_number','pitch_number'})
 ID = re.compile(r'[a-zA-Z_][a-zA-Z_0-9]{0,62}\Z', re.ASCII)
@@ -275,6 +279,8 @@ def method_notes(tree):
                          'aggregates such as COUNT_IF(condition) and COUNT(*) from logs, optionally followed '
                          'by SELECT *, DENSE_RANK() OVER (ORDER BY metric DESC) AS pos from that grouped CTE.')
         notes.append('Retrosheet participant credits: check unmatched game and player IDs; non-pitchers have NULL pitcher_order. Reduce to one side per gid before summing team runs. Do not repeat outing totals per pitch.')
+    if tree.find(exp.Having) and any(isinstance(n.this,exp.Star) for h in tree.find_all(exp.Having) for n in h.find_all(exp.Count)):
+        notes.append('COUNT(*) thresholds use rows at the current grain. Check actual opportunities: decisions, completed PA/BF, outings and team-season stints differ. For nullable measures test matched measured n.')
     if relations & {'player_seasons','team_seasons','appearances'}:
         notes.append('Keep roles separate. Each decision contributes to both a pitcher and batter. Ending IDs need not receive official credit.')
     if 'observed_order' in fields:
@@ -406,6 +412,7 @@ def plain_aggregate(tree):
 
 def execute(source,sql,years,inputs,work,*,zone=None):
     from sqlglot import exp
+    from . import populations
     run=work.run
     if source not in ('parquet','postgres','artifacts'):raise ToolError('unknown SQL source')
     if source!='artifacts':years_ok(years)
@@ -509,6 +516,9 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     feedback=release_blocker(tree,inputs,pitch_columns=cols)
     local=bool(feedback)
     if local:
+        if ('logs' in native and tree.find(exp.Group)
+                and any(c.name.lower() in ('runs','against') for c in tree.find_all(exp.Column))):
+            feedback+=' '+LOG_SCORE
         if source!='artifacts':scope_info.update(aggregate_input(tree,inputs))
         if not scope_info.get('aggregate_input'):scope_info['release_feedback']=feedback
     if source=='artifacts' and private_input and not local:
@@ -568,6 +578,7 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             if heavy(plan):raise ToolError('estimated workload too large; narrow or pre-aggregate the join')
             run.db_call('execute_sql');run.event('sql_execution',source=source)
             cur.execute(actual);out=result_table(cur,spatial_meta=spatial_meta)
+        if not (local or spatial_meta):populations.inspect(tree,out,scope_info)
         return out|{'local_only':local},actual,{**scope_info,'snapshot':snapshot,'transaction_utc':stamp.isoformat(),'postgres_version':pg_version,'observed_at':meta['observed_at'],'years':years,'date_coverage':span}
     from .duck_worker import run_query
     out,stamps,spans=run_query(run,source,command=command,root=str(work.root) if source=='parquet' else None,
@@ -580,9 +591,15 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             raise ToolError('No source group has both the qualifying count and statistic in a returned cell. '+pivot_check)
     if stamps:scope_info['partitions']=stamps
     if spans:scope_info['source_spans_not_census']=spans
+    if source=='parquet' and inputs and not (private_input or local or spatial_meta):
+        from .sql_lineage import shortlist_binding
+        if binding:=shortlist_binding(tree,inputs,out):
+            scope_info.update(statistical=binding,shortlist_digest=next(iter(inputs.values()))['digest'])
     if source=='artifacts' and not private_input and not local:
         from .sql_lineage import measured_projection
+        from .identity import joined_keys
         scope_info.update(measured_projection(tree,inputs,out))
+        scope_info.update(joined_keys(tree,inputs,out))
     if private_input and not local:
         # A group of one would copy its dimension values without reducing
         # any rows. Require an actual count witnessing aggregation, and never
@@ -599,4 +616,5 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         if local:
             scope_info['release_feedback']=('Private extract: a group did not demonstrate reduction or a mean '
                                             'had just one measurement. Use fewer dimensions or a broader eligible sample.')
+    if not (local or spatial_meta or private_input):populations.inspect(tree,out,scope_info)
     return out|{'local_only':local},command,{**scope_info,'years':years,'inventory_ref':(run.source_catalog or {}).get('archive',{}).get('inventory_ref')}

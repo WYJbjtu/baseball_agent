@@ -112,6 +112,8 @@ def summary(run):
             'schema_errors':counts['schema_error'],'assessment_unavailable':counts['assessment_unavailable'],
             'phase_deadlines':counts['phase_deadline'],
             'assistance_requests':counts['tool_request'],'assistance_delegations':counts['assistance_delegated'],
+            'editorial_checks':counts['editorial_check']+counts['editorial_redraft'],
+            'editorial_redrafts':counts['editorial_redraft'],
             'generation_recoveries':counts['generation_recovery'],'model_sends':sends,
             'estimated_model_nano_usd':sum(s['estimated_nano_usd'] or 0 for s in sends),
             'unpriced_sends':sum(s['estimated_nano_usd'] is None for s in sends)}

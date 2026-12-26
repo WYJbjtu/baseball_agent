@@ -91,7 +91,10 @@ def invocation(config, role, run, data):
     """Choose effort from the execution state, not words in the question."""
     params=config.parameters()
     if run.recovering_role==role:
-        if config.recovery=='direct':return {'thinking':{'type':'disabled'}}
+        if config.recovery=='direct':
+            if role=='composer' and config.model=='deepseek-flash':
+                return {'thinking':{'type':'disabled'},'temperature':0.15}
+            return {'thinking':{'type':'disabled'}}
         return params
     if not config.adaptive or run.limits.profile!='local':return params
     if role=='analytics':
@@ -105,7 +108,7 @@ def invocation(config, role, run, data):
     # synthesis. Escalate only on actual review work, not the tool count.
     if role in ('judge','composer'):
         direct={'thinking':{'type':'disabled'}}
-        if config.model=='deepseek-flash' and (role=='judge' or data.get('analysis_tables')):
+        if config.model=='deepseek-flash' and (role=='judge' or data.get('analysis_tables') or data.get('selected_order')):
             direct['temperature']=0.2
         if (data.get('format_errors') or data.get('failed_selections') or data.get('article_only')
                 or run.finishing() or run.acquisition_stop or run.finalizing_for_capacity):return direct
@@ -116,13 +119,23 @@ def invocation(config, role, run, data):
                     or data.get('pick') or len(data.get('passages',[]))>1):return params
             return direct
         if 'counts_to_trace' in data and 'within_card_only' in data:
+            # A short edit response still competes with reasoning for
+            # output. Avoid repeating an exhausted generation policy.
+            if config.output<=1024 or any(e['event']=='generation_recovery' and e['role']==role
+                                          for e in run.events):return direct
             return {**params,'reasoning_effort':'low'}
+        if data.get('selected_order') or data.get('editorial_retry') or data.get('selecting_order'):
+            return direct
         if data.get('conflicts_not_findings') or len(data.get('visual_refs',[]))>1:return params
+        if data.get('reading_not_evidence',{}).get('deliverables'):
+            return {**params,'reasoning_effort':'low'}
         # Mapping several scopes into an article or a requested diagram needs
         # a consistency check even when no sandbox raster was attached.
         objectives=data.get('reading_not_evidence',{}).get('objectives') or ()
         # Check the direction of changes in supplied arithmetic and the
         # attribution of multi-grain results, including text-only turns.
+        if run.explanation and data.get('reading_not_evidence'):
+            return {**params,'reasoning_effort':'low'}
         exercise=run.explanation and len(re.findall(r'\d+(?:\.\d+)?',data.get('question','')))>=3
         if (exercise or (data.get('analysis_tables') and not run.simple_analysis)
                 or data.get('visual_refs') or data.get('inspection_complete') or data.get('requested_graphics')
