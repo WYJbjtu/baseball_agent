@@ -54,6 +54,10 @@ This sync begins at public `a03491171a46d8fa3bdf4feaf1030e531b1dccb2`. Export th
 
 This sync starts on public `658b16acbfc6fc19fb7063e3e7bd677ba47282bf`. The additions are `ballagent/{comparison,processing,providers,responses}.py`, `tools/provider_{smoke,reconcile}.py`, five synthetic test modules for comparison, local source scope, processing, OpenAI and study allocations, the [reliability review](engineering/EVIDENCE_COMPARISON_RELIABILITY.md) and the [provider study](engineering/OPENAI_PROVIDER_AND_CROSS_MODEL_STUDY.md). Other edits are to existing runtime, browser, tests, ablation utilities, README and this file. Preserve separate corrections, integration, experiment and follow-up commits on the public parent with development trailers. No new data or media. Never export local secrets, operator profiles, private schedules, grading packets, prompts, submitted SQL, provider responses, usage databases, account information or development ancestry.
 
+## Local model substitution and evidence processing
+
+This update starts on public `6fb1869d1545e2c39db7e1b5927f583f25bdab6d`. New shareable paths are `ballagent/sql_observation.py`, `tests/test_{research_hardening,retained_measurements,substitution_budget}.py` and the [engineering report](engineering/FULL_CAPABILITY_MODEL_SUBSTITUTION.md). Other changes cover existing product, test, study and documentation files. Preserve the provider, independent reliability, measurement, operational and follow-up changes as separate commits on the public parent with development trailers. The report contains aggregate findings and instructions. Omit private job schedules, prompts, answer keys, analysis code from investigations, figures, traces, independent evaluation scripts, receipts, settings, licensed source files and all ledger and account material.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
