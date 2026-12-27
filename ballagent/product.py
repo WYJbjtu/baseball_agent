@@ -224,7 +224,9 @@ def transaction():
     path = directory()/'usage.sqlite3'
     os.close(private_fd(path, os.O_RDWR | os.O_CREAT))
     try:
-        with closing(sqlite3.connect(path, timeout=1)) as c, c:
+        # Parallel study workers may queue behind a synchronous settlement.
+        # Wait locally for the writer lock, never replay a model request.
+        with closing(sqlite3.connect(path, timeout=10 if studying() else 1)) as c, c:
             c.execute('PRAGMA synchronous=FULL')
             c.execute('BEGIN IMMEDIATE')
             c.execute('''CREATE TABLE IF NOT EXISTS sends(id INTEGER PRIMARY KEY, request TEXT NOT NULL,
