@@ -269,9 +269,12 @@ def _units(run, *, scoped=False):
             if tab.get('local_only'):continue
             if digest not in seen:
                 from .artifacts import figure
-                bars=(tab.get('source')=='python' and tab.get('version',{}).get('raster_bars')
-                      and figure(tab)==row['figure'])
-                yield 'python', None, [{'raster_bars':True}] if bars else []
+                plot=None
+                if tab.get('source')=='python':
+                    if tab.get('version',{}).get('raster_bars'):plot='bars'
+                    elif tab.get('raster_scatter'):plot='relationship'
+                if plot and figure(tab)!=row['figure']:plot=None
+                yield 'python', None, [dict(plot=plot,digest=digest)]
                 seen.add(digest)
 
 
@@ -323,7 +326,31 @@ def _covered_member(kind,member,scopes):
     return bool(matched) and all(_matches(member,s) for s in matched)
 
 
-def _coverage(run):
+def _explain(deficit, units, assigned, needs):
+    """Classify only unmatched units. This pass cannot satisfy any request."""
+    extra=[u for i,u in enumerate(units) if i not in assigned]
+    absent=deficit.copy()
+    scope,plot=Counter(),Counter()
+    for kind in deficit:
+        for unit in extra.copy():
+            name,_,scopes=unit
+            if not absent[kind]:break
+            if name in FAMILIES.get(kind,(kind,)) or name=='python' and scopes[0]['plot']==kind:
+                scope[kind]+=1
+                absent[kind]-=1
+                extra.remove(unit)
+    for name,_,scopes in extra:
+        if name=='python':
+            kind=next((k for k in deficit if absent[k] and k in FAMILIES['chart']),None)
+            if kind:
+                plot[kind]+=1
+                absent[kind]-=1
+    figures={units[k][2][0]['digest']:needs[slot[0]]['kind'] for k,slot in assigned.items()
+             if units[k][0]=='python' and units[k][2][0]['plot']==needs[slot[0]]['kind']}
+    return dict(unconfirmed_scope=dict(scope),unconfirmed_plot=dict(plot),absent=dict(+absent),matched_figures=figures)
+
+
+def _coverage(run, receipt=None):
     """One-to-one assignment: a broad request must not consume the only specific match."""
     needs = run.task.visuals
     if not needs:
@@ -359,11 +386,10 @@ def _coverage(run):
             group = groups[0] if repeat else groups[j] if j < len(groups) else []
             kinds = FAMILIES.get(need['kind'], (need['kind'],))
             minimum=need.get('measures_per_entry')
-            # One delivered raster can meet one unscoped bar request. Its
-            # artist type cannot bind any named player, year or filter.
+            # A raster can establish a plot type only. A statistical scatter
+            # cannot verify a plate-location plot, subject, year or filter.
             candidates = [k for k, (kind, index, scopes) in enumerate(units)
-                          if (kind in kinds or need['kind']=='bars' and kind=='python' and
-                              not group and scopes==[{'raster_bars':True}]) and
+                          if (kind in kinds or kind=='python' and not members and scopes[0]['plot']==need['kind']) and
                           (not minimum or measures.get(index,0)>=minimum) and
                           all(_covered_member(kind,m,scopes) for m in group)]
             slots.append((i, bool(group or minimum), candidates))
@@ -388,6 +414,7 @@ def _coverage(run):
         if gap := need['count'] - fulfilled[i]:
             deficit[need['kind']] += gap
             due.append(need)
+    if receipt is not None:receipt.update(_explain(deficit,units,assigned,needs))
     return dict(deficit), due, matched
 
 
@@ -455,10 +482,13 @@ def report(run):
     accepts = {kind: list(FAMILIES.get(kind, (kind,))) for kind in required}
     if 'bars' in accepts and any(v['kind']=='bars' and not v.get('members') for v in run.task.visuals):
         accepts['bars'].append('python bar plot')
-    deficit, _, matched = _coverage(run)
+    if 'relationship' in accepts and any(v['kind']=='relationship' and not v.get('members') for v in run.task.visuals):
+        accepts['relationship'].append('python scatter plot')
+    detail={}
+    deficit, _, matched = _coverage(run,detail)
     return dict(requested=required, accepts=accepts, available=list(dict.fromkeys(available)), catalog=catalog,
                 selector_options=selectors,
                 acquired=acquired, judge=reviewed, admitted=admitted,
                 composer=offered, selected=selected, compiled=compiled, rejected=rejected,
                 normalized=normalized, repair_attempted=attempted, repaired=repaired,
-                delivered=sent, missing=deficit, matched_items=matched)
+                delivered=sent, missing=deficit, matched_items=matched, **detail)

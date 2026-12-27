@@ -241,3 +241,30 @@ test('measured orders and their identity tags share a local season-aware portrai
   const [invalid]=await placed(identity);
   assert.doesNotMatch(invalid.textContent,/Photo/);
 });
+
+test('visual feedback distinguishes incomplete scope, unknown plot and missing items',()=>{
+  class Element {
+    children=[]; textContent='';
+    addEventListener(){}
+    append(...items){this.children.push(...items);}
+    after(el){this.notice=el;}
+  }
+  const ctx=vm.createContext({document:{getElementById:()=>new Element(),createElement:()=>new Element()},
+    fetch:async()=>({ok:true,json:async()=>({capabilities:{archive:{},postgres:{}},web_routes:[]})})});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../ballagent/ui/client.js'),'utf8'),ctx);
+  const inspect=(detail,digest)=>{
+    const card={answerBody:new Element(),pendingFigures:1};
+    ctx.visualInspector(card,{requested:{bars:1},delivered:{python:1},accepts:{bars:['bars']},
+      missing:{},acquired:[],judge:[],composer:[],available:[],selected:[],compiled:[],rejected:[],...detail},'supported');
+    card.checkVisuals();
+    card.onVisual('python',1,null,null,digest);
+    return card.answerBody.notice.textContent;
+  };
+  const matched={matched_figures:{first:'bars'}};
+  assert.equal(inspect(matched,'first'),'');
+  assert.match(inspect(matched,'other'),/could not display bars/);
+  const gap={missing:{bars:1}};
+  assert.match(inspect({...gap,unconfirmed_scope:gap.missing}),/Scope or statistic unconfirmed/);
+  assert.match(inspect({...gap,unconfirmed_plot:gap.missing}),/Figure type unconfirmed/);
+  assert.match(inspect({...gap,absent:gap.missing}),/No additional item delivered/);
+});

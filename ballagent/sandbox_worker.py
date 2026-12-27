@@ -28,6 +28,34 @@ getrandom uname sysinfo sched_getaffinity sched_yield getrusage getrlimit times 
     c.seccomp_release(ctx)
 
 
+def scatter_plot(figure):
+    """Only identify marker geometry. No claim about the axes or population."""
+    try:
+        import numpy as np
+        from matplotlib.collections import PathCollection
+        axis,=figure.axes
+        marks,=axis.collections
+        if (not figure.get_visible() or not axis.get_visible() or axis.name!='rectilinear'
+                or any(a.get_units() is not None for a in (axis.xaxis,axis.yaxis))
+                or type(marks) is not PathCollection or not marks.get_visible()
+                or marks.get_offset_transform() is not axis.transData or marks.get_clip_path() is not None
+                or not marks.get_paths() or any(not len(p.vertices) for p in marks.get_paths())
+                or not 2<=len(marks.get_offsets())<=65536
+                or not len(marks.get_sizes()) or not np.all(marks.get_sizes()>0)
+                or not len(marks.get_facecolors()) or not np.all(marks.get_facecolors()[:,3]>0)):
+            return False
+        points=axis.transData.transform(np.ma.filled(marks.get_offsets(),np.nan))
+        x,y=points.T
+        inside=np.isfinite(x)&np.isfinite(y)
+        for box in (axis.bbox,figure.bbox):
+            left,bottom,right,top=box.extents
+            inside&=(x>=left)&(x<=right)&(y>=bottom)&(y<=top)
+        return len(np.unique(points[inside].round(),axis=0))>=2
+    except Exception:
+        # An unsupported artist must not interrupt capture or change result data.
+        return False
+
+
 def main():
     confine()
     sys.path.append('/packages')
@@ -87,6 +115,7 @@ def main():
                      for marks in axis.containers if isinstance(marks,BarContainer)
                      for patch in marks.patches)
             value={'__figure_png__':base64.b64encode(image.getvalue()).decode('ascii'),'values':value,'__bars__':bars}
+            if not bars and scatter_plot(figure):value['__scatter__']=True
         elif isinstance(value,dict) and '__figure_png__' in value:
             raise ValueError('Assign a Matplotlib figure for automatic capture.')
         def native(obj):

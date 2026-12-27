@@ -641,6 +641,9 @@ def calculate(a,work,inputs,lineage):
             version['subjects']=[subjects[0]]
     years=a.years if source in ('parquet','postgres') else sorted({y for t in inputs.values() for y in t['years']})
     digest=sha256(json.dumps([source,years,out],sort_keys=True,allow_nan=False).encode()).hexdigest()
+    # Delivery-only metadata stays outside measurement digests and prompt versions.
+    if source=='python' and out.get('png') and not private and value.get('__scatter__') is True:
+        out['raster_scatter']=True
     return dict(**out,code=code,executed=executed,source=source,years=years,version=version,inputs=list(inputs),digest=digest,lineage={s:sorted(ys) for s,ys in lineage.items() if ys})
 
 

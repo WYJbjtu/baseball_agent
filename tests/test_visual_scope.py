@@ -37,6 +37,10 @@ def test_identity_year_pitch_and_competition_are_bound_together(rows, gap):
     assert receipt['delivered'] == {'players':len(rows)}
     assert receipt['missing'] == ({'players':gap} if gap else {})
     assert receipt['matched_items'] == ([] if gap == 2 else [0])
+    absent=2-len(rows)
+    assert receipt['absent'].get('players',0)==absent
+    assert receipt['unconfirmed_scope'].get('players',0)==gap-absent
+    assert not receipt['unconfirmed_plot']
     assert delivery.terminal(run)['status'] == ('partial' if gap else 'supported')
     assert 'Test Player' not in str(receipt) + str(run.events)
     assert delivery.outstanding(run) == (run.task.visuals if gap else [])

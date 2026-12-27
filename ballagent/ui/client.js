@@ -128,7 +128,7 @@ function analysisTables(card, data) {
       if(near)near.after(img);else if(body.className==='analysis')body.append(img);else body.after(img);
       get({format:'png'}).then(r=>r.blob()).then(blob=>{
         const url=URL.createObjectURL(blob);
-        img.onload=()=>{URL.revokeObjectURL(url);card.onVisual?.('python',1);};
+        img.onload=()=>{URL.revokeObjectURL(url);card.onVisual?.('python',1,null,null,identity);};
         img.onerror=()=>{URL.revokeObjectURL(url);card.onVisual?.('python',0,'PNG decode failed');};img.src=url;
       }).catch(()=>{img.alt='Figure unavailable in this conversation.';card.onVisual?.('python',0,'PNG unavailable or expired');});
       const download=document.createElement('button'); download.textContent='Download PNG';download.addEventListener('click',async()=>{try{
@@ -219,23 +219,32 @@ function visualInspector(card,receipt,disposition){
     card.visualFailure=true;notice.hidden=false;notice.textContent=`Partial visual delivery · ${reason}.`;
     if(card.disposition && ['supported','explained','measured'].includes(disposition))card.disposition.textContent='partial · visual delivery incomplete';
   }
-  if(Object.keys(receipt.missing).length)incomplete('missing requested kind or scope: '+counts(receipt.missing));
+  const gaps=[];
+  for(const [label,items] of [
+    ['Scope or statistic unconfirmed',receipt.unconfirmed_scope],
+    ['Figure type unconfirmed',receipt.unconfirmed_plot],
+    ['No additional item delivered',receipt.absent],
+  ]){
+    if(items && Object.keys(items).length){
+      line(label,counts(items));
+      gaps.push(label+' · '+counts(items));
+    }
+  }
+  if(gaps.length)incomplete(gaps.join('. '));
+  else if(Object.keys(receipt.missing).length)incomplete('Request unconfirmed · '+counts(receipt.missing));
   // Settle against actual, distinct records. A failed optional sibling (or
   // a missing portrait) need not invalidate a complete comparison.
-  const seen=new Set(),placedItems=new Set();let placed=false;
+  const seen=new Set(),placedItems=new Set(),plots=new Map();let placed=false;
   card.checkVisuals=()=>{
     placed=true;
     if(card.pendingFigures)return;
     browser.textContent='Browser: '+counts(Object.fromEntries(rendered));
-    if(rendered.get('python') && Object.keys(receipt.missing).some(k=>['trend','bars','relationship','scatter'].includes(k))){
-      incomplete('the figure is visible, but its requested type or scope could not be verified automatically · '+counts(receipt.missing));
-    }
     if(card.visualFailure)return;
     if(receipt.matched_items?.some(i=>!placedItems.has(i))){
       incomplete('could not display a requested comparison member · see Visual delivery');return;
     }
     for(const [kind,n] of Object.entries(receipt.requested)){
-      const got=receipt.accepts[kind].reduce((sum,k)=>sum+(rendered.get(k)||0),0);
+      const got=receipt.accepts[kind].reduce((sum,k)=>sum+(rendered.get(k)||0),plots.get(kind)||0);
       if(got<n){incomplete(`could not display ${kind} · see Visual delivery`);break;}
     }
   };
@@ -247,7 +256,11 @@ function visualInspector(card,receipt,disposition){
       const key=kind+': '+reason;issues.set(key,(issues.get(key)||0)+1);
       failure.textContent=counts(Object.fromEntries(issues));
     }
-    if(kind==='python')card.pendingFigures--;
+    if(kind==='python'){
+      card.pendingFigures--;
+      const plot=receipt.matched_figures?.[index];
+      if(n && plot)plots.set(plot,(plots.get(plot)||0)+1);
+    }
     if(placed)card.checkVisuals();
   };
 }

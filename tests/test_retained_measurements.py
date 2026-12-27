@@ -148,11 +148,68 @@ result={'total':sum(values)}
     r.task.visuals=[dict(kind='bars',count=1,quote='Bars')]
     report=visual_delivery.report(r)
     assert report['delivered']=={'python':1} and not report['missing']
+    assert report['matched_figures']=={artifacts.figure(r.memory['native_tables']['t1'])['sha256']:'bars'}
     r.task.visuals.append(dict(kind='python',count=1,quote='Python figure'))
     assert sum(visual_delivery.report(r)['missing'].values())==1
     r.task.visuals.pop()
     r.task.visuals[0]['members']=[dict(year=2021)]
     assert visual_delivery.report(r)['missing']=={'bars':1}
+    assert visual_delivery.report(r)['unconfirmed_scope']=={'bars':1}
     r.task.visuals[0].pop('members')
     r.memory['native_tables']['t1']['version'].pop('raster_bars')
     assert visual_delivery.report(r)['missing']=={'bars':1}
+    assert visual_delivery.report(r)['unconfirmed_plot']=={'bars':1}
+
+
+def test_scatter_artist_confirms_only_one_unscoped_relationship(desk):
+    if lab.sandbox.health()['state']!='verified isolated interpreter':pytest.skip('isolated interpreter unavailable')
+    w=workbench(desk)
+    sql(w,'SELECT pitcher, COUNT(*) AS n FROM pitches GROUP BY pitcher')
+    r=w.run
+    lab.tool(lab.Action(tool='execute_python',input_artifacts=['t0'],code="""
+from matplotlib.figure import Figure
+figure=Figure(figsize=(3,2))
+x,y=zip(*t0['rows'])
+figure.subplots().scatter(x,y)
+result={'total':sum(y)}
+"""),w,{})
+    answer.assess(w.question,[],ProductVerdict(findings={'o0':['t1']}),r)
+    need=dict(kind='relationship',count=1,quote='Scatter plot')
+    r.task.visuals=[need]
+    report=visual_delivery.report(r)
+    digest=artifacts.figure(r.memory['native_tables']['t1'])['sha256']
+    assert report['matched_figures']=={digest:'relationship'} and not report['missing']
+    r.task.visuals=[dict(need,count=2)]
+    assert visual_delivery.report(r)['absent']=={'relationship':1}
+    r.task.visuals=[dict(need,members=[dict(year=2021)])]
+    assert visual_delivery.report(r)['unconfirmed_scope']=={'relationship':1}
+    r.task.visuals=[dict(need,kind='scatter')]
+    assert visual_delivery.report(r)['missing']=={'scatter':1}
+    r.task.visuals=[need]
+    r.memory['analytical_focus']['tables'][0]['figure']['sha256']='changed'
+    assert visual_delivery.report(r)['unconfirmed_plot']=={'relationship':1}
+
+
+def test_scatter_requires_distinct_visible_numeric_points():
+    from matplotlib.figure import Figure
+    from ballagent.sandbox_worker import scatter_plot
+    f=Figure()
+    axis=f.subplots()
+    points=axis.scatter([1,2],[2,1])
+    axis.autoscale_view()
+    assert scatter_plot(f)
+    points.set_visible(False)
+    assert not scatter_plot(f)
+    points.set_visible(True)
+    axis.set_xlim(0,1.5)
+    assert not scatter_plot(f)
+    axis.clear()
+    axis.scatter(['A','B'],[2,1])
+    assert not scatter_plot(f)
+    axis.clear()
+    axis.scatter([1,2],[2,1],alpha=0)
+    assert not scatter_plot(f)
+    axis.clear()
+    axis.scatter([1,2],[2,1])
+    axis.set_position([2,2,1,1])
+    assert not scatter_plot(f)
