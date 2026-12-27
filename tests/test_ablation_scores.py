@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tools.ablation_scores import blind, report
+from tools.ablation_scores import blind, continuation_pins, report
 
 
 def write(path, value):
@@ -142,6 +142,46 @@ def test_grade_continued_schedule_once(tmp_path):
     write(next_block, dict(plan, jobs=[dict(job, model='P')]))
     with pytest.raises(ValueError, match='continuation job'):
         blind([(original, root)], tmp_path / 'invalid', continuations={original: [next_block]})
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_nested_continuations_require_the_innermost_receipt(tmp_path, reverse):
+    original, root = batch(tmp_path, 'a')
+    plan = json.loads(original.read_bytes())
+    first, second = root / 'first', root / 'second'
+    outer = write(first, dict(plan, jobs=plan['jobs'][1:]))
+    inner = write(second, dict(plan, jobs=plan['jobs'][2:]))
+    jobs = plan['jobs']
+    write(root / 'a1' / 'job.json', dict(manifest=outer, job=jobs[1]))
+    write(root / 'a2' / 'job.json', dict(manifest=inner, job=jobs[2]))
+    blocks = [second, first] if reverse else [first, second]
+    review = tmp_path / 'review'
+    blind([(original, root)], review, continuations={original: blocks})
+    key = json.loads((review / 'key.json').read_bytes())
+    assert len(key) == 3
+    assert {v['name']: v['manifest'] for v in key.values()} == {
+        'a0': sha256(original.read_bytes()).hexdigest(), 'a1': outer, 'a2': inner}
+    write(root / 'a2' / 'job.json', dict(manifest=outer, job=jobs[2]))
+    with pytest.raises(ValueError, match='match manifest'):
+        blind([(original, root)], tmp_path / 'invalid', continuations={original: blocks})
+
+
+def test_continuation_sets_must_be_disjoint_or_strictly_nested(tmp_path):
+    original, root = batch(tmp_path, 'a')
+    plan = json.loads(original.read_bytes())
+    jobs = plan['jobs']
+    first, second = root / 'first', root / 'second'
+    outer = write(first, dict(plan, jobs=jobs[:2]))
+    sibling = write(second, dict(plan, jobs=jobs[2:]))
+    assert continuation_pins(original, plan, [first, second]) == {
+        'a0': outer, 'a1': outer, 'a2': sibling}
+    for invalid in (jobs, [], jobs[1:], jobs[1::-1], [dict(jobs[0], model='P')]):
+        write(second, dict(plan, jobs=invalid))
+        with pytest.raises(ValueError, match='continuation job'):
+            continuation_pins(original, plan, [first, second])
+    write(second, dict(plan, jobs=jobs[:1], processing='common'))
+    with pytest.raises(ValueError, match='changed study controls'):
+        continuation_pins(original, plan, [first, second])
 
 
 def test_score_components_and_preserve_missing(tmp_path):

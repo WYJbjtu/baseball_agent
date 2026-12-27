@@ -76,22 +76,26 @@ def _item(folder, job, case):
 
 
 def continuation_pins(manifest, frozen, subsets):
-    """Verify an unchanged, disjoint subset of an interrupted schedule."""
-    # An operator may have scheduled untouched jobs under a new manifest
-    # after an interruption. Validate each subset against the entire
-    # original schedule. Never count a new job or skip an absent one.
+    """Bind each job to the smallest unchanged continuation containing it."""
     expected = {job['name']: job for job in frozen['jobs']}
-    bindings = {}
+    blocks = {}
     for path in subsets:
         path = Path(path)
         subset, _ = load(path)
         if dict(subset, jobs=[]) != dict(frozen, jobs=[]):
             raise ValueError('changed study controls')
-        for job in subset['jobs']:
-            name = job['name']
-            if name in bindings or expected.get(name) != job:
-                raise ValueError('changed or duplicate continuation job')
-            bindings[name] = sha256(path.read_bytes()).hexdigest()
+        names = frozenset(job['name'] for job in subset['jobs'])
+        if (not names or not names < expected.keys() or names in blocks
+                or any(expected.get(job['name']) != job for job in subset['jobs'])):
+            raise ValueError('changed or duplicate continuation job')
+        if any(names & other and not (names < other or other < names) for other in blocks):
+            raise ValueError('partially overlapping continuation jobs')
+        blocks[names] = sha256(path.read_bytes()).hexdigest()
+    # After another pause, only unclaimed jobs can move to a child block.
+    # Require its exact receipt pin even if the caller listed it first.
+    bindings = {}
+    for names in sorted(blocks, key=len, reverse=True):
+        bindings.update(dict.fromkeys(names, blocks[names]))
     return bindings
 
 
