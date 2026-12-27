@@ -186,3 +186,53 @@ def test_reconciliation_rejects_a_settled_wrong_identity(tmp_path,monkeypatch,re
     (dest/'0.id').write_text(meter.request)
     with pytest.raises(ValueError,match='unverified response identity'):
         reconcile(plan,tmp_path)
+
+
+@pytest.mark.parametrize('projection', ['*', 'speed, sample', 'speed + 1 AS adjusted, sample', '*, sample + 1 AS extra'])
+def test_singleton_witness_survives_raw_and_grouped_ctes(desk,research,projection):
+    w=workbench(desk)
+    table=sql(w,f"""WITH raw AS (
+        SELECT pitcher,release_speed AS v,pitch_type FROM pitches WHERE game_type='R'
+    ), grouped AS (
+        SELECT pitcher,COUNT(*) AS sample,
+               AVG(v) FILTER (WHERE pitch_type='FF') AS speed
+        FROM raw GROUP BY GROUPING SETS ((pitcher),())
+    )
+    SELECT {projection} FROM grouped WHERE sample>=2 ORDER BY sample""")
+    assert 'rows' not in table and 'one measured observation' in table['access']
+    assert not lab.retain_tables(w.run,w.run.tables)
+
+
+def test_filtered_projections_preserve_groups_and_do_not_expose_hidden_flags(desk,research):
+    w=workbench(desk)
+    query="""WITH grouped AS (
+        SELECT pitcher, pitch_type, COUNT(release_speed) AS n, AVG(release_speed) AS speed
+        FROM (SELECT * FROM pitches) raw GROUP BY pitcher, pitch_type
+    ), projected AS (
+        SELECT n AS sample, speed AS value FROM grouped
+    ) """
+    result=sql(w,query+'SELECT * FROM projected WHERE sample>=2')
+    assert result['columns']==['sample','value'] and result['rows']==[[2,95.]]
+    assert sql(w,query+'SELECT *, sample+1 AS extra FROM projected WHERE sample>=2')['rows']==[[2,95.,3]]
+    assert 'rows' not in sql(w,query+'SELECT value FROM projected WHERE sample=1')
+    assert sql(w,query+'SELECT sample FROM projected WHERE sample=1')['rows']==[[1]]*4
+
+
+def test_joined_projected_pitch_key_must_still_show_reduction(staged,research):
+    w=sealed(staged)
+    result=sql(w,"""WITH base AS (
+        SELECT game_pk AS game_id,at_bat_number AS pa,pitch_number AS sequence_no,release_speed AS speed
+        FROM pitches
+    ) SELECT p.game_id,AVG(p.speed) AS v FROM base p
+      JOIN appearances a ON p.game_id=a.game_pk GROUP BY 1""")
+    assert 'rows' not in result and 'one measured observation' in result['access']
+
+
+def test_selected_alias_cannot_hide_singleton_measurements(desk,research):
+    w=workbench(desk)
+    table=sql(w,"""WITH grouped AS (
+        SELECT game_pk,AVG(release_speed) AS v,v+1 AS shifted FROM pitches GROUP BY 1
+    ), projected AS (
+        SELECT *,shifted+1 AS adjusted FROM grouped
+    ) SELECT adjusted FROM projected""")
+    assert 'rows' not in table and 'one measured observation' in table['access']
