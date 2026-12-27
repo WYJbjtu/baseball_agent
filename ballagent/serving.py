@@ -118,7 +118,7 @@ def describe(run):
     observations = [c for y in index.values() for c in y['observed'].values()]
     relations = set.intersection(*(set(y['relations']) for y in index.values()))
     view.update(edition=root.name if re.fullmatch(r'edition-[-.\w]{1,80}', root.name) else 'sealed',
-                seal=seal, pitch_fields=len(sql_tools.schema('parquet', years, work)),
+                seal=seal, pitch_fields=0 if providers.common() else len(sql_tools.schema('parquet', years, work)),
                 relations=sorted({'pitches', *relations} & foundation_reader.analytical_sources(run)), directory_ids=len(foundation_names.directory(root, run)),
                 statcast_dates=[min(c['first'] for c in observations), max(c['last'] for c in observations)],
                 decisions=sum(c['rows'] for c in observations), games=sum(c['games'] for c in observations))
