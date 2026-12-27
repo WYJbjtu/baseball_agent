@@ -613,6 +613,8 @@ def calculate(a,work,inputs,lineage):
         import sys
         from importlib import metadata
         version={'runtime':'bubblewrap/seccomp','python':sys.version.split()[0],'packages':{}}
+        if out.get('png') and not private and value.get('__bars__') is True:
+            version['raster_bars']=True
         if private:version['release_feedback']='Python over private inputs stays local. Aggregate the authorized native source in SQL first, then run Python on the eligible result.'
         for package in ('numpy','pandas','scipy','matplotlib'):
             try:version['packages'][package]=metadata.version(package)
@@ -700,7 +702,7 @@ def reusable_tables(run,memo):
     return allowed
 
 
-def table_focus(run,memo,mapping=None):
+def _measurement_focus(run,memo,mapping=None,age=0):
     """Project only native handles and scope. Reuse values via the imported artifacts."""
     focus=memo.get('analytical_focus',{})
     saved=reusable_tables(run,memo) if mapping is None else run.tables
@@ -709,19 +711,47 @@ def table_focus(run,memo,mapping=None):
         key=item['ref'] if mapping is None else mapping.get(item['ref'])
         if key not in saved:continue
         t=saved[key]
+        # Only the latest focus can supply an implicit person binding.
         tables.append({'ref':key,'source':t['source'],'years':t['years'],
-                       'version':{'subjects':t['version'].get('subjects',[])}})
+                       **({'older_measurement':age} if age else {}),
+                       'version':{'subjects':[] if age else t['version'].get('subjects',[])}})
     if tables:return {'request':focus['request'],'tables':tables}
 
 
+def table_focus(run,memo,*,restore=False):
+    """Recheck each snapshot independently, then rebind its local input IDs.
+
+    A method mentioning t0 may now use t3. Preserve the method and show that
+    mapping explicitly. Never turn a missing private ancestor into a live ID.
+    """
+    origins={};views={}
+    for age,packet in enumerate((memo,*memo.get('earlier_measurements',()))):
+        if not (focus:=_measurement_focus(run,packet,age=age)):continue
+        request=focus['request']
+        if restore:
+            mapping={}
+            for key,t in reusable_tables(run,packet).items():
+                version=t['version']
+                origin=version.get('retained_from',request+':'+key)
+                if origin in origins:
+                    mapping[key]=origins[origin]
+                    continue
+                inputs=[mapping.get(p,p if ':' in p else request+':'+p) for p in t['inputs']]
+                original=version.get('method_inputs',t['inputs'])
+                if original!=inputs:version={**version,'method_inputs':original}
+                ref=f't{len(run.tables)}';mapping[key]=origins[origin]=ref
+                run.tables[ref]={**t,'inputs':inputs,'version':{**version,'retained_from':origin}}
+                run.acquired(ref,'previously measured table')
+                run.event('reuse_table',ref=ref,prior=origin,older_measurement=age)
+            focus=_measurement_focus(run,packet,mapping,age)
+        for item in focus['tables']:
+            views.setdefault((age,item['ref']),item)
+    if views:
+        return {'request':memo.get('analytical_focus',{}).get('request') or request,'tables':list(views.values())}
+
+
 def import_tables(run,memo):
-    focus=memo.get('analytical_focus',{});mapping={}
-    for key,t in reusable_tables(run,memo).items():
-        ref=f't{len(run.tables)}';mapping[key]=ref
-        run.tables[ref]={**t,'inputs':[mapping.get(p,focus['request']+':'+p) for p in t['inputs']],
-                         'version':{**t['version'],'retained_from':focus['request']+':'+key}}
-        run.acquired(ref,'previously measured table');run.event('reuse_table',ref=ref,prior=focus['request']+':'+key)
-    return table_focus(run,memo,mapping)
+    return table_focus(run,memo,restore=True)
 
 
 def rank_inputs(run):

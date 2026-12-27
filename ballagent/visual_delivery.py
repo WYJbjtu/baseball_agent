@@ -265,8 +265,13 @@ def _units(run, *, scoped=False):
     for row in memory.get('analytical_focus', {}).get('tables', []):
         if row.get('figure') and row['ref'] in memory.get('native_tables', {}):
             digest = row['figure']['sha256']
+            tab=memory['native_tables'][row['ref']]
+            if tab.get('local_only'):continue
             if digest not in seen:
-                yield 'python', None, []
+                from .artifacts import figure
+                bars=(tab.get('source')=='python' and tab.get('version',{}).get('raster_bars')
+                      and figure(tab)==row['figure'])
+                yield 'python', None, [{'raster_bars':True}] if bars else []
                 seen.add(digest)
 
 
@@ -354,7 +359,11 @@ def _coverage(run):
             group = groups[0] if repeat else groups[j] if j < len(groups) else []
             kinds = FAMILIES.get(need['kind'], (need['kind'],))
             minimum=need.get('measures_per_entry')
-            candidates = [k for k, (kind, index, scopes) in enumerate(units) if kind in kinds and
+            # One delivered raster can meet one unscoped bar request. Its
+            # artist type cannot bind any named player, year or filter.
+            candidates = [k for k, (kind, index, scopes) in enumerate(units)
+                          if (kind in kinds or need['kind']=='bars' and kind=='python' and
+                              not group and scopes==[{'raster_bars':True}]) and
                           (not minimum or measures.get(index,0)>=minimum) and
                           all(_covered_member(kind,m,scopes) for m in group)]
             slots.append((i, bool(group or minimum), candidates))
@@ -444,6 +453,8 @@ def report(run):
     if not (required or acquired or reviewed or available or sent or selected or rejected or offered):
         return None
     accepts = {kind: list(FAMILIES.get(kind, (kind,))) for kind in required}
+    if 'bars' in accepts and any(v['kind']=='bars' and not v.get('members') for v in run.task.visuals):
+        accepts['bars'].append('python bar plot')
     deficit, _, matched = _coverage(run)
     return dict(requested=required, accepts=accepts, available=list(dict.fromkeys(available)), catalog=catalog,
                 selector_options=selectors,

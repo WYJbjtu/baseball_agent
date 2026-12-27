@@ -78,6 +78,45 @@ class WorkingContext:
 
 class MemoryService:
     @staticmethod
+    def continue_measurements(run, previous):
+        """Keep bounded operands separately from the latest conversational referent.
+
+        Only admitted table handles with their input closures can outlive a
+        successful refinement. Do not carry old passages, prompts or verdicts.
+        Requiring a live import also drops inputs excluded by a tighter scope.
+        """
+        from .artifacts import size
+        old=MemoryService.retrieve(previous)
+        rejected={origin for e in run.events if e['event']=='invalid_prior_tables' for origin in e['origins']}
+        if not run.memory and not rejected:return old
+        latest=run.next_turn()
+        active={e['prior'] for e in run.events if e['event']=='reuse_table'}-rejected
+        if not active:return latest
+        seen={t['version'].get('retained_from') for t in latest.get('native_tables',{}).values()}
+        history=[]
+        for packet in (old,*old.get('earlier_measurements',())):
+            focus=packet.get('analytical_focus',{})
+            if not focus.get('assessment'):continue
+            saved=packet['native_tables']
+            def origin(ref):
+                return saved[ref]['version'].get('retained_from',focus['request']+':'+ref)
+            refs=[v['ref'] for v in focus['tables'] if v['ref'] in saved and origin(v['ref']) in active-seen]
+            if not refs:continue
+            needed=set(refs)
+            for ref in sorted(saved,key=lambda k:int(k[1:]),reverse=True):
+                if ref in needed:needed.update(saved[ref]['inputs'])
+            tables={k:t for k,t in saved.items() if k in needed}
+            if any(t.get('local_only') or origin(k) not in active for k,t in tables.items()):continue
+            extra={'analytical_focus':dict(request=focus['request'],assessment=focus['assessment'],
+                                            tables=[{'ref':ref} for ref in refs]),
+                   'native_tables':tables}
+            if sum(len(p['native_tables']) for p in history)+len(tables)>12 or size([*history,extra])>1_000_000:continue
+            history.append(extra)
+            seen.update(origin(k) for k in refs)
+            if len(history)==2:break
+        return {**latest,'earlier_measurements':history} if history else latest
+
+    @staticmethod
     def nominate(run, proposals):
         """Coordinator can nominate existing useful evidence; never manufacture a focus.
         Reorder only eligible excerpts within an unambiguous cited document, keeping
@@ -231,8 +270,10 @@ class ConversationStore:
         # worker interruption must not evict an unfinished investigation.
         pending=not focus or focus.get('action')=='clarify'
         continuing=bool(run.product_meter and prior and not (focus or {}).get('changed') and
+                        not any(e['event']=='prior_scope_excluded' for e in run.events) and
                         (pending or focus.get('reuse') or focus.get('resumed')))
-        if not continuing or run.memory or k not in self.memory:self.memory[k]=run.next_turn()
+        self.memory[k]=(MemoryService.continue_measurements(run,self.memory[k])
+                        if continuing and k in self.memory else run.next_turn())
         originals={**prior.get('originals',{}),run.id:q};due=[];unresolved=[]
         for item in term.get('requirements',[]):
             if item['status'] in ('supported','context','measured'):continue

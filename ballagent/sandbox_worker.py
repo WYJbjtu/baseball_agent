@@ -77,8 +77,18 @@ def main():
         value=ns.get('result',{'output':'figure'})
         if figure is not None:
             import base64, io
+            from matplotlib.container import BarContainer
             image=io.BytesIO();figure.savefig(image,format='png',dpi=90)
-            value={'__figure_png__':base64.b64encode(image.getvalue()).decode('ascii'),'values':value}
+            # Record the rendered artist family. This cannot attest labels,
+            # values or population and grants no permission to export a plot.
+            bars=any(patch.get_visible() and patch.get_alpha()!=0 and patch.get_width() and patch.get_height()
+                     and patch.axes is axis and patch.get_window_extent().overlaps(axis.bbox)
+                     for axis in figure.axes if axis.get_visible()
+                     for marks in axis.containers if isinstance(marks,BarContainer)
+                     for patch in marks.patches)
+            value={'__figure_png__':base64.b64encode(image.getvalue()).decode('ascii'),'values':value,'__bars__':bars}
+        elif isinstance(value,dict) and '__figure_png__' in value:
+            raise ValueError('Assign a Matplotlib figure for automatic capture.')
         def native(obj):
             if (pd:=sys.modules.get('pandas')) and isinstance(obj,(pd.DataFrame,pd.Series)):
                 # orient=records drops a groupby index, and duplicate column

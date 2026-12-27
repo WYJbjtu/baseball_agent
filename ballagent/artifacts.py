@@ -172,7 +172,7 @@ def bindings(version):
     keys=('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns',
           'filters','role_columns','identity_columns','club_columns','season_column','subjects','display_ids','variants',
           'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','projected_arithmetic','groupings_sql','relations',
-          'population_metrics','population_scales','source_spans_not_census','statistical','projection_of')
+          'population_metrics','population_scales','source_spans_not_census','statistical','projection_of','designated_side')
     result={k:version[k] for k in keys if version.get(k)}
     if grains:={k:GRAINS[k] for k in version.get('relations',()) if k in GRAINS}:result['source_grains']=grains
     return result
@@ -207,6 +207,8 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
     end = offset + len(sample)
     out = {'ref':ref, 'columns':columns, 'rows':sample, 'offset':offset, 'total_rows':len(tab['rows']),
            'complete':offset == 0 and end == len(rows), 'source':tab['source'], 'years':tab['years'], 'inputs':tab['inputs']}
+    if original:=version.get('method_inputs'):
+        out['inputs_in_original_code']=dict(zip(original,tab['inputs'],strict=True))
     if not where and columns==fields and sample and tab.get('version',{}).get('ratio_columns'):
         out['computed_ratios']={f'{fields[i]} / {fields[j]}':values for i,j,values in ratios(tab,sample)}
     if where:
@@ -583,6 +585,8 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
             continue
         item = {k:t[k] for k in ('source','years','inputs')} | {'ref':ref}
         version=t.get('version',{})
+        if original:=version.get('method_inputs'):
+            item['inputs_in_original_code']=dict(zip(original,t['inputs'],strict=True))
         if spatial:=version.get('spatial'):item['spatial']=spatial
         if ref not in selected:
             # Preserve hidden input semantics for Python and SQL derivatives.
@@ -614,6 +618,8 @@ def display(ref, tab, budget):
             (f", inputs {', '.join(tab['inputs'])}" if tab['inputs'] else '') +
             (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]
     version=tab.get('version',{})
+    if side:=version.get('designated_side'):
+        data.append(f'Population restricted to the designated {side} side.')
     if labels:=version.get('measure_labels'):data.append('Measurements: '+', '.join(f'{k} = {v} ({version["units"][k]})' for k,v in labels.items()))
     if pairs:=version.get('ratio_components'):
         data.append('Count ratios: '+', '.join(f"{k} = {p['multiplier']} × {p['numerator']} / {p['denominator']}" for k,p in pairs.items()))

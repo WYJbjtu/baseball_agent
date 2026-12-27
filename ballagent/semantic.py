@@ -21,6 +21,7 @@ class Anchors(Strict):
     requirements: list[UserOutcome] = Field(default_factory=list,max_length=8)
     visuals: list[visual_delivery.VisualNeed] = Field(default_factory=list,max_length=8)
     use_prior_subject: bool = False
+    prior_measurement_quote: Part | None = None
     changed_subject: bool = False
     resume_unresolved: bool = False
     verify_prior_online: bool = False
@@ -59,6 +60,15 @@ def dated_labels_only(run,opening):
     labels=teams.badge_options(q)
     return bool(years and years=={item['year'] for item in labels} and
                 len(labels)>=sum(v.count for v in opening.visuals))
+
+
+ANCHORS+=''' When a calculation or interpretation depends on earlier results, copy the shortest exact span referring to them in prior_measurement_quote. This continues the investigation even if the comparison group changes. Omit it on a topic change.'''
+
+
+def measurement_dependency(reading,question,initial):
+    quote=(reading.prior_measurement_quote or '').strip()
+    return bool(quote and quote in question and not reading.changed_subject and
+                initial.get('earlier_turn',{}).get('analytical_focus'))
 
 
 def table_subject(earlier):
@@ -136,7 +146,10 @@ def focus(run, initial, *, selected=False):
     if tables:=earlier.get('analytical_focus',{}).get('tables'):
         # The previous subject may be a league-wide population, with no ID
         # candidates. Never expose source rows or method code to interpretation.
-        conversation['available_prior_measurements']=[dict(years=t['years'],source=t['source']) for t in tables[:6]]
+        conversation['available_prior_measurements']=[
+            dict(years=t['years'],source=t['source'],
+                 **({'older_measurement':t['older_measurement']} if t.get('older_measurement') else {}))
+            for t in tables[:6]]
     if conversation:data['conversation']=conversation
     if subject:=earlier.get('retained_subject') or (not earlier.get('observations') and table_subject(earlier)):
         data['retained_subject']={k:subject[k] for k in ('name','player_id')}

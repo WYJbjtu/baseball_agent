@@ -327,6 +327,7 @@ async def proofread(run,text,packet,call):
     if packet.get('selected_order'):
         prompt+=' A numbered order is already included. Check the requested slots against it. Compare every claimed leader to max_in_returned_rows in precisely that split. Check cells_by_column by ID. If a ranking or value from a neighboring split is used as a decision premise, use redraft contradiction. No batting statistic determines a unique optimal slot. Remove any claims of certainty or guarantees. Use redraft scope if it repeats the order or replaces other hitters during a swap.'
     if packet.get('check_decision'):
+        prompt+=' Check every secondary claim and the lead against the exact appendix groups, ties and scope. Do not infer a cause from a change of subgroup or describe a designated side as a park. Use redraft contradiction when narrative and actual measurements disagree.'
         prompt+=editorial.RATES+' Recompute any illustrative examples independently. Request redraft contradiction for a false definition or result, including verbal descriptions inconsistent with correct arithmetic.'
         prompt+=' K/9 is a frequency per innings. Inferring specific odds per PA, whiff ability or times-through-the-order performance from it alone requires correction.'
     if packet.get('available_identities'):
@@ -443,7 +444,7 @@ If the latest question asks what slang means, give the likely referent (name the
     if run.finishing():
         prompt+=' The user requested Finish Now. Answer from the assessed work so far, clearly identify missing parts, and do not request inspection. If no evidence was verified, say so without implying the sources lack the answer.'
     if data.get('prior_user_scope') or data.get('resumed_user_requests'):
-        prompt+=' Earlier comparisons identify subjects and scope only. Use only the metrics and graphics relevant to the latest question. Do not add a second comparison from a previous turn.'
+        prompt+=' Earlier user messages establish scope only. For requested historical contrasts use all relevant admitted results including prior_turn tables. Distinguish the original population from each revision and verify the direction against both operands. Omit unrelated comparisons.'
         prompt+=' Use the language of the latest question unless the reader has requested another language. Older context and the language of the data need not match.'
     prompt+=' Use readable plain arithmetic and Unicode symbols. Conclude when the requested interpretation is clear. Do not add extra rankings or uncomputed uncertainty claims. For a selected example cross-check each value with that exact row. A descriptive residual alone cannot establish a cause.'
     prompt+=editorial.STYLE+editorial.RATES

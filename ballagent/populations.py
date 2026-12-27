@@ -57,6 +57,15 @@ def role_checks(tree):
         if 'logs' not in sources:continue
         # scope.columns omits unqualified HAVING fields (possible aliases).
         used={c.name.casefold() for c in scope.walk() if isinstance(c,exp.Column)}
+        order={'lineup_order','lineup_slot'}
+        if used & pitching and fields(select.args.get('where')) & order:
+            yield ('Batting order conditions restrict pitching credits to participants with those batting '
+                   'assignments. Pitcher roles use pitcher_order. Check the split was requested.')
+        if used & BATTER_CREDITS and not used & order and any(
+                isinstance(n,exp.Count) and isinstance(n.this,exp.Distinct) and
+                fields(n.this) & {'retro_id','player_id'} for n in scope.walk()):
+            yield ('Distinct participant IDs can include players without a batting slot. For a headcount '
+                   'check actual participation, assigned slots, qualification and missing IDs separately.')
         if not used & roles:continue
         if used & BATTER_CREDITS and fields(select.args.get('where')) & roles:
             yield ('Pitching order filters remove batting credits on days when a hitter also pitched. '
@@ -145,9 +154,35 @@ def flat_rates(tree,out):
     return results
 
 
+def designated_side(tree):
+    """Only prove a side for a direct Daily Logs scan with a conjunctive filter."""
+    from sqlglot import exp
+    from .sql_tools import where_terms
+    if (not isinstance(tree,exp.Select) or len(list(tree.find_all(exp.Select)))!=1
+            or [t.name for t in tree.find_all(exp.Table)]!=['logs'] or tree.find(exp.Join)
+            or any(alias.columns for alias in tree.find_all(exp.TableAlias))):return
+    for term in where_terms(tree):
+        field=term.unnest()
+        value=True
+        if isinstance(field,exp.Not):
+            value=False
+            field=field.this.unnest()
+        elif isinstance(field,(exp.Is,exp.EQ)) and isinstance(field.expression,exp.Boolean):
+            value=field.expression.this
+            if field.args.get('negate'):continue
+            field=field.this
+        if isinstance(field,exp.Column) and field.name.casefold()=='is_home':
+            return 'home' if value else 'away'
+
+
 def inspect(tree,out,version):
     """Only defer Analytics' shortcut on an actionable concern. Preserve valid siblings."""
     checks=list(dict.fromkeys(expression_checks(tree)))
+    if side:=designated_side(tree):
+        version['designated_side']=side
+        if any(item.unalias().is_string for item in tree.expressions):
+            checks.append(f'This result covers only designated {side} participants. Check literal labels against '
+                          'that restriction. A side designation does not identify the park.')
     if columns:=flat_rates(tree,out):
         checks.append('No variation among defined values or no defined results in output column(s) '
                       +', '.join(columns)+' (1-based). Check event counts, NULLs, numerator and denominator '

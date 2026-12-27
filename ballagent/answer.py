@@ -208,6 +208,11 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         if 'disputed' not in verdict.model_fields_set and prior.get('conflicts'):
             verdict=verdict.model_copy(update={'disputed':[int(p[1:]) for p in prior['conflicts']]})
         bad=defective_refs(run,notes,disputed={f'p{i}' for i in verdict.disputed})
+        # A later assessment can invalidate a retained measurement or any
+        # derivative of it. Tell the conversation owner even on a failed turn.
+        if invalid:=[origin for ref in sorted(bad)
+                     if (origin:=run.tables.get(ref,{}).get('version',{}).get('retained_from'))]:
+            run.event('invalid_prior_tables',origins=invalid)
         for label,part in labels.items():
             req=next(r for r in run.task.requirements if r.quote==part)
             if label in verdict.withdraw:
