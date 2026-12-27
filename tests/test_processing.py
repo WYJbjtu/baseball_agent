@@ -166,3 +166,34 @@ def test_research_is_not_a_blanket_content_grant(monkeypatch):
     assert source_http.document_rights('www.nps.gov',run)['process']
     monkeypatch.setenv('BASEBALL_PG_ENABLED','1')
     with pytest.raises(Stop):product.configure_sources()
+
+
+def test_openai_research_loads_file_only_for_opted_in_standalone(monkeypatch):
+    import os
+    from ballagent import addresses, deepseek_web
+    monkeypatch.setattr(addresses,'prepare',lambda _:None)
+    base = dict(HOME=os.environ['HOME'], OPENAI_API_KEY='offline-placeholder',
+                BASEBALL_PRODUCT_MODEL='gpt-6.3-astra', BASEBALL_PRODUCT_PROCESSING='research')
+    opt = product.directory()/'deepseek-tools.json'
+    opt.write_text('{"standalone_tools":true}')
+    opt.chmod(0o600)
+    path = product.directory()/'deepseek.key'
+
+    def startup(**overrides):
+        monkeypatch.setattr(os,'environ',base | overrides)
+        product.credentials()
+        product.configure_sources()
+        return deepseek_web.enabled()
+
+    assert not startup() and product.configured()
+    path.write_text('offline-tool-fixture\n')
+    path.chmod(0o644)
+    for override in [dict(BASEBALL_WEB_ENABLED='0'),dict(BASEBALL_SEARCH_INDEX='mwmbl'),
+                     dict(BASEBALL_DEEPSEEK_TOOLS='0'),dict(DEEPSEEK_API_KEY='')]:
+        assert not startup(**override) and not os.getenv('DEEPSEEK_API_KEY')
+    assert startup(DEEPSEEK_API_KEY='explicit-fixture') and os.getenv('DEEPSEEK_API_KEY')=='explicit-fixture'
+    with pytest.raises(Stop,match='unsafe'):
+        startup()
+    assert 'DEEPSEEK_API_KEY' not in os.environ
+    path.chmod(0o600)
+    assert startup() and os.getenv('DEEPSEEK_API_KEY')=='offline-tool-fixture'

@@ -91,6 +91,12 @@ def configure_sources(*,archive_only=False):
         local_research()
         if providers.common():return
         configure_research()
+        # Standalone Search/Fetch can be the only DeepSeek client. Resolve
+        # the local opt-in first, independently of the cognitive allocation.
+        if (providers.research() and os.getenv('BASEBALL_PRODUCT_PROFILE','local') == 'local'
+                and os.getenv('BASEBALL_WEB_ENABLED') == '1' and os.getenv('BASEBALL_SEARCH_INDEX') == 'deepseek'
+                and os.getenv('BASEBALL_DEEPSEEK_TOOLS') == '1'):
+            _deepseek_key(directory(), optional=True)
         addresses.prepare(delivery._refused_sources)
 
 
@@ -139,6 +145,24 @@ def configured():
         return False
 
 
+def _deepseek_key(root, *, optional=False):
+    key = os.getenv('DEEPSEEK_API_KEY')
+    if optional and key == '':
+        return  # explicitly disabled for optional tools
+    if not key:
+        try:
+            with os.fdopen(private_fd(root/'deepseek.key', os.O_RDONLY), 'rb') as f:
+                key = f.read(1026).decode('ascii').rstrip('\n')
+        except FileNotFoundError:
+            if optional:return
+            raise Stop('DEEPSEEK_API_KEY missing; use the configured WSL shell, see README for operator setup, or select --archive-only') from None
+        except (OSError, UnicodeError, Stop):
+            raise Stop('unsafe or unreadable private deepseek.key') from None
+    if not (0 < len(key) <= 1024 and key.isascii() and key.isprintable() and not any(c.isspace() for c in key)):
+        raise Stop('invalid DEEPSEEK_API_KEY configuration')
+    os.environ['DEEPSEEK_API_KEY'] = key
+
+
 def credentials(*, archive_only=False):
     """Normal WSL interactive shell already exports the processor credential."""
     root = directory()
@@ -149,16 +173,8 @@ def credentials(*, archive_only=False):
         if 'openai' in selected:
             openai_key()
             providers.ceiling()
-        if 'deepseek' not in selected:return
-        if not os.getenv('DEEPSEEK_API_KEY'):
-            try:
-                with os.fdopen(private_fd(root/'deepseek.key', os.O_RDONLY), 'rb') as f:
-                    os.environ['DEEPSEEK_API_KEY'] = f.read(1025).decode('ascii').rstrip('\n')
-            except FileNotFoundError:
-                raise Stop('DEEPSEEK_API_KEY missing; use the configured WSL shell, see README for operator setup, or select --archive-only') from None
-        key = os.environ['DEEPSEEK_API_KEY']
-        if not (0 < len(key) <= 1024 and key.isascii() and key.isprintable() and not any(c.isspace() for c in key)):
-            raise Stop('invalid DEEPSEEK_API_KEY configuration')
+        if 'deepseek' in selected:
+            _deepseek_key(root)
 
 
 @dataclass(frozen=True)

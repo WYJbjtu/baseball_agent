@@ -83,6 +83,32 @@ def test_manifest_source_pin_and_credentials(monkeypatch):
         runner.preflight(frozen, cases)
 
 
+def test_research_standalone_pin_requires_enabled_client(monkeypatch):
+    from ballagent import addresses, deepseek_web, sandbox
+    monkeypatch.setenv('OPENAI_API_KEY', 'offline-placeholder')
+    monkeypatch.setenv('BASEBALL_DEEPSEEK_TOOLS', '1')
+    monkeypatch.setenv('BASEBALL_SEARCH_INDEX', 'deepseek')
+    monkeypatch.setattr(addresses, 'prepare', lambda _: None)
+    monkeypatch.setattr(sandbox, 'health', lambda: dict(state='verified isolated interpreter'))
+    monkeypatch.setattr(runner.serving, 'describe', lambda _: dict(seal='s', knowledge_fingerprint='k',
+        native_search_enabled=False, relations=['pitches', 'logs'], directory_ids=1, pitch_fields=1,
+        retrosheet_dates=['2021']))
+    job = dict(case='c', model='gpt-6.2-sol', variant='seven', experiment='A')
+    frozen = dict(processing='research', study='substitution-v1', jobs=[job], seal='s', knowledge='k',
+                  sources=dict(web=True, index='deepseek', standalone=True), relations=['pitches', 'logs'])
+    cases = {'c': dict(questions=['Synthetic question'])}
+    with runner.policy(job | dict(model='production')), pytest.raises(ValueError, match='standalone research'):
+        runner.preflight(frozen, cases)
+    path = product.directory() / 'deepseek.key'
+    path.write_text('offline-tool-fixture\n')
+    path.chmod(0o600)
+    with runner.policy(job | dict(model='production')):
+        runner.preflight(frozen, cases)
+        with runner.policy(job):
+            product.credentials()
+            assert deepseek_web.enabled() and runner.sources() == frozen['sources']
+
+
 def test_ordinary_isolation_and_measure_cache(staged, monkeypatch):
     monkeypatch.setenv('BASEBALL_ARCHIVE', str(staged))
     for key in runner.serving.OFF:

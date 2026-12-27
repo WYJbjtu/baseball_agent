@@ -195,6 +195,10 @@ def preflight(frozen, cases):
     product.configure_sources()
     if frozen.get('sources', sources()) != sources():
         raise ValueError('source policy changed')
+    if providers.research() and frozen['sources']['standalone']:
+        from ballagent import deepseek_web
+        if not deepseek_web.enabled():
+            raise ValueError('standalone research unavailable')
     current = serving.describe(limits.run())
     if (not current.get('seal') or current['seal'] != frozen['seal']
             or current['knowledge_fingerprint'] != frozen['knowledge'] or current['native_search_enabled']):
