@@ -66,8 +66,8 @@ def settings(role):
     if option('PROVIDER', os.getenv('BASEBALL_PRODUCT_PROVIDER', selected)) != selected:
         raise Stop(f'inconsistent {role} model and provider')
     if selected == 'openai':
-        if not local or not providers.common():
-            raise Stop('OpenAI requires local BASEBALL_PRODUCT_PROCESSING=common')
+        if not local or not providers.shared():
+            raise Stop('OpenAI requires local processing permission (research or common)')
         effort = option('EFFORT', 'low')
         supported = {'low','medium','high','xhigh','max'}
         if name in ('gpt-6.1-terra','gpt-6-luna'):

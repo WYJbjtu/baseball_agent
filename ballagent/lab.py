@@ -13,7 +13,7 @@ from . import awareness, foundation_names, foundation_reader, knowledge, knowled
 from .foundation_catalog import FIELDERS, GRAINS, LOG_NOTES
 from .artifacts import preview, size
 from .domain import Strict, normal
-from .providers import common
+from .providers import common, shared, processing, research
 from .runtime import Stop
 from .sql_tools import ToolError
 from .sql_lineage import id_columns
@@ -38,9 +38,9 @@ def input_restriction(run,table):
     """Current grants for a table and its inherited dependencies, not its display label."""
     from . import retrosheet
     version=table.get('version',{})
-    if common():
+    if shared():
         from .processing import allowed_table
-        if not allowed_table(run,table):return 'table outside common processing permission'
+        if not allowed_table(run,table):return 'table outside processing permission'
     if run.context.local_source or run.context.publisher_only:
         origins={'logs'} if table.get('source')=='Retrosheet' else set(version.get('source_relations',()))
         if not origins or not origins<=foundation_reader.analytical_sources(run):
@@ -622,7 +622,7 @@ def calculate(a,work,inputs,lineage):
     for t in inputs.values():
         origins.update(['logs'] if t['source']=='Retrosheet' else t.get('version',{}).get('source_relations',['unknown']))
     version['source_relations']=sorted(origins)
-    if common():version['processing']='common'
+    if shared():version['processing']=processing()
     for permission in ('retrosheet','register_identity'):
         if any(t.get('version',{}).get(permission) for t in inputs.values()):version[permission]=True
     if any(packaged_logs(t) for t in inputs.values()):version['packaged_retrosheet']=True
@@ -740,6 +740,7 @@ def rank_inputs(run):
         ref=f't{len(run.tables)}';run.tables[ref]={'source':'native ranking','years':[dict(scope)['year']],
             'columns':['pitcher','player_name','position','value','samples'],'rows':rows,'inputs':refs,'code':'typed population ranking','executed':'typed population ranking',
             'version':{'source':source,'scope':dict(scope),'minimum':minimum,'direction':direction},'digest':sha256(json.dumps(rows).encode()).hexdigest()}
+        if research():run.tables[ref]['version'].update(processing=processing(),source_relations=['pitches'])
         run.acquired(ref,'native ranked population');run.event('rank_membership',ref=ref,inputs=refs)
 
 

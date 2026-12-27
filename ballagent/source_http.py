@@ -80,8 +80,9 @@ def document_policy():
 def document_rights(host,run=None):
     """Ordinary local reading is transient. Quotation and reuse remain separate."""
     from .product import REVIEWED
-    from .providers import common
-    if common():return dict(process=False,quote=False,conversation=False)
+    from .providers import common, research
+    if common() or research() and host not in REVIEWED:
+        return dict(process=False,quote=False,conversation=False)
     sites=publishers()
     dedicated=host in ('www.nps.gov','en.wikipedia.org','api.crossref.org')
     default=dedicated or host in REVIEWED and host in sites

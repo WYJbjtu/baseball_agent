@@ -120,3 +120,49 @@ def test_recovery_can_see_only_the_redacted_entry(with_log_slots,limited):
         with pytest.raises(Stop):processing.authorize(w.run,dict(analysis_tables=[bad]))
     with pytest.raises(Stop):
         processing.authorize(w.run,dict(passages=[dict(ref='p0',text='Unbound')]))
+
+
+@pytest.mark.parametrize('pin',['deepseek-flash','gpt-6.2-sol','gpt-6.3-astra'])
+def test_research_rechecks_projection_on_both_wires(pin,with_log_slots,monkeypatch):
+    import json
+    from ballagent import model, responses, role_settings
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    monkeypatch.setenv('BASEBALL_PRODUCT_MODEL_ANALYTICS',pin)
+    w=desk(with_log_slots)
+    assert len(foundation_reader.analytical_sources(w.run))==7
+    def query(sql):
+        return lab.tool(lab.Action(tool='execute_sql',source='parquet',sql=sql,years=[2021]),w,{})
+    private=query('SELECT release_speed FROM pitches')
+    measure=query('SELECT count(*) AS n FROM pitches')
+    assert 'rows' not in private and measure['rows']==[[6]]
+    data=dict(recent_tools=[dict(result=private),dict(result=measure)],analysis_tables=[measure])
+    processing.authorize(w.run,data)
+    config=role_settings.settings('analytics')
+    content,images=model.user_content(w.run,'analytics',data,config.images)
+    ai=config.provider=='openai'
+    body=(responses.request(config,'Test',content,{'type':'text'},False) if ai else
+          json.dumps(dict(messages=[dict(role='system',content='Test'),dict(role='user',content=content)])))
+    def check(payload):
+        processing.verify_wire(w.run,'analytics',payload,ai,'Test',content,images)
+    check(body)
+    for extra in [dict(tools=[]),dict(previous_response_id='external')]:
+        with pytest.raises(Stop):check(json.dumps(json.loads(body)|extra))
+    with pytest.raises(Stop):check(body.replace(b'Test',b'Other') if ai else body.replace('Test','Other'))
+    for field in ['rows','figure','method','structured_sample']:
+        with pytest.raises(Stop):processing.authorize(w.run,dict(recent_tools=[dict(result=private|{field:['private']})]))
+    w.run.context.local_source='logs'
+    with pytest.raises(Stop):processing.authorize(w.run,data)
+    assert not lab.reusable_tables(w.run,dict(native_tables=w.run.tables))
+
+
+def test_research_is_not_a_blanket_content_grant(monkeypatch):
+    from ballagent import deepseek_web,source_http
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    monkeypatch.setenv('BASEBALL_WEB_ENABLED','1')
+    run=product.Limits().run()
+    assert not deepseek_web.search_use()
+    assert not source_http.document_rights('example.com',run)['process']
+    assert not web.provider_allowed(run,'https://example.com/news/story',source_http.DS_SUMMARY)
+    assert source_http.document_rights('www.nps.gov',run)['process']
+    monkeypatch.setenv('BASEBALL_PG_ENABLED','1')
+    with pytest.raises(Stop):product.configure_sources()

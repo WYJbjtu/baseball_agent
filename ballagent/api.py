@@ -393,6 +393,10 @@ def serve(*, archive_only=False, gallery=False):
             run=Run() if archive_only else limits.run()
             run.web_closed.update(delivery._refused_sources)
             info=serving.describe(run)
+            if not archive_only:
+                from .role_settings import catalog
+                print('Models:', ', '.join(k+'='+v['model'] for k,v in catalog().items()),flush=True)
+                print('Processing:',info['processing'],info['transfer'],flush=True)
             if 'edition' in info:
                 print(f"{info['edition']} ({info['seal'][:12]}): Statcast {' to '.join(info['statcast_dates'])} · "
                       f"{info['decisions']:,} decisions / {info['games']:,} games · {info['pitch_fields']} pitch fields · "

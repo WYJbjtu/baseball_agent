@@ -132,12 +132,15 @@ async def complete(role, instructions, data, schema, run: Run):
     config=settings(role) if product is not None else None
     provider = config.provider if config else 'deepseek'
     openai = provider == 'openai'
-    common = product is not None and providers.common()
-    if common:
+    shared = product is not None and providers.shared()
+    if shared:
         from .processing import authorize
         from .retrosheet import CREDIT
         authorize(run,data)
         instructions = CREDIT+'\n'+instructions
+        if providers.research():
+            from .foundation_names import CREDIT as register
+            instructions = register+'\n'+instructions
     if openai:
         from .product import openai_key
         key = openai_key()
@@ -151,7 +154,7 @@ async def complete(role, instructions, data, schema, run: Run):
     native=schema is native_search
     if native:
         from . import deepseek_web
-        if openai or common or role!='web_research' or not deepseek_web.native_available(run):raise Stop('native index disabled')
+        if openai or shared or role!='web_research' or not deepseek_web.native_available(run):raise Stop('native index disabled')
         output=min(512,output)
     else:contract,fields=role_contract(schema,product is not None)
     prose=bool(config and role=='composer' and schema.__name__=='Article')
@@ -196,6 +199,9 @@ async def complete(role, instructions, data, schema, run: Run):
                        'response_format': {'type':'text' if prose or native else 'json_object'}, **parameters,
                        **({'tools':[{'type':'deepseek_web_search'}]} if native else {}),
                        'stream':stream, **({'stream_options':{'include_usage':True}} if stream else {})}, ensure_ascii=False).encode()
+    if shared:
+        from .processing import verify_wire
+        verify_wire(run,role,body,openai,instructions,content,images)
     if len(body)>48*1024*1024:raise FinalizationReserve('request body capacity')
     # 1024 tokens per image is the provider's documented upper bound. Count all
     # wrapper bytes, but don't charge base64 characters as text to a demo budget.
@@ -236,7 +242,7 @@ async def complete(role, instructions, data, schema, run: Run):
             raise FinalizationReserve('finalization reserve')
         timer=asyncio.timeout(min(timeout,window))
         try:
-            if common:
+            if shared:
                 product.dispatch = (provider,role,model_name)
             run.reserve_send(bound, output)
         except FinalizationReserve as exc:
@@ -340,7 +346,7 @@ async def complete(role, instructions, data, schema, run: Run):
                 # In JSON-object mode free text (including refusals in any
                 # language) is NOT a role decision. Do not retry an ambiguous
                 # refusal. Known usage can be settled without authorizing more work.
-                if common:
+                if shared:
                     from .telemetry import estimate
                     price = estimate(dict(model=model_name, settled=True, input_tokens=inp,
                         output_tokens=out, **counts), run.requested_at + timedelta(
@@ -499,4 +505,4 @@ async def complete(role, instructions, data, schema, run: Run):
         finally:
             elapsed=round((monotonic()-start)*1000)
             run.event('model_end',role=role,latency_ms=elapsed)
-            if common:product.timing(elapsed)
+            if shared:product.timing(elapsed)

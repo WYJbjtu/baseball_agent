@@ -22,8 +22,23 @@ def provider(model):
     raise Stop('unsupported model selection')
 
 
+def processing():
+    value = os.getenv('BASEBALL_PRODUCT_PROCESSING', 'existing')
+    if value not in ('existing', 'common', 'research'):
+        raise Stop('unknown processing policy')
+    return value
+
+
 def common():
-    return os.getenv('BASEBALL_PRODUCT_PROCESSING') == 'common'
+    return processing() == 'common'
+
+
+def research():
+    return processing() == 'research'
+
+
+def shared():
+    return processing() in ('common', 'research')
 
 
 def cost(model, inp, out, cached, written):

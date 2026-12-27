@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 from .domain import normal
 from .runtime import Discovery, Document, Passage, Run, Stop
-from .providers import common
+from .providers import common, research as research_policy
 from .source_http import (BRAVE, BRAVE_ENDPOINT, DS_SEARCH, DS_SNIPPET, DS_FETCH, PROVIDERS, FACTS_ONLY, DS_FACT_PAGE, DS_NATIVE, PAGE_TEXT,
                           RESTRICTED, SPECIAL, SourceRefusal, document_policy, document_rights, get, identity,
                           publishers, restricts_quotation, under)
@@ -330,6 +330,7 @@ def channels(run):
 
 
 def provider_allowed(run,url,endpoint=BRAVE_ENDPOINT):
+    if research_policy() and endpoint!=DS_FETCH:return False
     if common() or run.context.local_source or run.index_leads.get(url,{}).get('restricted'):return False
     if endpoint in FACTS_ONLY:
         if endpoint==DS_NATIVE and os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')!='1':return False

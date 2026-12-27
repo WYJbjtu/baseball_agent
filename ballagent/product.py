@@ -73,6 +73,10 @@ def local_research():
 
 def configure_sources(*,archive_only=False):
     from . import serving
+    if providers.research():
+        for name in serving.OFF:
+            if os.environ.setdefault(name, '0') != '0':
+                raise Stop('research processing excludes PostgreSQL and native search')
     if providers.common():
         # Limit the entire turn before any role or retrieval, including mixed arms.
         for name in ('WIKI_ENABLED','DEEPSEEK_TOOLS','DEEPSEEK_NATIVE_SEARCH','PG_ENABLED','FOUNDATION_NAMES'):
@@ -141,8 +145,7 @@ def credentials(*, archive_only=False):
     if not archive_only:
         from .role_settings import catalog
         selected = {v['provider'] for v in catalog().values()}
-        if os.getenv('BASEBALL_PRODUCT_PROCESSING','existing') not in ('existing','common'):
-            raise Stop('unknown processing policy')
+        providers.processing()
         if 'openai' in selected:
             openai_key()
             providers.ceiling()
@@ -342,7 +345,7 @@ def status(limits, request=None):
             '''SELECT operation,count(*),count(*)-count(micro_usd),sum(micro_usd) FROM web_tools
                WHERE day=CURRENT_DATE GROUP BY operation''')}
         return {**({'campaign':{p:campaign(c,p) for p in ('deepseek','openai')},
-                    'openai_paused':openai_paused(c)} if providers.common() else {}), 'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
+                    'openai_paused':openai_paused(c)} if providers.shared() else {}), 'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
                 'model_bounds_today':{'reserved':active,'closed_unknown':today['unsettled']-active},
                 'research_today':tools,'research_tools':web_usage(c,request),
                 'last_send':{'state':last[0], 'utc':last[1]} if last else None,

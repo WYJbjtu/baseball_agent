@@ -85,10 +85,14 @@ def configure():
 
 def describe(run):
     """Local operator view only. Recheck scoped relation availability, not just flags."""
-    from . import sql_tools
+    from . import sql_tools, providers
     from .execution import Execution
     root = archive.archive_root()
     view = {'native_search_enabled': os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH') == '1'}
+    view.update(processing=providers.processing(),transfer={
+        'research':'Local aggregates and identity labels. Search metadata, reviewed originals and scoped Fetch only.',
+        'common':'Daily Logs only. No linked IDs, pitch analysis or external discovery.',
+        'existing':'Original processor grants. Raw extracts remain local.'}[providers.processing()])
     if knowledge.available():
         try:
             view['knowledge_fingerprint'] = index_manifest()['fingerprint']
@@ -115,7 +119,7 @@ def describe(run):
     relations = set.intersection(*(set(y['relations']) for y in index.values()))
     view.update(edition=root.name if re.fullmatch(r'edition-[-.\w]{1,80}', root.name) else 'sealed',
                 seal=seal, pitch_fields=len(sql_tools.schema('parquet', years, work)),
-                relations=['pitches', *sorted(relations)], directory_ids=len(foundation_names.directory(root, run)),
+                relations=sorted({'pitches', *relations} & foundation_reader.analytical_sources(run)), directory_ids=len(foundation_names.directory(root, run)),
                 statcast_dates=[min(c['first'] for c in observations), max(c['last'] for c in observations)],
                 decisions=sum(c['rows'] for c in observations), games=sum(c['games'] for c in observations))
     if 'logs' in relations:

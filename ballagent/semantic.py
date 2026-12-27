@@ -76,8 +76,8 @@ def candidates(question,previous,run):
     from .stores import MemoryService
     from . import lab, web
     from urllib.parse import urlsplit
-    from .providers import common
-    if common() and previous.get('conversation_context',{}).get('processing')!='common':
+    from .providers import common, shared, processing
+    if shared() and previous.get('conversation_context',{}).get('processing')!=processing():
         run.event('prior_scope_excluded')
         return {'question':question},{},False
     memo=MemoryService.retrieve(previous)

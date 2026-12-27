@@ -256,8 +256,8 @@ class ConversationStore:
                          'unresolved':unresolved,'obligations':due,'originals':{d['source']:originals[d['source']] for d in due}}
         constrained=(run.context.local_source or run.context.publisher_scope is not None
                      or run.context.local_material_excluded or run.context.exclude_logs or run.required_publishers)
-        from .providers import common
-        if common():self.context[k]['processing']='common'
+        from .providers import shared, processing
+        if shared():self.context[k]['processing']=processing()
         if due or run.product_meter and (run.task.visuals or constrained):
             self.context[k]['source_scope']={'local_material_excluded':run.context.local_material_excluded,
                                              **({'local_source':run.context.local_source} if run.context.local_source else {}),

@@ -116,7 +116,7 @@ def inputs(run,passages):
     """Only the actual kept rows (and, for dependent work, only approved refs)."""
     if not available(run):return
     passages=list(passages)
-    from .providers import common
+    from .providers import shared, processing
     for doc in run.documents.values():
         if not doc.records:continue
         selected={p.paragraph:i for i,p in passages if p.fetched_from==SOURCE and doc.contains(p)}
@@ -129,5 +129,5 @@ def inputs(run,passages):
                          'years':[int(doc.url.split('/')[-2])],'inputs':refs,'code':method,'executed':method,
                          'digest':sha256(json.dumps([doc.url,rows]).encode()).hexdigest(),
                          'version':{'source':doc.url,'credit':CREDIT,'selection':'retained rows only; Retro IDs are not MLBAM'}}
-        if common():run.tables[ref]['version']['processing']='common'
+        if shared():run.tables[ref]['version']['processing']=processing()
         run.acquired(ref,'structured research input')

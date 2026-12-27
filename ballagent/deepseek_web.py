@@ -11,6 +11,7 @@ from . import access, locators, model, product, source_http, tool_policy
 from .locators import HOST
 from .model import unique_object
 from .runtime import Document, Stop
+from .providers import research
 from .artifacts import document_text
 from .source_http import DEEPSEEK, DS_SEARCH, DS_FETCH, RESTRICTED, SourceRefusal, under
 
@@ -27,6 +28,7 @@ def separate_rules():
 
 def search_use():
     """Independent of Fetch. No destination permission, storage or quotation."""
+    if research():return None  # standalone discovery, no automatic page or snippet grant
     mode=os.getenv('BASEBALL_DEEPSEEK_SEARCH_USE')
     if mode is None and not any(k in os.environ for k in ('BASEBALL_DEEPSEEK_FETCH_PATHS','BASEBALL_DEEPSEEK_CONTENT_HOSTS','BASEBALL_DEEPSEEK_EXCERPT_HOSTS')):
         mode='pages'
@@ -66,7 +68,17 @@ def content_hosts(*,excerpts=False,preflight=False):
         key='BASEBALL_DEEPSEEK_EXCERPT_HOSTS' if excerpts else 'BASEBALL_DEEPSEEK_CONTENT_HOSTS'
         paths=fetch_paths()
         hosts=json.loads(os.getenv(key,'[]'))
-        if preflight and paths and key not in os.environ and search_use()=='pages':hosts=list(paths)
+        if research():
+            # Jointly reviewed public press releases, subject to the operator's
+            # path list and all ordinary checks including robots and refusals.
+            reviewed={'www.padilla.senate.gov':'/newsroom/press-releases/',
+                      'www.schiff.senate.gov':'/news/press-releases/'}
+            if not paths or excerpts:return ()
+            candidates=paths if key not in os.environ else hosts
+            if not isinstance(candidates,(dict,list)):return ()
+            hosts=[h for h in candidates if isinstance(h,str) and h in reviewed and
+                   h in paths and paths[h].startswith(reviewed[h])]
+        elif preflight and paths and key not in os.environ and search_use()=='pages':hosts=list(paths)
         if not isinstance(hosts,list) or len(hosts)>12:return ()
         excluded=(*RESTRICTED,*separate_rules())
         safe=[]
@@ -355,7 +367,7 @@ def native_available(run):
     # after an error, model override or transfer of the role's working context.
     from .role_settings import settings
     from .providers import common
-    if common():return False
+    if common() or research():return False
     if not (os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')=='1' and run.inspect_research and search_use()
             and not run.required_publishers and run.context.publisher_scope is None and not run.context.local_source and not run.context.required_collection
             and not run.discoveries and not run.web_closed and run.web_left>0 and not run.restricted):return False
