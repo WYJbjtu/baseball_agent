@@ -50,6 +50,10 @@ This review starts from public `6ab92bcc7ec44fd24155bab6fbb62ce0c1b8a0ed`. New s
 
 This sync begins at public `a03491171a46d8fa3bdf4feaf1030e531b1dccb2`. Export the [engineering study](engineering/ARCHITECTURE_MODEL_CONTEXT_ABLATION.md), this note, `tools/ablation.py`, `tools/ablation_{single,decision,composition,scores}.py` and the four corresponding synthetic `tests/test_ablation_*.py` files. Keep private schedules, evaluation questions, keys, local configuration, source data, generated answers, images, traces, ledgers and development history out of the export. Record the source revision through the `Development-Revision:` trailer on the separate public parent. This publication leaves runtime and startup behavior unchanged. Independent product acceptance remains open.
 
+## Evidence reliability and controlled provider study
+
+This sync starts on public `658b16acbfc6fc19fb7063e3e7bd677ba47282bf`. The additions are `ballagent/{comparison,processing,providers,responses}.py`, `tools/provider_{smoke,reconcile}.py`, five synthetic test modules for comparison, local source scope, processing, OpenAI and study allocations, the [reliability review](engineering/EVIDENCE_COMPARISON_RELIABILITY.md) and the [provider study](engineering/OPENAI_PROVIDER_AND_CROSS_MODEL_STUDY.md). Other edits are to existing runtime, browser, tests, ablation utilities, README and this file. Preserve separate corrections, integration, experiment and follow-up commits on the public parent with development trailers. No new data or media. Never export local secrets, operator profiles, private schedules, grading packets, prompts, submitted SQL, provider responses, usage databases, account information or development ancestry.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
