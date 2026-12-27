@@ -19,4 +19,5 @@ def offline_only(monkeypatch,tmp_path):
     ticks=itertools.count(100,10);monkeypatch.setattr(access,'time',lambda:next(ticks))
     monkeypatch.setenv('BASEBALL_KNOWLEDGE_ENABLED','0')  # tests opt in with private DBs
     monkeypatch.delenv('DEEPSEEK_API_KEY',raising=False)
+    monkeypatch.delenv('OPENAI_API_KEY',raising=False)
     monkeypatch.delenv('POSTGRES_PASSWORD',raising=False)

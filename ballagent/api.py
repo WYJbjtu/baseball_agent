@@ -20,6 +20,7 @@ from starlette.routing import Route
 
 from . import archive, awareness, delivery, pg, product, serving, telemetry
 from .domain import Ranking, Scope, Strict
+from . import providers
 from .runtime import Run, Stop
 from .stores import ConversationStore
 
@@ -121,7 +122,7 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
     limits = limits or product.Limits.configured()
 
     def configured():
-        return not preview and not archive_only and bool(os.getenv('DEEPSEEK_API_KEY'))
+        return not preview and not archive_only and product.configured()
 
     def client_usage(accounting):
         if not accounting or limits.profile=='local':return accounting
@@ -346,8 +347,12 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             gallery=preview or req.url.path=='/gallery'
             content=content.replace(b'{{page}}',b'gallery' if gallery else b'desk').replace(b'{{home}}',b'/gallery' if preview else b'/')
             if gallery:content=content.replace(b'<script defer src="/desk.js">',b'<script defer src="/gallery.js">')
+            from .role_settings import catalog
+            label = ' / '.join(sorted({{'deepseek':'DeepSeek','openai':'OpenAI'}[v['provider']]
+                                    for v in catalog().values()})) if configured() else ''
+            content=content.replace(b'{{processor}}',label.encode())
             content=content.replace(b'{{ask_state}}', b'' if configured() else b'disabled').replace(b'{{model_status}}',
-                b'Live model configured (DeepSeek). Ready for your question.' if configured() else
+                b'Live model configured ('+label.encode()+b'). Ready for your question.' if configured() else
                 b'Live questions unavailable on this desk. Exact archive measurements remain available.')
         return Response(content,media_type=mime,headers=SECURITY)
     @asynccontextmanager
@@ -409,5 +414,5 @@ def serve(*, archive_only=False, gallery=False):
         raise SystemExit(str(exc)) from None
     except (OSError,ValueError,sqlite3.Error,KeyError,TypeError):
         raise SystemExit('Cannot open private product configuration or read the local knowledge edition. See README.') from None
-    uvicorn.run(create_app(limits=limits,archive_only=archive_only,pg_inventory=pg_inventory,maintain_addresses=not archive_only),host='127.0.0.1',port=8765,workers=1,access_log=False,proxy_headers=False,
+    uvicorn.run(create_app(limits=limits,archive_only=archive_only,pg_inventory=pg_inventory,maintain_addresses=not archive_only and not providers.common()),host='127.0.0.1',port=8765,workers=1,access_log=False,proxy_headers=False,
                 limit_concurrency=12,timeout_keep_alive=3,h11_max_incomplete_event_size=8192)

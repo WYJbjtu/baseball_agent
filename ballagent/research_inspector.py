@@ -5,7 +5,7 @@ import re
 
 
 def scrub(fields):
-    secrets=[s for k in ('DEEPSEEK_API_KEY','POSTGRES_PASSWORD','BASEBALL_NPS_API_KEY','BASEBALL_BRAVE_API_KEY',
+    secrets=[s for k in ('DEEPSEEK_API_KEY','OPENAI_API_KEY','POSTGRES_PASSWORD','BASEBALL_NPS_API_KEY','BASEBALL_BRAVE_API_KEY',
                          'TAVILY_API_KEY','BASEBALL_WEB_CONTACT','BASEBALL_WIKI_CONTACT') if (s:=os.getenv(k))]
     def clean(v):
         if isinstance(v,str):

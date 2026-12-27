@@ -34,9 +34,12 @@ def test_fail_closed_ast(source,query):
 def test_isolation_and_science(tmp_path,monkeypatch):
     if sandbox.health()['state']!='verified isolated interpreter':pytest.skip(str(sandbox.health()))
     sentinel=tmp_path/'unmounted';sentinel.write_text('not an input');monkeypatch.setenv('PRIVATE_TEST_TOKEN','not for child')
+    monkeypatch.setenv('DEEPSEEK_API_KEY','dummy-one')
+    monkeypatch.setenv('OPENAI_API_KEY','dummy-two')
     code=f'''import os, socket, subprocess, resource
 from scipy.stats import linregress
 assert not os.path.exists({str(sentinel)!r}) and not os.path.exists('/proc/self/environ') and 'PRIVATE_TEST_TOKEN' not in os.environ
+assert 'DEEPSEEK_API_KEY' not in os.environ and 'OPENAI_API_KEY' not in os.environ
 for f in (socket.socket, lambda: subprocess.run(['/usr/bin/true'])):
     try:f()
     except OSError:pass

@@ -60,6 +60,8 @@ def project(register, pin, root, years):
 
 
 def enabled(run):
+    from .providers import common
+    if common():return False
     from .foundation_reader import logs_allowed
     return (os.getenv('BASEBALL_FOUNDATION_NAMES')=='1' and
             (not run.context.local_material_excluded or run.context.named_logs and logs_allowed(run))

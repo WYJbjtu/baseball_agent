@@ -9,6 +9,7 @@ import stat
 
 import pyarrow as pa
 
+from .providers import common
 from . import archive, retrosheet
 from .foundation_catalog import FIELDERS, GRAINS, LOG_FIELDS, NATIVE, PITCHES, PITCH_FLAGS, REALS, RELATIONS, TEXT
 
@@ -77,8 +78,9 @@ def allowed(run):
 def analytical_sources(run):
     ctx=run.context
     if ctx.publisher_only or ctx.required_collection:return set()
-    eligible={'pitches',*RELATIONS}
+    eligible={'logs'} if common() else {'pitches',*RELATIONS}
     if not logs_allowed(run):eligible.discard('logs')
+    if ctx.local_source=='statcast':eligible.discard('logs')
     if ctx.local_source in (None,'archive','statcast'):return eligible
     return eligible & {ctx.local_source}
 
@@ -119,6 +121,13 @@ def coverage(table, year):
                 non_null={k:numeric(measured[k],table.metadata.num_rows) for k in PITCHES if k in measured})
 
 
+def permitted_fields(name,restricted):
+    if name=='logs' and restricted:
+        # The linked edition adds identifiers from two independent sources.
+        return [k for k in RELATIONS[name] if k not in ('game_pk','player_id')]
+    return RELATIONS[name]
+
+
 def inventory(work, years):
     result={}
     if not work.root: return result
@@ -141,7 +150,7 @@ def inventory(work, years):
                                     dates=[date.fromisoformat(tab.schema_arrow.metadata[k].decode()) for k in (b'first',b'last')]
                                     if any(d.year!=year for d in dates): continue
                                     summary['logs_span']=list(map(str,dates))
-                                entries[relation]={k:str(tab.schema_arrow.field(k).type) for k in RELATIONS[relation]}
+                                entries[relation]={k:str(tab.schema_arrow.field(k).type) for k in permitted_fields(relation,common())}
                     except (ValueError,KeyError,OSError,pa.ArrowException): continue
             work.metadata[key]=dict(**summary,relations=entries) if stamp else {}
         if item:=work.metadata[key]: result[year]=item
@@ -156,6 +165,11 @@ def overview(work,years):
         subset=[y for y in index if name in index[y]['relations']]
         if subset: relations[name]=grain if len(subset)==len(years) else {'grain':grain,'only':subset}
     logs={y:v['logs_span'] for y,v in index.items() if 'logs_span' in v}
+    if common():
+        if not logs:return {}
+        return {'relations':{'logs':'one participant per gid, retro_team and retro_id'},
+                'relation_columns':{'logs':' '.join(permitted_fields('logs',True))},
+                'logs_span_all_competitions':logs,'logs_retro_team_to_team':retrosheet.LOG_CLUBS}
     # Selection attributes live on the decision, not in the name directory or
     # season totals. Physical presence alone doesn't establish usable coverage.
     attrs=('age_pit','age_bat','age_pit_legacy','age_bat_legacy','p_throws','stand')
@@ -188,11 +202,12 @@ def overview(work,years):
             'population':'Decisions include automatic awards and missing tracking. inspect_schema for field coverage by year.'}
 
 
-def bind(db, stack, root, years, relations, pitch_columns):
+def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
     """Preserve per-file year checks even for joins, while letting Arrow prune columns/row groups."""
     import pyarrow.dataset as ds
     options=ds.ParquetFragmentScanOptions(thrift_string_size_limit=2_000_000,thrift_container_size_limit=50_000)
     fmt=ds.ParquetFileFormat(default_fragment_scan_options=options)
+    if logs_only and relations!={'logs'}:raise ValueError('common source scope')
     statements={name:[] for name in relations}
     stamps={};spans={}
     for y in years:
@@ -214,7 +229,7 @@ def bind(db, stack, root, years, relations, pitch_columns):
                     dates=[date.fromisoformat(meta[k].decode()) for k in (b'first',b'last')]
                     if any(d.year!=y for d in dates) or dates[0]>dates[1]:raise ValueError('invalid logs interval')
                     spans.setdefault('logs_all',{})[y]=list(map(str,dates))
-                fields=RELATIONS[name]
+                fields=permitted_fields(name,logs_only)
             # Construct a fresh, closed schema. No path, filenames, undeclared fields
             # (including des) or implicit hive partition columns are registered.
             schema=pa.schema([part.schema_arrow.field(k) for k in fields])

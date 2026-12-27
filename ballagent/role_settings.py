@@ -5,6 +5,7 @@ import os
 import re
 
 from .runtime import Stop
+from . import providers
 
 # Effort, generation (including thinking), user projection bytes, visual slots.
 DEFAULTS = {
@@ -29,8 +30,11 @@ class RoleSettings:
     sampling: dict
     recovery: str
     adaptive: bool
+    provider: str = "deepseek"
 
     def parameters(self):
+        if self.provider == 'openai':
+            return {'reasoning': {'effort': self.effort}}
         params = {'thinking': {'type': self.thinking}, **self.sampling}
         if self.effort:
             params['reasoning_effort'] = self.effort
@@ -58,6 +62,25 @@ def settings(role):
     # profile; a role-specific pin wins over both. Pro is text only.
     default_model = 'deepseek-v4-pro' if local and role in ('semantic_interpreter','planner','web_research') else 'deepseek-flash'
     name = option('MODEL', os.getenv('BASEBALL_PRODUCT_MODEL', default_model))
+    selected = providers.provider(name)
+    if option('PROVIDER', os.getenv('BASEBALL_PRODUCT_PROVIDER', selected)) != selected:
+        raise Stop(f'inconsistent {role} model and provider')
+    if selected == 'openai':
+        if not local or not providers.common():
+            raise Stop('OpenAI requires local BASEBALL_PRODUCT_PROCESSING=common')
+        effort = option('EFFORT', 'low')
+        supported = {'low','medium','high','xhigh','max'}
+        if name in ('gpt-6.1-terra','gpt-6-luna'):
+            supported.add('none')
+        recovery = option('RECOVERY', 'off' if role=='semantic_interpreter' else 'same')
+        if (effort not in supported or recovery not in ('off','same')
+                or any(option(k, '') for k in ('THINKING','TEMPERATURE','TOP_P'))):
+            raise Stop(f'unsupported {role} OpenAI generation configuration')
+        slots = number('IMAGES', images, 1 if images else 0, 4 if images else 0)
+        vision = number('VISION', int(bool(images)), 0, int(bool(images)))
+        return RoleSettings(name, 'native', effort, number('OUTPUT',output,128,32768),
+                            number('CONTEXT',context,8192,256000), slots if vision else 0,
+                            {}, recovery, False, selected)
     thinking = option('THINKING', 'disabled' if role in ('semantic_interpreter','orchestrator','planner','web_research') else 'enabled')
     effort = option('EFFORT', effort)
     if name not in ('deepseek-flash','deepseek-v4-pro') or thinking not in ('enabled','disabled') or effort not in ('low','high','max'):

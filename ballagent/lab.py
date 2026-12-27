@@ -13,6 +13,7 @@ from . import awareness, foundation_names, foundation_reader, knowledge, knowled
 from .foundation_catalog import FIELDERS, GRAINS, LOG_NOTES
 from .artifacts import preview, size
 from .domain import Strict, normal
+from .providers import common
 from .runtime import Stop
 from .sql_tools import ToolError
 from .sql_lineage import id_columns
@@ -37,6 +38,9 @@ def input_restriction(run,table):
     """Current grants for a table and its inherited dependencies, not its display label."""
     from . import retrosheet
     version=table.get('version',{})
+    if common():
+        from .processing import allowed_table
+        if not allowed_table(run,table):return 'table outside common processing permission'
     if run.context.local_source or run.context.publisher_only:
         origins={'logs'} if table.get('source')=='Retrosheet' else set(version.get('source_relations',()))
         if not origins or not origins<=foundation_reader.analytical_sources(run):
@@ -141,7 +145,8 @@ def resolve(query,work,years=(),*,directory_only=False):
     q=query.strip();ids={}
     if not q:return []
     if knowledge.available():
-        for record in knowledge.Knowledge().resolve(q):
+        options={'allow_sources':knowledge_runtime.sources(work.run)} if common() else {}
+        for record in knowledge.Knowledge().resolve(q,**options):
             # Do not send the private record, affiliation or season directory.
             for pid,name in record['people']:ids[pid]=name
     names=local_names(work)
@@ -165,7 +170,7 @@ def resolve(query,work,years=(),*,directory_only=False):
         work.run.event('register_identity')
         for pid,name in found.items():ids.setdefault(pid,name)
         if len(ids)>10:raise ToolError('ambiguous identity: supply an MLBAM ID')
-    if not ids and (work.run.pg_inventory or {}).get('state')=='reader verified':
+    if not common() and not ids and (work.run.pg_inventory or {}).get('state')=='reader verified':
         # Normalize locally: the directory contains Family, Given, diacritics,
         # suffixes and punctuation. Never ship the directory to the processor.
         if not hasattr(work,'directory'):
@@ -221,7 +226,7 @@ def python_table(value):
 def display_names(work,table):
     """Attach scoped ID labels, not a new cohort, to otherwise anonymous results."""
     run=work.run
-    if table.get('local_only'):return {}
+    if common() or table.get('local_only'):return {}
     fields=table['columns']
     indices=[fields.index(c) for c in id_columns(table) if c in fields]
     ids={r[i] for r in table['rows'] for i in indices if type(r[i]) is int and 0<r[i]<2**31}
@@ -404,6 +409,7 @@ def precision_check(action,tree):
 def logical_schema(source,years,work):
     # Request catalog descriptions only. Execution still verifies the exact
     # partitions / DB session and is not authorized by a cached field list.
+    if common():return {}
     key=('logical_fields',source,tuple(years))
     if key in work.metadata:work.run.event('metadata_reuse',kind_name='logical_fields')
     else:work.metadata[key]=sql_tools.schema(source,years,work)
@@ -465,12 +471,14 @@ def tool(a,work,entities,defer=False):
         cols=logical_schema(source,a.years,work)
         index=foundation_reader.inventory(work,a.years) if source=='parquet' else {}
         name=a.query or 'pitches'
+        if common() and (source!='parquet' or name!='logs'):
+            raise ToolError('only authorized logs are available for this processing profile')
         if name!='pitches':
             if not index or any(name not in index.get(y,{}).get('relations',{}) for y in a.years):
                 raise ToolError('relation unavailable for selected source/years; see list_datasets')
             cols=index[a.years[0]]['relations'][name]
             notes=sql_tools.DEFINITIONS | (LOG_NOTES if name=='logs' else {})
-            return {name:cols,'grain':GRAINS[name],'fields':{k:notes[k] for k in cols if not a.columns or k in a.columns}}
+            return {name:cols,'grain':'gid, retro_team, retro_id' if common() else GRAINS[name],'fields':{k:notes[k] for k in cols if not a.columns or k in a.columns}}
         result={'pitches':cols,'players':{'player_id':'integer','player_name':'text'} if source=='postgres' else None,
                 'units':{k:v for k,v in sql_tools.DEFINITIONS.items() if k in cols and (not a.columns or k in a.columns)},
                 'possibilities_not_evidence':awareness.affordances(cols)}
@@ -614,6 +622,7 @@ def calculate(a,work,inputs,lineage):
     for t in inputs.values():
         origins.update(['logs'] if t['source']=='Retrosheet' else t.get('version',{}).get('source_relations',['unknown']))
     version['source_relations']=sorted(origins)
+    if common():version['processing']='common'
     for permission in ('retrosheet','register_identity'):
         if any(t.get('version',{}).get(permission) for t in inputs.values()):version[permission]=True
     if any(packaged_logs(t) for t in inputs.values()):version['packaged_retrosheet']=True

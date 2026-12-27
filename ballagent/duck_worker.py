@@ -17,7 +17,7 @@ from . import foundation_reader
 from .sql_tools import ToolError, result_table
 
 
-def query(command, root, years, relations, columns, inputs, spatial, disclose, seconds):
+def query(command, root, years, relations, columns, inputs, spatial, disclose, seconds, logs_only=False):
     import duckdb
     import pyarrow as pa
     config={'enable_external_access':'false','allow_unsigned_extensions':'false',
@@ -29,7 +29,7 @@ def query(command, root, years, relations, columns, inputs, spatial, disclose, s
         try:
             if root:
                 try:
-                    stamps,spans=foundation_reader.bind(db,stack,Path(root),years,set(relations),columns)
+                    stamps,spans=foundation_reader.bind(db,stack,Path(root),years,set(relations),columns,logs_only=logs_only)
                 except (OSError,KeyError,ValueError,pa.ArrowException):
                     raise ToolError('unavailable or incompatible Parquet relation in selected years; inspect_schema') from None
             for ref,tab in inputs.items():
@@ -67,6 +67,10 @@ def child(parent):
 
 
 def run_query(run, source, **job):
+    from .providers import common
+    # Propagate the restriction explicitly. The SQL worker receives no profile,
+    # operator environment, provider settings or credentials.
+    if common():job['logs_only']=True
     seconds=min(run.limits.sql_seconds if run.limits and run.limits.profile=='local' else 6,run.acquisition_time())
     run.event('sql_execution',source=source)
     if not run.product_meter or not run.emit:

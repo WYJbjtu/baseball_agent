@@ -91,6 +91,11 @@ def source_contract(run):
 
 
 def source_allowed(run,passage):
+    from .providers import common
+    if common():
+        from . import retrosheet
+        if run.knowledge_local or not run.product_meter:return False
+        if not passage.knowledge and passage.fetched_from!=retrosheet.SOURCE:return False
     if passage.knowledge:
         return ((run.knowledge_local or passage.knowledge['source'] in sources(run)) and
                 not run.required_publishers and not run.context.local_material_excluded and

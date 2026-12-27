@@ -11,6 +11,7 @@ import stat
 
 from .model import FinalizationReserve, unique_object
 from .runtime import Run, Stop
+from . import providers
 
 
 def directory():
@@ -72,10 +73,19 @@ def local_research():
 
 def configure_sources(*,archive_only=False):
     from . import serving
+    if providers.common():
+        # Limit the entire turn before any role or retrieval, including mixed arms.
+        for name in ('WIKI_ENABLED','DEEPSEEK_TOOLS','DEEPSEEK_NATIVE_SEARCH','PG_ENABLED','FOUNDATION_NAMES'):
+            if os.environ.setdefault('BASEBALL_'+name,'0') != '0':
+                raise Stop('incompatible common processing source configuration')
+        os.environ.setdefault('BASEBALL_WEB_ENABLED','1')
+        os.environ['BASEBALL_SEARCH_INDEX']='none'
+        os.environ['BASEBALL_WEB_PUBLISHERS']=''
     serving.configure()
     if not archive_only:
         from . import addresses, delivery
         local_research()
+        if providers.common():return
         configure_research()
         addresses.prepare(delivery._refused_sources)
 
@@ -100,10 +110,43 @@ def verified_pin(host, min_validity=0):
     except (KeyError,TypeError,AttributeError,ValueError,OSError):raise Stop('invalid operator address configuration') from None
 
 
+def openai_key():
+    value = os.getenv('OPENAI_API_KEY')
+    if value is None:
+        try:
+            with os.fdopen(private_fd(directory()/'openai.key',os.O_RDONLY),'rb') as f:
+                value = f.read(1026).decode('ascii').rstrip('\n')
+        except FileNotFoundError:
+            raise Stop('OpenAI credential missing: set OPENAI_API_KEY or provide private openai.key') from None
+        except (OSError, UnicodeError, Stop):
+            raise Stop('unsafe or unreadable private openai.key') from None
+    if not (0 < len(value)<=1024 and value.isascii() and value.isprintable() and not any(c.isspace() for c in value)):
+        raise Stop('invalid OpenAI credential configuration')
+    return value
+
+
+def configured():
+    from .role_settings import catalog
+    try:
+        selected = {v['provider'] for v in catalog().values()}
+        return (('deepseek' not in selected or bool(os.getenv('DEEPSEEK_API_KEY')))
+                and ('openai' not in selected or bool(openai_key())))
+    except Stop:
+        return False
+
+
 def credentials(*, archive_only=False):
     """Normal WSL interactive shell already exports the processor credential."""
     root = directory()
     if not archive_only:
+        from .role_settings import catalog
+        selected = {v['provider'] for v in catalog().values()}
+        if os.getenv('BASEBALL_PRODUCT_PROCESSING','existing') not in ('existing','common'):
+            raise Stop('unknown processing policy')
+        if 'openai' in selected:
+            openai_key()
+            providers.ceiling()
+        if 'deepseek' not in selected:return
         if not os.getenv('DEEPSEEK_API_KEY'):
             try:
                 with os.fdopen(private_fd(root/'deepseek.key', os.O_RDONLY), 'rb') as f:
@@ -196,6 +239,11 @@ def transaction():
                       stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, disposition TEXT, scope TEXT,
                       provider_code TEXT, blocked_input TEXT)''')
             c.execute('CREATE INDEX IF NOT EXISTS blocked_tool_input ON tool_metadata(blocked_input) WHERE blocked_input IS NOT NULL')
+            c.execute("""CREATE TABLE IF NOT EXISTS campaign(
+                send INTEGER PRIMARY KEY, provider TEXT, role TEXT, model TEXT, version TEXT,
+                bound_nano INTEGER, estimated_nano INTEGER, returned TEXT, cached INTEGER,
+                written INTEGER, reasoning INTEGER, outcome TEXT, latency_ms INTEGER)""")
+            c.execute("CREATE TABLE IF NOT EXISTS openai_holds(send INTEGER PRIMARY KEY, until_utc REAL)")
             yield c
     except (sqlite3.Error, OSError):
         raise Stop('product accounting unavailable') from None
@@ -270,6 +318,19 @@ def model_pause(c):
     return c.execute('SELECT max(until_utc) FROM model_pauses WHERE until_utc>?',(time(),)).fetchone()[0]
 
 
+def campaign(c, provider):
+    count, priced, held = c.execute("""
+        SELECT count(*),sum(estimated_nano),sum(CASE WHEN estimated_nano IS NULL THEN bound_nano END)
+        FROM campaign WHERE provider=?""",(provider,)).fetchone()
+    cap = providers.ceiling() if provider=='openai' else 600_000_000
+    return dict(sends=count,estimated_nano=priced,held_nano=held or 0,
+                remaining_nano=cap-(priced or 0)-(held or 0),limit_nano=cap)
+
+
+def openai_paused(c):
+    return bool(c.execute('SELECT 1 FROM openai_holds WHERE until_utc IS NULL OR until_utc>?',(time(),)).fetchone())
+
+
 def status(limits, request=None):
     with transaction() as c:
         last = c.execute('SELECT state,stamp FROM sends ORDER BY id DESC LIMIT 1').fetchone()
@@ -280,7 +341,8 @@ def status(limits, request=None):
         tools={op:{'attempts':n,'unknown':unknown,'estimated_micro_usd':cost} for op,n,unknown,cost in c.execute(
             '''SELECT operation,count(*),count(*)-count(micro_usd),sum(micro_usd) FROM web_tools
                WHERE day=CURRENT_DATE GROUP BY operation''')}
-        return {'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
+        return {**({'campaign':{p:campaign(c,p) for p in ('deepseek','openai')},
+                    'openai_paused':openai_paused(c)} if providers.common() else {}), 'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
                 'model_bounds_today':{'reserved':active,'closed_unknown':today['unsettled']-active},
                 'research_today':tools,'research_tools':web_usage(c,request),
                 'last_send':{'state':last[0], 'utc':last[1]} if last else None,
@@ -293,6 +355,16 @@ class Meter:
     limits: Limits
     pending: int | None = None
     settle_on_completion = True
+    dispatch: tuple | None = None
+    receipt: int | None = None
+    details: dict | None = None
+
+    def timing(self, ms):
+        if self.receipt is not None:
+            with transaction() as c:
+                c.execute('UPDATE campaign SET latency_ms=? WHERE send=?',(ms,self.receipt))
+            self.receipt = None
+
 
     def reserve(self, input_bound, output_bound):
         with transaction() as c:
@@ -305,23 +377,50 @@ class Meter:
                 if (today['input_tokens']+input_bound > self.limits.daily_input_tokens or
                         today['output_tokens']+output_bound > self.limits.daily_output_tokens):
                     raise FinalizationReserve('cloud spending protection')
+            if self.dispatch:
+                provider, role, model = self.dispatch
+                if provider=='openai' and openai_paused(c):
+                    raise Stop('OpenAI access paused')
+                if provider=='openai':
+                    price = providers.cost(model,input_bound,output_bound,0,input_bound)
+                    reserve = 0 if role=='composer' else 450_000_000 if role=='judge' else 800_000_000
+                else:
+                    from .telemetry import RATES
+                    _,miss,out = RATES[model]
+                    price = 2*(input_bound*miss+output_bound*out)
+                    reserve = 0 if role=='composer' else 20_000_000
+                if campaign(c,provider)['remaining_nano'] < price+reserve:
+                    raise FinalizationReserve(provider+' cumulative campaign ceiling')
             self.pending = c.execute("INSERT INTO sends(request,input,output,state) VALUES(?,?,?,'reserved')",
                                      (self.request,input_bound,output_bound)).lastrowid
+
+            if self.dispatch:
+                self.details = None
+                self.receipt = self.pending
+                c.execute('INSERT INTO campaign(send,provider,role,model,version,bound_nano) VALUES(?,?,?,?,?,?)',
+                          (self.pending,provider,role,model,providers.VERSION,price))
 
     def settle(self, used_input, used_output):
         with transaction() as c:
             changed = c.execute("""UPDATE sends SET input=?,output=?,state='settled' WHERE id=? AND request=?
-                                AND state='reserved' AND ? BETWEEN 1 AND input AND ? BETWEEN 1 AND output""",
+                                AND state='reserved' AND ? BETWEEN 1 AND input AND ? BETWEEN 0 AND output""",
                                 (used_input,used_output,self.pending,self.request,used_input,used_output)).rowcount
             if changed != 1:
                 raise Stop('product accounting mismatch')
+            if self.dispatch:
+                d=self.details
+                c.execute("""UPDATE campaign SET estimated_nano=?,returned=?,cached=?,written=?,reasoning=?,outcome=?
+                    WHERE send=?""",(d['price'],d.get('response_model'),d.get('cache_hit_tokens'),d.get('cache_write_tokens'),
+                    d.get('reasoning_tokens'),d['status'],self.pending))
         self.pending = None
 
     def failed(self, reason, *, pause=False, until=None):
         # Unknown usage stays charged in full. A content refusal ends the turn;
         # an explicit provider access restriction also closes future product sends.
         with transaction() as c:
-            if until is not None:
+            if self.dispatch and self.dispatch[0]=='openai' and (pause or until is not None):
+                c.execute('INSERT OR IGNORE INTO openai_holds VALUES(?,?)',(self.pending,until))
+            elif until is not None:
                 c.execute('INSERT INTO model_pauses VALUES(?,?)',(self.pending,until))
             elif pause:
                 c.execute('INSERT OR IGNORE INTO restriction VALUES(?)', (reason,))

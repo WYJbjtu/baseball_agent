@@ -284,7 +284,7 @@ function accounting(a) {
   const last=a.last_send, state=!last ? 'No product send yet; connectivity untested' :
     (last.state==='settled' ? 'Last provider response verified' : 'Last send: '+last.state)+' ('+last.utc+' UTC)';
   const pause=a.model_pause_until ? `Model cooldown until ${new Date(a.model_pause_until*1000).toISOString()}; refresh status then. ` : 'Access paused; operator/provider review required. ';
-  node('connection').textContent='DeepSeek · '+(a.provider_pause?pause:'')+state;
+  node('connection').textContent=(node('status')?.dataset?.processor || 'Model')+' · '+(a.provider_pause?pause:'')+state;
   const u=a.today_utc, l=a.limits;
   productUnavailable=a.provider_pause;
   node('send').disabled=modelUnavailable || productUnavailable || !!controller;
@@ -301,6 +301,13 @@ async function checkStatus() {
     const c=s.capabilities, kb=c.shared_knowledge, w=c.web;
     const indexHost={exa:'mcp.exa.ai',mwmbl:'api.mwmbl.org',brave:'api.search.brave.com',deepseek:'api.deepseek.com'}[w?.index], http=w?.last_http?.[indexHost]?.last_http_status;
     node('capabilities').textContent=`Archive: ${c.archive.listed_partition_years?.join(', ') || c.archive.state}. PostgreSQL: ${c.postgres.state}${Array.isArray(c.postgres.date_coverage)?' (observed '+c.postgres.date_coverage.join(' to ')+')':''}. Knowledge: ${kb?.processor_records ?? 0} model-eligible of ${kb?.records ?? 0} stored records. Web: ${s.web_routes.join(', ') || 'no available route'}${s.web_routes.includes('web') ? ` (${w.index}, ${w.channels?.originals?'public articles checked per selection':w.publisher_origins.length+' configured HTML origins'}; ${http?'last HTTP '+http:'not verified'})`:''}. Analytics: scoped measurements, generated SQL and artifact analysis. Python: ${c.workbench?.python?.state || 'not checked'}.`;
+    if(s.accounting?.campaign){
+      const budget=s.accounting.campaign.openai;
+      node('capabilities').textContent+=' Common evidence only. Web acquisition and Statcast processing are disabled. OpenAI '+(s.accounting.openai_paused?'paused. ':'')+'Campaign headroom $'+(budget.remaining_nano/1e9).toFixed(3)+' including holds of $'+(budget.held_nano/1e9).toFixed(3)+'.';
+      for(const [role,opt] of Object.entries(c.llm?.roles || {})){
+        node('capabilities').textContent+=' '+role+': '+opt.model+' ('+(opt.adaptive?'adaptive':opt.effort || opt.thinking)+', '+opt.context_bytes+' B, '+opt.output+' out).';
+      }
+    }
     if(w?.index==='deepseek')node('capabilities').textContent+=` General discovery, separately billed Search/Fetch; ${w.channels?.fetch || (Object.keys(w.channels?.provider_fetch_only || w.channels?.provider_content_only || {}).length+' configured Fetch hosts.')} ${w.channels?.interactive_search || ''}`;
     if(w?.channels?.retrosheet)node('capabilities').textContent+=` Packaged Retrosheet game records: ${w.channels.retrosheet.seasons.join(', ')} (not active rosters).`;
     const data=c.serving;

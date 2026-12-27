@@ -47,7 +47,7 @@
     input.value=button.querySelector('strong').textContent;resize();input.focus();
   };
   node('status').textContent=modelUnavailable?'Archive only. Use Exact lookup for a measurement.':
-    'Live questions and eligible evidence go to DeepSeek. Context expires after 15 minutes.';
+    'Live questions and eligible evidence go to '+node('status').dataset.processor+'. Context expires after 15 minutes.';
   if(modelUnavailable){
     node('hint').textContent='Live questions off';
     node('ideas').hidden=true;

@@ -171,7 +171,7 @@ def catalog(run,root,*,accounting=None,operator_pg=None):
         from . import role_settings
         roles=role_settings.catalog();models={r['model'] for r in roles.values()}
         view['llm']={'model':next(iter(models)) if len(models)==1 else 'per-role','roles':roles,
-                     'configured':bool(os.getenv('DEEPSEEK_API_KEY')), 'last_send':state['last_send'],'access_paused':state['provider_pause']}
+                     'configured':product.configured(), 'last_send':state['last_send'],'access_paused':state['provider_pause']}
         routes=web.available(run);index=web.search.index()
         hosts=list(web.publishers())+([web.search.ENDPOINTS[index]] if index else [])
         blocked={h:why for h in hosts if (why:=web.host_limitation(h,run))}
@@ -195,6 +195,11 @@ def catalog(run,root,*,accounting=None,operator_pg=None):
         if enabled and run.pg_inventory:
             view['postgres'].update({k:run.pg_inventory[k] for k in ('state','observed_at','date_coverage')})
         if enabled and not os.getenv('POSTGRES_PASSWORD'):view['postgres']['state']='reader password not configured'
+    from .providers import common
+    if common():
+        view.pop('example_partition',None)
+        view['operation_contract']={'analytics':'Authorized Retrosheet Daily Logs and scoped artifacts only'}
+        if 'shared_knowledge' in view:view['shared_knowledge'].pop('records',None)
     if operator_pg is not None:
         # Only the same-origin operator view supplies this snapshot. The prompt
         # catalog receives reader health/operation contract, not private PG metadata.

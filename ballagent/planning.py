@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from . import awareness, knowledge_runtime, lab, semantic, temporal, web
 from .artifacts import size
 from .domain import Assignment, Strategy
+from .providers import common
 from .role_settings import settings
 
 
@@ -69,6 +70,8 @@ def capabilities(run,work):
         info['possibilities_on_common_fields']=possibilities
         if hints:=knowledge_runtime.analytical_hints(run.task.question,run,'planner'):
             info['ideas']=[h['guidance'] for h in hints]
+    if common() and run.context.local_source!='knowledge':
+        result['analytics']['scope']='Only authorized Retrosheet logs by gid, team and retro_id. No pitch observations, game_pk or player_id.'
     return result,fields
 
 
@@ -336,7 +339,7 @@ def normalize_handoff(plan,run,*,work=None):
             run.event('assignment_normalized',reason='local knowledge only')
             plan=plan.model_copy(update=dict(analysis=None,lookups=[],rank=None,pick=None,
                 research=None,search=None,read=None,research_first=False,after_pick=False))
-    elif run.context.local_source:
+    elif run.context.local_source or common():
         from .foundation_reader import analytical_sources
         # Typed lookups and leaderboards scan pitches. They are never a
         # substitute for a selected non-pitch relation.

@@ -284,7 +284,8 @@ def fingerprint(operation,payload):
 
 
 async def _post(run,operation,payload):
-    if (not enabled() or not run.product_meter or run.strict_campaign or run.rag_campaign is not None or
+    from .providers import common
+    if (common() or not enabled() or not run.product_meter or run.strict_campaign or run.rag_campaign is not None or
             DEEPSEEK in run.web_closed or 'web' in run.web_closed or run.web_left<=0):raise Stop('DeepSeek tools not enabled or unavailable')
     run.outbound()
     run.acquisition_time()
@@ -353,6 +354,8 @@ def native_available(run):
     # Only the non-thinking Flash index. No page reads, deep search, fallback
     # after an error, model override or transfer of the role's working context.
     from .role_settings import settings
+    from .providers import common
+    if common():return False
     if not (os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')=='1' and run.inspect_research and search_use()
             and not run.required_publishers and run.context.publisher_scope is None and not run.context.local_source and not run.context.required_collection
             and not run.discoveries and not run.web_closed and run.web_left>0 and not run.restricted):return False

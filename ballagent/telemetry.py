@@ -1,5 +1,6 @@
 """Turn measurements only. No grants, prompts, result values or reasoning text."""
 from collections import Counter
+from . import providers
 from datetime import timedelta
 
 
@@ -9,6 +10,10 @@ RATES={'deepseek-flash':(3,150,600),'deepseek-v4-pro':(22,660,1980)}
 
 
 def estimate(send,utc):
+    if send.get('settled') and send['model'] in providers.OPENAI:
+        if 'cache_hit_tokens' not in send or 'cache_write_tokens' not in send:return None
+        return providers.cost(send['model'],send['input_tokens'],send['output_tokens'],
+                              send['cache_hit_tokens'],send['cache_write_tokens'])
     if not send.get('settled') or 'cache_hit_tokens' not in send or send['model'] not in RATES:return None
     hit,miss,out=RATES[send['model']]
     peak=utc.weekday()<5 and (1<=utc.hour<4 or 6<=utc.hour<10)
@@ -63,8 +68,8 @@ def summary(run):
         if kind=='prompt_context':context_bytes[e['role']]=e['size']
         if kind=='model_send':
             p=e.get('parameters',{})
-            sends.append({'role':e['role'],'model':e['model'],'ms':e['ms'],'max_output':e['max_output'],
-                          'thinking':p.get('thinking',{}).get('type'),'effort':p.get('reasoning_effort'),
+            sends.append({'provider':e.get('provider','deepseek'),'pricing_version':providers.VERSION,'role':e['role'],'model':e['model'],'ms':e['ms'],'max_output':e['max_output'],
+                          'thinking':p.get('thinking',{}).get('type'),'effort':p.get('reasoning_effort',p.get('reasoning',{}).get('effort')),
                           'context_bytes':context_bytes.get(e['role']),'recovery':bool(e.get('recovery'))})
         elif sends and kind=='native_search':
             sends[-1]['server_searches']=e['searches']
@@ -75,8 +80,10 @@ def summary(run):
         elif sends and kind in ('model_usage','model_end','model_completion','model_settled'):
             if kind=='model_settled':sends[-1]['settled']=True
             for k in ('input_tokens','output_tokens','reasoning_tokens','cache_hit_tokens','latency_ms',
-                      'finish_reason','final_characters','reasoning_only'):
+                      'response_model','cache_write_tokens','finish_reason','final_characters','reasoning_only'):
                 if k in e:sends[-1][k]=e[k]
+        elif sends and kind in ('transport_error','http_status','model_refusal','model_interrupted','phase_deadline'):
+            sends[-1]['failure']=e.get('code',e.get('reason',kind))
         elif kind=='objective_terminal':
             from .visual_delivery import terminal
             result=terminal(run)

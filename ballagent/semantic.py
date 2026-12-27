@@ -76,6 +76,10 @@ def candidates(question,previous,run):
     from .stores import MemoryService
     from . import lab, web
     from urllib.parse import urlsplit
+    from .providers import common
+    if common() and previous.get('conversation_context',{}).get('processing')!='common':
+        run.event('prior_scope_excluded')
+        return {'question':question},{},False
     memo=MemoryService.retrieve(previous)
     context={'question':question};ids={}
     if prior:=previous.get('conversation_context'):
@@ -96,7 +100,7 @@ def candidates(question,previous,run):
         # among multiple documents. Recheck source rights again at import.
         selected=citations if memo.get('document_count')==1 else citations[:1] if name else []
         if selected and all((knowledge_runtime.ready(run) and knowledge_runtime.source_allowed(run,Passage(**p)))
-                if p.get('knowledge') else (not run.context.local_source and os.getenv('BASEBALL_WEB_ENABLED')=='1' and
+                if p.get('knowledge') else (not common() and not run.context.local_source and os.getenv('BASEBALL_WEB_ENABLED')=='1' and
                     (host:=urlsplit(p['url']).hostname) not in run.web_closed and all(web.document_rights(host,run).values()))
                 for p in selected):
             earlier['passages']=selected

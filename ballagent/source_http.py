@@ -80,6 +80,8 @@ def document_policy():
 def document_rights(host,run=None):
     """Ordinary local reading is transient. Quotation and reuse remain separate."""
     from .product import REVIEWED
+    from .providers import common
+    if common():return dict(process=False,quote=False,conversation=False)
     sites=publishers()
     dedicated=host in ('www.nps.gov','en.wikipedia.org','api.crossref.org')
     default=dedicated or host in REVIEWED and host in sites
@@ -147,7 +149,8 @@ def selected_target(run,host,target,path,params,stage):
 
 
 async def get(host, path, params, stage, run, types, cap=100_000, *, rpc=None, target=None):
-    if run.rag_campaign is not None:
+    from .providers import common
+    if common() or run.rag_campaign is not None:
         raise Stop('local campaign source disabled')
     sites = publishers()
     if host==DEEPSEEK:raise Stop('use the authorized DeepSeek research tools')
@@ -189,7 +192,8 @@ async def get(host, path, params, stage, run, types, cap=100_000, *, rpc=None, t
 
 
 async def _get(host,path,params,stage,run,types,cap,rpc,sites,ua,observe):
-    if run.rag_campaign is not None:
+    from .providers import common
+    if common() or run.rag_campaign is not None:
         raise Stop('local campaign source disabled')
     run.outbound()
     run.web_left -= 1  # includes a failed resolution; never refund or retry

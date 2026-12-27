@@ -1,9 +1,10 @@
-"""One fixed, credential-scoped TLS destination. No SDK retries or redirects."""
+"""Fixed, credential-scoped TLS destinations. No SDK retries or redirects."""
 import asyncio
 import json
 import os
 import re
 from time import monotonic, time
+from datetime import timedelta
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
@@ -11,6 +12,7 @@ import httpx
 from pydantic import ValidationError
 
 from .runtime import Run, Stop
+from . import providers, responses
 from .role_settings import invocation, settings
 
 URL = 'https://api.deepseek.com/chat/completions'
@@ -126,21 +128,34 @@ async def complete(role, instructions, data, schema, run: Run):
     if product is not None and (run.strict_campaign or run.rag_campaign is not None):
         raise Stop('incompatible execution policies')
     meter = product or run.rag_campaign
-    key = os.environ.get('DEEPSEEK_API_KEY')
-    if not key:
-        raise Stop('model_not_configured')
     construction=monotonic()
     config=settings(role) if product is not None else None
+    provider = config.provider if config else 'deepseek'
+    openai = provider == 'openai'
+    common = product is not None and providers.common()
+    if common:
+        from .processing import authorize
+        from .retrosheet import CREDIT
+        authorize(run,data)
+        instructions = CREDIT+'\n'+instructions
+    if openai:
+        from .product import openai_key
+        key = openai_key()
+    else:
+        key = os.environ.get('DEEPSEEK_API_KEY')
+        if not key:
+            raise Stop('model_not_configured')
     output=config.output if config else OUTPUT
     model_name=config.model if config else MODEL
     parameters=invocation(config,role,run,data) if config else {'reasoning_effort':'none'}
     native=schema is native_search
     if native:
         from . import deepseek_web
-        if role!='web_research' or not deepseek_web.native_available(run):raise Stop('native index disabled')
+        if openai or common or role!='web_research' or not deepseek_web.native_available(run):raise Stop('native index disabled')
         output=min(512,output)
     else:contract,fields=role_contract(schema,product is not None)
     prose=bool(config and role=='composer' and schema.__name__=='Article')
+    fmt = {'type':'text'}
     if not prose and not native:
         if product and schema.__name__=='TableReview':
             spec=json.loads(contract)
@@ -157,7 +172,12 @@ async def complete(role, instructions, data, schema, run: Run):
                 if data.get('format_errors'):
                     instructions+=' For multiline SQL or Python the sql or code value may also be a JSON array of up to 512 source lines, joined with newline. Keep each line a JSON string. Prefer one simple operation.'
                 instructions+=' Example shape: {"tool":"execute_sql","source":"artifacts","input_artifacts":["t0"],"sql":"SELECT COUNT(*) AS n FROM t0"}. Put Python inside one JSON code string, escaping newlines and double quotes.'
-        instructions += '\nReturn one JSON object matching this schema exactly:\n' + contract
+        if openai:
+            fmt = responses.strict_format(contract)
+        if fmt['type']=='json_schema':
+            instructions+=' Return JSON. Use null for unused optional properties where required by the wire schema.'
+        else:
+            instructions += '\nReturn one JSON object matching this schema exactly:\n' + contract
     content,images=user_content(run,role,data,config.images if config else 0)
     navigation={}
     if run.inspect_research and role=='web_research' and not native:
@@ -169,7 +189,10 @@ async def complete(role, instructions, data, schema, run: Run):
     messages = [{'role':'system', 'content':instructions}, {'role':'user','content':content}]
     # Fresh decisions, not provider tool continuations. Never replay reasoning.
     stream=prose and run.live is not None
-    body = json.dumps({'model': model_name, 'messages': messages, 'max_tokens': output,
+    if openai:
+        body = responses.request(config,instructions,content,fmt,stream)
+    else:
+        body = json.dumps({'model': model_name, 'messages': messages, 'max_tokens': output,
                        'response_format': {'type':'text' if prose or native else 'json_object'}, **parameters,
                        **({'tools':[{'type':'deepseek_web_search'}]} if native else {}),
                        'stream':stream, **({'stream_options':{'include_usage':True}} if stream else {})}, ensure_ascii=False).encode()
@@ -180,6 +203,11 @@ async def complete(role, instructions, data, schema, run: Run):
     # the answer after search. Reserve two full contexts, settle actual totals.
     bound=2*1_048_576 if native else len(body)
     if images:bound+=1024*len(images)-sum(len(b['image_url']['url']) for b in content[1:])
+    if openai:
+        # The independent projection stays unchanged. Reserve framing and image
+        # overhead separately and refuse to cross the short-context price tier.
+        bound += 4096 + len(images)*16384
+        if bound+512>272000:raise FinalizationReserve('OpenAI short context ceiling')
     if product:run.event('timing',stage='model_serialization',elapsed_us=round((monotonic()-construction)*1_000_000))
     start = monotonic()
     timeout=run.limits.model_seconds if config else 20.
@@ -208,6 +236,8 @@ async def complete(role, instructions, data, schema, run: Run):
             raise FinalizationReserve('finalization reserve')
         timer=asyncio.timeout(min(timeout,window))
         try:
+            if common:
+                product.dispatch = (provider,role,model_name)
             run.reserve_send(bound, output)
         except FinalizationReserve as exc:
             run.finalizing_for_capacity=True
@@ -215,12 +245,25 @@ async def complete(role, instructions, data, schema, run: Run):
             raise
         if native:run.web_left-=1
         run.role_calls[role]=run.role_calls.get(role,0)+1
-        run.event('model_send', role=role, model=model_name, bytes=len(body), max_output=output,**navigation,
+        run.event('model_send', role=role, provider=provider, model=model_name, bytes=len(body), max_output=output,**navigation,
                   **({'parameters':parameters,'images':images,'input_bound':bound+512,'recovery':run.recovering_role==role} if config else {}))
         try:
             async with wire_window(timer,run,role):
-                async with client.stream('POST', URL, content=body,
+                async with client.stream('POST', responses.URL if openai else URL, content=body,
                                          headers={'Authorization': 'Bearer '+key,'Content-Type':'application/json','Accept-Encoding':'identity'}) as resp:
+                    if openai and resp.status_code != 200:
+                        code = await responses.failure(resp)
+                        run.event('http_status',role=role,status=resp.status_code,code=code)
+                        pause = resp.status_code in (401,402,403,407,451) or code=='api_insufficient_quota'
+                        until = None
+                        if not pause and (resp.status_code==429 or 'retry-after' in resp.headers):
+                            from .tool_policy import retry_at
+                            now = time()
+                            until = retry_at(resp.headers.get('retry-after','60'),now)
+                            pause = until is None
+                            if until is not None:until = max(now+1,until)
+                        product.failed(code,pause=pause,until=until)
+                        raise Stop('openai_'+code)
                     if product and ('retry-after' in resp.headers or resp.status_code in (401,402,403,407,429,451)):
                         from .tool_policy import retry_at
                         now=time()
@@ -241,8 +284,11 @@ async def complete(role, instructions, data, schema, run: Run):
                     if resp.headers.get('content-encoding','identity') != 'identity':
                         raise Stop('unexpected_encoding')
                     if stream and resp.headers.get('content-type','').partition(';')[0].strip().lower()=='text/event-stream':
-                        from .model_stream import article
-                        result=await article(resp,run,{str(n) for n in data.get('basis_lines',[])},output)
+                        if openai:
+                            result=await responses.stream_response(resp,run,output)
+                        else:
+                            from .model_stream import article
+                            result=await article(resp,run,{str(n) for n in data.get('basis_lines',[])},output)
                     else:
                         raw = bytearray()
                         async for chunk in resp.aiter_raw(8192):
@@ -251,6 +297,8 @@ async def complete(role, instructions, data, schema, run: Run):
                             raw.extend(chunk)
                         # Last-key-wins could erase a refusal or select a smaller usage count.
                         result = json.loads(raw, object_pairs_hook=unique_object)
+            if openai:
+                result = responses.envelope(result,model_name)
             if not isinstance(result,dict) or result.get('error') is not None:
                 raise Stop('invalid_model_envelope')
             if meter is not None and len(result['choices']) != 1:
@@ -263,7 +311,7 @@ async def complete(role, instructions, data, schema, run: Run):
             inp, out = usage['prompt_tokens'], usage['completion_tokens']
             if type(inp) is not int or type(out) is not int or not (0 < inp <= bound+512 and 0 <= out <= output):
                 raise Stop('invalid_model_usage')
-            if meter is not None and (out == 0 or ('total_tokens' in usage and
+            if meter is not None and (out == 0 and not openai or ('total_tokens' in usage and
                     (type(usage['total_tokens']) is not int or usage['total_tokens'] != inp + out))):
                 raise Stop('invalid_model_usage')
             counts={}
@@ -274,6 +322,8 @@ async def complete(role, instructions, data, schema, run: Run):
                 if isinstance(details,dict) and type(n:=details.get('reasoning_tokens')) is int and 0<=n<=out:
                     counts['reasoning_tokens']=n
                 if re.fullmatch(r'[a-zA-Z0-9._-]{1,96}',str(result.get('model',''))):counts['response_model']=result['model']
+            if openai:
+                counts['cache_write_tokens']=usage['cache_write_tokens']
             run.event('model_usage', role=role, input_tokens=inp, output_tokens=out, **counts)
             # The successor charges transport independently of the role contract.
             # Don't settle on an unknown envelope, signaled refusal, or ambiguous usage.
@@ -283,19 +333,28 @@ async def complete(role, instructions, data, schema, run: Run):
             if product or run.diagnostics:
                 final=(choice.get('message') or {}).get('content')
                 reasoning_only=bool(out and counts.get('reasoning_tokens')==out and (final is None or isinstance(final,str) and not final.strip()))
-                run.event('model_completion',role=role,contract=schema.__name__,finish_reason=reason if reason in ('stop','length') else 'other',
+                run.event('model_completion',role=role,contract=schema.__name__,finish_reason=reason if reason in ('stop','length','refusal','incomplete') else 'other',
                           final_characters=len(final.strip()) if isinstance(final,str) else None,reasoning_only=reasoning_only)
-            if on_completion and reason in ('stop', 'length') and isinstance(choice.get('message'), dict):
+            if on_completion and (reason in ('stop','length') or openai and reason in ('refusal','incomplete')) and isinstance(choice.get('message'), dict):
                 content = choice['message'].get('content')
                 # In JSON-object mode free text (including refusals in any
                 # language) is NOT a role decision. Do not retry an ambiguous
                 # refusal. Known usage can be settled without authorizing more work.
+                if common:
+                    from .telemetry import estimate
+                    price = estimate(dict(model=model_name, settled=True, input_tokens=inp,
+                        output_tokens=out, **counts), run.requested_at + timedelta(
+                        milliseconds=next(e['ms'] for e in reversed(run.events) if e['event']=='model_send')))
+                    meter.details = dict(**counts, price=price, status=reason)
                 meter.settle(inp, out)
                 run.event('model_settled', role=role)
+                if openai and reason in ('refusal','incomplete'):
+                    run.event('model_'+reason,role=role)
+                    raise Stop('model_'+reason)
                 if native:
                     if reason!='stop':raise Stop('native search incomplete')
                     return deepseek_web.native_hits(choice['message'],usage,run)
-                if product and prose and reason=='length' and isinstance(content,str):
+                if not openai and product and prose and reason=='length' and isinstance(content,str):
                     from .presentation import split
                     # A cut-off optional graphic must not cost a complete article.
                     body,suffix=split(content)
@@ -361,6 +420,8 @@ async def complete(role, instructions, data, schema, run: Run):
                     if product:run.event('invalid_role_message',role=role,characters=len(content) if isinstance(content,str) else None,
                                          position=getattr(exc,'pos',None),blank=isinstance(content,str) and not content.strip())
                     raise Stop('unrecognized_model_message') from None
+                if openai and fmt['type']=='json_schema':
+                    role_object = responses.restore(role_object,contract)
                 if product and schema.__name__=='Action' and isinstance(role_object,dict) and role_object.get('tool')=='finish' and not any(k in role_object for k in ('refusal','error','denied')):
                     refs=role_object.get('input_artifacts')
                     role_object={'tool':'finish'}  # surplus summary isn't a result or new evidence
@@ -399,10 +460,16 @@ async def complete(role, instructions, data, schema, run: Run):
         except Stop as exc:
             if product:
                 run.restricted = True
-                if product.pending is not None and str(exc) != 'provider access paused':
+                if product.pending is not None and str(exc) != 'provider access paused' and not str(exc).startswith('openai_http_') and not str(exc).startswith('openai_api_'):
                     product.failed(str(exc))
             raise
-        except (TimeoutError, httpx.HTTPError):
+        except asyncio.CancelledError:
+            if product and product.pending is not None:
+                product.failed('cancelled')
+                run.restricted=True
+            raise
+        except (TimeoutError, httpx.HTTPError) as failure:
+            run.event('transport_error',role=role,reason='timeout' if isinstance(failure,(TimeoutError,httpx.TimeoutException)) else 'http')
             if product and role not in ('judge','composer') and timer.expired() and run.finishing() and not run.restricted:
                 product.failed('finish_now')
                 run.event('model_interrupted',role=role)
@@ -430,4 +497,6 @@ async def complete(role, instructions, data, schema, run: Run):
                 product.failed('invalid_model_output')
             raise Stop('invalid_model_output') from None
         finally:
-            run.event('model_end', role=role, latency_ms=round((monotonic()-start)*1000))
+            elapsed=round((monotonic()-start)*1000)
+            run.event('model_end',role=role,latency_ms=elapsed)
+            if common:product.timing(elapsed)

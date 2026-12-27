@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 from .domain import normal
 from .runtime import Discovery, Document, Passage, Run, Stop
+from .providers import common
 from .source_http import (BRAVE, BRAVE_ENDPOINT, DS_SEARCH, DS_SNIPPET, DS_FETCH, PROVIDERS, FACTS_ONLY, DS_FACT_PAGE, DS_NATIVE, PAGE_TEXT,
                           RESTRICTED, SPECIAL, SourceRefusal, document_policy, document_rights, get, identity,
                           publishers, restricts_quotation, under)
@@ -39,7 +40,7 @@ def host_limitation(host,run):
 
 
 def available(run):
-    if run.context.local_source or run.context.required_collection:return []
+    if common() or run.context.local_source or run.context.required_collection:return []
     if run.rag_campaign is not None or (run.product_meter is not None and os.getenv('BASEBALL_WEB_ENABLED') != '1'):
         return []
     if os.environ.get('BASEBALL_WEB_ENABLED','1')=='0':
@@ -220,7 +221,7 @@ def archive_index(url):
 
 def reader_allowed(run,host):
     """Is this an eligible HTML origin? The status menu is not an access list."""
-    if run.context.local_source:return False
+    if common() or run.context.local_source:return False
     if not run.product_meter:return host==NPS or host in publishers()
     if not host or not locators.HOST.fullmatch(host) or find_spec('protego') is None:return False
     if (os.getenv('BASEBALL_WEB_ENABLED')!='1' or os.getenv('BASEBALL_DISCOVERY_ONLY')=='1' or
@@ -329,7 +330,7 @@ def channels(run):
 
 
 def provider_allowed(run,url,endpoint=BRAVE_ENDPOINT):
-    if run.context.local_source or run.index_leads.get(url,{}).get('restricted'):return False
+    if common() or run.context.local_source or run.index_leads.get(url,{}).get('restricted'):return False
     if endpoint in FACTS_ONLY:
         if endpoint==DS_NATIVE and os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')!='1':return False
         return (endpoint!=DS_FACT_PAGE or deepseek_web.pages_allowed(run,urlsplit(url).hostname)) and not deepseek_web.denial(run,url,interactive=True)
@@ -384,6 +385,7 @@ def register_provider(run,approved):
 
 
 async def discovery(query,run,source,domains=(),*,native=False,need_content=None):
+    if common():return [],'external discovery outside processing permission'
     if source=='nps':
         listing = await api('developer.nps.gov','/api/v1/people',{'q':query,'limit':4},'discovery',run)
         rows = listing.get('data')
