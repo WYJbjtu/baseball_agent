@@ -3,7 +3,7 @@ from typing import Literal
 from hashlib import sha256
 import json
 
-from ballagent import archive, awareness, knowledge_runtime, lab, model, planning, role_settings, semantic
+from ballagent import archive, awareness, knowledge_runtime, lab, model, planning, providers, role_settings, semantic
 from ballagent.domain import Strict
 from ballagent.execution import Execution
 from ballagent.prompts import Prompts
@@ -80,7 +80,8 @@ def prepare(case, variant, run):
             raise ValueError('changed history')
         # Independent, superseded work. Never pass private tables, IDs of
         # active handles or model-authored statements in the archive.
-        older = [{k: tab[k] for k in ('years', 'code', 'columns', 'rows')} for tab in history.values()]
+        from ballagent.processing import history_view
+        older = history_view(run, history)
         data = prompts.project('judge', {'archived_analyses_not_current': older, **data}, Decision)
     elif variant != 'current':
         raise ValueError('unknown treatment')
@@ -108,6 +109,8 @@ async def upstream(case, run):
     if case['kind'] == 'reading':
         if case.get('earlier'):
             run.context.prior = {'question': case['earlier']}
+            if providers.common():
+                run.context.prior['processing'] = 'common'
         reading = await semantic.interpret(run, initial, invoke)
         if reading is None:
             return {}

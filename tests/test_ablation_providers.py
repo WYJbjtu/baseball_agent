@@ -1,0 +1,102 @@
+"""Offline cross-provider study controls. No external credentials, sealed cases or traffic."""
+import json
+import os
+from hashlib import sha256
+
+import pytest
+
+from ballagent import model, product, product_composer, role_settings
+from test_foundation import staged
+from tools import ablation as runner, ablation_composition as fixed, ablation_scores
+
+
+def test_common_model_selection_and_handoffs(monkeypatch):
+    job = dict(model='F', variant='seven', roles={
+        'planner': {'model': 'P', 'thinking': 'disabled'},
+        'analytics': {'model': 'gpt-6.2-sol', 'effort': 'medium'},
+        'composer': {'model': 'gpt-6.3-astra'}})
+    with runner.policy(job), pytest.raises(model.Stop):
+        role_settings.catalog()
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING', 'common')
+    with runner.policy(job):
+        cfg = role_settings.catalog()
+        assert cfg['analytics']['provider'] == 'openai' and cfg['analytics']['effort'] == 'medium'
+        assert cfg['planner']['model'] == 'deepseek-v4-pro'
+        assert cfg['composer']['model'] == 'gpt-6.3-astra'
+        assert cfg['judge']['provider'] == 'deepseek'
+        assert runner.paused(dict(provider_pause=False, openai_paused=True))
+    assert not runner.paused(dict(provider_pause=False, openai_paused=True))
+    with runner.policy(dict(model='gpt-6-luna', effort='none', experiment='E', cap=256)):
+        assert all(v['effort'] == 'none' for v in role_settings.catalog().values())
+        assert role_settings.settings('composer').recovery == 'same'
+    with runner.policy(dict(model='P', effort='low')):
+        assert all(v['thinking'] == 'enabled' for v in role_settings.catalog().values())
+    for bad in ({'composer': {'endpoint': 'unused'}}, {'unknown': {}},
+                {'judge': {'model': 'unavailable'}}, {'planner': {'thinking': 'disabled', 'effort': 'max'}}):
+        with pytest.raises((ValueError, model.Stop)):
+            runner.policy(job | dict(roles=bad))
+    assert runner.policy_label(job) != runner.policy_label(job | dict(roles={}))
+
+
+def test_manifest_source_pin_and_credentials(monkeypatch):
+    job = dict(case='c', model='gpt-6.2-sol', variant='seven', experiment='A')
+    frozen = dict(processing='common', jobs=[job], seal='s', knowledge='k')
+    cases = {'c': dict(questions=['Synthetic question'])}
+    with pytest.raises(ValueError, match='source pin'):
+        runner.preflight(frozen, cases)
+    frozen['sources'] = dict(web=True, index='none', standalone=False)
+    with monkeypatch.context() as m:
+        m.setenv('OPENAI_API_KEY', 'offline-placeholder')
+        m.setattr(runner.serving, 'describe', lambda r: dict(seal='s', knowledge_fingerprint='k',
+                                                             native_search_enabled=False))
+        with runner.policy(dict(model='production')):
+            runner.preflight(frozen, cases)
+            assert runner.sources() == frozen['sources']
+            assert os.environ['BASEBALL_DEEPSEEK_NATIVE_SEARCH'] == os.environ['BASEBALL_PG_ENABLED'] == '0'
+            assert 'DEEPSEEK_API_KEY' not in os.environ
+    with runner.policy(dict(model='production')), pytest.raises(model.Stop, match='credential missing'):
+        runner.preflight(frozen, cases)
+
+
+def test_ordinary_isolation_and_measure_cache(staged, monkeypatch):
+    monkeypatch.setenv('BASEBALL_ARCHIVE', str(staged))
+    for key in runner.serving.OFF:
+        monkeypatch.setenv(key, '0')
+    case = dict(question='Compare classifications.', require_comparisons=True,
+                queries=[dict(years=[2021], sql='SELECT pitch_type, COUNT(*) AS n FROM pitches '
+                                              'WHERE pitch_type IS NOT NULL GROUP BY pitch_type ORDER BY pitch_type')])
+    _, case['packet_hash'] = fixed.materialize(case)
+    received = []
+
+    async def respond(role, prompt, data, schema, run):
+        if schema is product_composer.Proofread:
+            return schema()
+        received.append(data['analysis_tables'][0])
+        return schema(answer='A comparison [1].')
+
+    monkeypatch.setattr(model, 'complete', respond)
+    events = []
+    for v in ['ordinary', 'current']:
+        run = product.Limits().run()
+        fixed.execute(case, v, run)
+        events.extend(e for e in run.events if e['event'] == 'article_input')
+    assert len(received) == 2 and 'checked_comparisons' not in received[0]
+    assert events[0]['cells'] == events[1]['cells']
+    assert events[0]['comparisons'] == 0 and events[1]['comparisons'] > 0
+    before = fixed._measure.cache_info().misses
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING', 'common')
+    with pytest.raises((ValueError, model.Stop)):
+        fixed.materialize(case)
+    assert fixed._measure.cache_info().misses == before + 1
+
+
+def test_explicit_efforts_survive_probe_scoring(tmp_path):
+    panel = json.dumps([dict(id='sample', kind='reading', reference={'continued': True})]).encode()
+    (tmp_path / 'panel').write_bytes(panel)
+    path = tmp_path / 'manifest'
+    jobs = [dict(name=x, case='sample', model='gpt-6.2-sol', repeat=1, variant='current', experiment='B',
+                 effort=x) for x in ['low', 'medium']]
+    path.write_text(json.dumps(dict(panel='panel', sha256=sha256(panel).hexdigest(), jobs=jobs)))
+    result = ablation_scores.probe_report([(path, tmp_path)])['reading']
+    assert set(result['arms']) == {'current/gpt-6.2-sol/low', 'current/gpt-6.2-sol/medium'}
+    assert result['pairs'][0]['tie'] == 1

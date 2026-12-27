@@ -39,7 +39,7 @@ def digest(value):
 
 
 @lru_cache(maxsize=32)
-def _measure(root, seal, question, entities, queries):
+def _measure(root, seal, question, entities, queries, processing):
     """Cache only validated aggregate inputs, never a run, draft or verdict."""
     run = product.Limits.configured().run()
     knowledge_runtime.constrain_request(run, question)
@@ -64,7 +64,8 @@ def materialize(case):
         raise ValueError('sealed serving and disabled secondary sources required')
     queries = tuple((tuple(q['years']), q['sql']) for q in case['queries'])
     seal = (root / 'READY').read_text()
-    native, pin = _measure(root, seal, case['question'], tuple(case.get('entities', [])), queries)
+    native, pin = _measure(root, seal, case['question'], tuple(case.get('entities', [])), queries,
+                           os.getenv('BASEBALL_PRODUCT_PROCESSING', 'existing'))
     tables = deepcopy(native)
     if 'snapshot' in case:
         # Parallel AVG can vary in its final bits. Require exact identity for
@@ -127,8 +128,12 @@ def initialize(case, run):
     return Prompts(run, work, {'question': question})
 
 
-def execute(case, variant, run):
+def execute(case, variant, run, *, ordinary=False):
     """Run a single private trial. Variant changes apply to the initial article only."""
+    if variant == 'ordinary':
+        from ballagent.comparison import ordinary_projection
+        with ordinary_projection():
+            return execute(case, 'current', run, ordinary=True)
     if variant not in ('current', 'simple', 'bound'):
         raise ValueError('unknown composition variant')
     prompts = initialize(case, run)
@@ -160,7 +165,13 @@ def execute(case, variant, run):
                     or any(not v.get('complete') for v in views)
                     or variant == 'bound' and not payload.get('cells_by_row')):
                 raise ValueError('incomplete evidence projection')
-            run.event('article_input', instructions_bytes=len(prompt.encode()), evidence=digest(views))
+            if case.get('require_comparisons'):
+                for view in views:
+                    if bool(view.get('checked_comparisons')) == ordinary:
+                        raise ValueError('comparison projection mismatch')
+            cells = [{k: v[k] for k in ('ref', 'columns', 'rows')} for v in views]
+            run.event('article_input', instructions_bytes=len(prompt.encode()), evidence=digest(views),
+                      cells=digest(cells), comparisons=sum(len(v.get('checked_comparisons', [])) for v in views))
         try:
             return await model.complete(role, prompt, payload, schema, run)
         except model.GenerationExhausted:

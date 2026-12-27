@@ -15,7 +15,7 @@ from pathlib import Path
 from random import SystemRandom
 from uuid import uuid4
 
-from tools.ablation import load
+from tools.ablation import load, policy_label
 
 
 def _operations(record):
@@ -118,7 +118,7 @@ def blind(sources, directory, *, continuations=None):
                 raise ValueError('missing job receipt')
             token = uuid4().hex
             answers.append(dict(id=token, case=job['case'], turns=turns))
-            arm = '/'.join(str(job[k]) for k in ('variant', 'model', 'thinking', 'cap') if k in job)
+            arm = policy_label(job)
             key[token] = dict(manifest=bindings.get(name, pin), name=name, experiment=job['experiment'], case=job['case'],
                               answerable=case.get('answerable'), arm=job.get('arm', arm),
                               case_pin=sha256(json.dumps(case, sort_keys=True).encode()).hexdigest(),
@@ -246,7 +246,7 @@ def probe_report(sources):
                 raise ValueError('changed split or case')
             if not case['reference']:
                 raise ValueError('empty reference')
-            arm = '/'.join([job['variant'], job['model'], job['thinking']])
+            arm = policy_label(job)
             cell = (case['id'], job['repeat'])
             if cell in rows[kind][arm]:
                 raise ValueError('duplicate paired cell')

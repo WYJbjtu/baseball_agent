@@ -12,7 +12,7 @@ import signal
 import threading
 from unittest.mock import patch
 
-from ballagent import agent, delivery, model, product, role_settings, serving, stores, telemetry, visual_delivery
+from ballagent import agent, delivery, model, product, providers, role_settings, serving, stores, telemetry, visual_delivery
 
 MODELS = {'F': 'deepseek-flash', 'P': 'deepseek-v4-pro'}
 WORKER = delivery._worker
@@ -49,28 +49,63 @@ def worker(pipe, question, run, previous, *, treatment, stop):
         WORKER(pipe, question, run, previous)
 
 
+def _model(pin):
+    name = MODELS.get(pin, pin)
+    providers.provider(name)  # no user-selected endpoints or fallback aliases
+    return name
+
+
 def policy(job):
-    if job['model'] == 'production':
-        pins = {}
-    else:
-        pins = {'BASEBALL_PRODUCT_MODEL': MODELS[job['model']]}
-    if job.get('thinking'):
-        for role in role_settings.DEFAULTS:
-            pins['BASEBALL_PRODUCT_THINKING_' + role.upper()] = job['thinking']
-            pins['BASEBALL_PRODUCT_EFFORT_' + role.upper()] = 'low'
+    """Apply only reviewed model/effort pins. Never use a manifest as an environment file."""
+    pins = {}
+    if job['model'] != 'production':
+        pins['BASEBALL_PRODUCT_MODEL'] = _model(job['model'])
+    roles = job.get('roles', {})
+    if not isinstance(roles, dict) or roles.keys() - role_settings.DEFAULTS.keys():
+        raise ValueError('unknown role allocation')
+    for role in role_settings.DEFAULTS:
+        options = roles.get(role, {})
+        if not isinstance(options, dict) or options.keys() - {'model', 'thinking', 'effort'}:
+            raise ValueError('unexpected role option')
+        if 'model' in options:
+            pins['BASEBALL_PRODUCT_MODEL_' + role.upper()] = _model(options['model'])
+        thinking = options.get('thinking', job.get('thinking'))
+        effort = options.get('effort', job.get('effort'))
+        if thinking is not None:
+            if thinking not in ('enabled', 'disabled') or thinking == 'disabled' and effort is not None:
+                raise ValueError('invalid thinking pin')
+            pins['BASEBALL_PRODUCT_THINKING_' + role.upper()] = thinking
+            if effort is None:
+                effort = 'low'
+        elif effort is not None:
+            # A DeepSeek effort on a normally direct role must enable reasoning.
+            name = pins.get('BASEBALL_PRODUCT_MODEL_' + role.upper(), pins.get('BASEBALL_PRODUCT_MODEL'))
+            if name not in providers.OPENAI:
+                pins['BASEBALL_PRODUCT_THINKING_' + role.upper()] = 'enabled'
+        if effort is not None:
+            pins['BASEBALL_PRODUCT_EFFORT_' + role.upper()] = effort
     if 'cap' in job:
-        if job['experiment'] != 'E':
+        if job['experiment'] != 'E' or type(job['cap']) is not int:
             raise ValueError('Only composition stress tests may change output')
-        pins.update(BASEBALL_PRODUCT_OUTPUT_COMPOSER=str(job['cap']), BASEBALL_PRODUCT_RECOVERY_COMPOSER='direct')
+        name = pins.get('BASEBALL_PRODUCT_MODEL_COMPOSER', pins.get('BASEBALL_PRODUCT_MODEL'))
+        recovery = 'same' if name in providers.OPENAI else 'direct'
+        pins.update(BASEBALL_PRODUCT_OUTPUT_COMPOSER=str(job['cap']), BASEBALL_PRODUCT_RECOVERY_COMPOSER=recovery)
     return patch.dict(os.environ, pins)
 
 
+def policy_label(job):
+    label = '/'.join(str(job[k]) for k in ('variant', 'model', 'thinking', 'effort', 'cap') if k in job)
+    if job.get('roles'):
+        label += '/' + json.dumps(job['roles'], sort_keys=True, separators=(',', ':'))
+    return label
+
+
 def load(manifest):
-    frozen = json.loads(manifest.read_bytes())
+    frozen = json.loads(manifest.read_bytes(), object_pairs_hook=model.unique_object)
     payload = (manifest.parent / frozen['panel']).read_bytes()
     if sha256(payload).hexdigest() != frozen['sha256']:
         raise ValueError('panel changed')
-    cases = json.loads(payload)
+    cases = json.loads(payload, object_pairs_hook=model.unique_object)
     lookup = {case['id']: case for case in cases}
     if len(lookup) != len(cases):
         raise ValueError('duplicate cases')
@@ -103,19 +138,36 @@ def figures(run):
     return result
 
 
-def preflight(frozen):
+def paused(state):
+    return state['provider_pause'] or (state.get('openai_paused') and any(
+        cfg['provider'] == 'openai' for cfg in role_settings.catalog().values()))
+
+
+def preflight(frozen, cases):
     if any(k.startswith('BASEBALL_PRODUCT_') for k in os.environ):
         raise ValueError('use clean local defaults')
+    if frozen.get('processing', 'existing') not in ('existing', 'common'):
+        raise ValueError('invalid processing policy')
+    if frozen.get('processing') == 'common':
+        if frozen.get('sources') != dict(web=True, index='none', standalone=False):
+            raise ValueError('common processing requires the restricted source pin')
+        os.environ['BASEBALL_PRODUCT_PROCESSING'] = 'common'
     for key in serving.OFF:
         if os.environ.setdefault(key, '0') != '0':
             raise ValueError('disabled source required')
-    product.credentials()
-    if product.status(product.Limits.configured())['provider_pause']:
-        raise SystemExit('provider paused')
+    if not frozen['jobs']:
+        raise ValueError('empty manifest')
+    limits = product.Limits.configured()
+    state = product.status(limits)
+    for job in frozen['jobs']:
+        validate_job(job, cases[job['case']])
+        with policy(job):
+            product.credentials()
+            if paused(state):
+                raise SystemExit('provider paused')
     product.configure_sources()
     if frozen.get('sources', sources()) != sources():
         raise ValueError('source policy changed')
-    limits = product.Limits.configured()
     current = serving.describe(limits.run())
     if (not current.get('seal') or current['seal'] != frozen['seal']
             or current['knowledge_fingerprint'] != frozen['knowledge'] or current['native_search_enabled']):
@@ -126,7 +178,7 @@ def preflight(frozen):
 def validate_job(job, case):
     block = job['experiment']
     variants = {'A': {'seven', 'single', 'split_opening', 'split_review'},
-                'B': {'compact', 'current', 'extended'}, 'E': {'current', 'simple', 'bound'}}
+                'B': {'compact', 'current', 'extended'}, 'E': {'current', 'simple', 'bound', 'ordinary'}}
     if block not in variants or job['variant'] not in variants[block]:
         raise ValueError('unknown study treatment')
     if job.get('thinking') not in (None, 'enabled', 'disabled'):
@@ -136,7 +188,7 @@ def validate_job(job, case):
         if not isinstance(qs, list) or not qs or not all(isinstance(q, str) and q.strip()
                 and q.isprintable() and len(q.encode()) <= 2400 for q in qs):
             raise ValueError('invalid conversation')
-        if job['variant'] != 'seven' and job['model'] not in MODELS:
+        if job['variant'] != 'seven' and (job['model'] not in MODELS or job.get('roles')):
             raise ValueError('investigator requires a shared model')
     elif 'questions' in case or not case['question'].strip():
         raise ValueError('expected single fixed task')
@@ -172,15 +224,13 @@ def main():
     if (target / 'STOP').exists():
         raise SystemExit('study paused')
     frozen, cases = load(args.manifest)
-    for job in frozen['jobs']:
-        validate_job(job, cases[job['case']])
-    limits = preflight(frozen)
+    limits = preflight(frozen, cases)
     cancelled = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: cancelled.set())
 
     def guard():
-        if cancelled.is_set() or (target / 'STOP').exists() or product.status(limits)['provider_pause']:
+        if cancelled.is_set() or (target / 'STOP').exists() or paused(product.status(limits)):
             raise SystemExit('study paused')
 
     # Component trials have no delivery worker. Allow an in-flight request to
@@ -192,7 +242,8 @@ def main():
         return await send(*args, **kwargs)
 
     for job in frozen['jobs']:
-        guard()
+        with policy(job):
+            guard()
         name = job['name']
         dest = target / name
         dest.mkdir(mode=0o700)  # claim before first send, including crash and interrupted paths
@@ -200,6 +251,7 @@ def main():
         print('start', name, flush=True)
         history = stores.ConversationStore()
         with stop_on_exception(target), policy(job):
+            product.credentials()  # load a scoped local file again after restoring the preflight environment
             (dest / 'job.json').write_text(dump(dict(job=job, roles=role_settings.catalog(), sources=sources(),
                 manifest=sha256(args.manifest.read_bytes()).hexdigest(), refused=sorted(delivery._refused_sources))))
             for i, question in enumerate(case.get('questions', [None])):
@@ -233,7 +285,7 @@ def main():
                 (dest / f'{i}.json').write_text(dump(dict(result=result, metrics=metrics, events=run.events,
                                                          usage=state['turn'], tools=tools)))
                 print('end', name, i, metrics['latency_ms'], len(metrics['model_sends']), metrics['stop'], flush=True)
-                if (state['turn']['unsettled'] or metrics['model_errors'] or state['provider_pause']
+                if (state['turn']['unsettled'] or metrics['model_errors'] or paused(state)
                         or any(t['state'] == 'unknown' or t['estimated_micro_usd'] is None for t in tools)):
                     raise SystemExit('check settlement before any further work')
 
