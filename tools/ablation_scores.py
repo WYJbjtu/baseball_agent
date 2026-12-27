@@ -30,7 +30,7 @@ def _operations(record):
         observed_turns=1, model_sends=len(sends),
         extra_assessments=max(0, totals['assessment_count'] - 1),
         unreported_usage=sum('input_tokens' not in s or 'output_tokens' not in s for s in sends),
-        unreported_reasoning=sum(s.get('thinking') == 'enabled' and 'reasoning_tokens' not in s for s in sends),
+        unreported_reasoning=sum((s.get('thinking') == 'enabled' or s.get('provider') == 'openai') and 'reasoning_tokens' not in s for s in sends),
         source_tools=len(tools),
         unpriced_tools=sum(t.get('estimated_micro_usd') is None for t in tools),
         estimated_tools_micro_usd=sum(t.get('estimated_micro_usd') or 0 for t in tools))
@@ -75,6 +75,26 @@ def _item(folder, job, case):
     return turns, ops
 
 
+def continuation_pins(manifest, frozen, subsets):
+    """Verify an unchanged, disjoint subset of an interrupted schedule."""
+    # An operator may have scheduled untouched jobs under a new manifest
+    # after an interruption. Validate each subset against the entire
+    # original schedule. Never count a new job or skip an absent one.
+    expected = {job['name']: job for job in frozen['jobs']}
+    bindings = {}
+    for path in subsets:
+        path = Path(path)
+        subset, _ = load(path)
+        if dict(subset, jobs=[]) != dict(frozen, jobs=[]):
+            raise ValueError('changed study controls')
+        for job in subset['jobs']:
+            name = job['name']
+            if name in bindings or expected.get(name) != job:
+                raise ValueError('changed or duplicate continuation job')
+            bindings[name] = sha256(path.read_bytes()).hexdigest()
+    return bindings
+
+
 def blind(sources, directory, *, continuations=None):
     """Enumerate the frozen schedule, including missing results. Do not glob receipts."""
     continuations = {Path(k): v for k, v in (continuations or {}).items()}
@@ -84,21 +104,7 @@ def blind(sources, directory, *, continuations=None):
         manifest = Path(manifest)
         frozen, cases = load(manifest)
         pin = sha256(manifest.read_bytes()).hexdigest()
-        # An operator may have scheduled untouched jobs under a new manifest
-        # after an interruption. Validate each subset against the entire
-        # original schedule. Never count a new job or skip an absent one.
-        expected = {job['name']: job for job in frozen['jobs']}
-        bindings = {}
-        for path in continuations.get(manifest, ()):
-            path = Path(path)
-            subset, _ = load(path)
-            if dict(subset, jobs=[]) != dict(frozen, jobs=[]):
-                raise ValueError('changed study controls')
-            for job in subset['jobs']:
-                name = job['name']
-                if name in bindings or expected.get(name) != job:
-                    raise ValueError('changed or duplicate continuation job')
-                bindings[name] = sha256(path.read_bytes()).hexdigest()
+        bindings = continuation_pins(manifest, frozen, continuations.get(manifest, ()))
         for job in frozen['jobs']:
             if job['experiment'] not in ('A', 'E'):
                 continue
@@ -221,7 +227,7 @@ def report(key, grades, *, answerable=None):
     return result
 
 
-def probe_report(sources):
+def probe_report(sources, *, continuations=None):
     """Score B/C by kind. Supply one split and packet definition per case.
     Evaluate a representation-changing follow-up separately. A missing decision
     fails every required field. An invalid receipt is an audit error.
@@ -232,10 +238,12 @@ def probe_report(sources):
     totals = defaultdict(Counter)
     ops = defaultdict(Counter)
     splits, cases, cores = set(), {}, {}
+    continuations = {Path(k): v for k, v in (continuations or {}).items()}
     for manifest, results in sources:
         manifest = Path(manifest)
         schedule, lookup = load(manifest)
         pin = sha256(manifest.read_bytes()).hexdigest()
+        bindings = continuation_pins(manifest, schedule, continuations.get(manifest, ()))
         for job in schedule['jobs']:
             if job['experiment'] != 'B':
                 continue
@@ -256,7 +264,7 @@ def probe_report(sources):
                 if not receipt.is_file():
                     raise ValueError('missing receipt')
                 saved = json.loads(receipt.read_bytes())
-                if saved['manifest'] != pin or saved['job'] != job:
+                if saved['manifest'] != bindings.get(job['name'],pin) or saved['job'] != job:
                     raise ValueError('changed job')
             if record.exists():
                 entry = json.loads(record.read_bytes())

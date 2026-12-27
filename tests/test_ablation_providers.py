@@ -100,3 +100,35 @@ def test_explicit_efforts_survive_probe_scoring(tmp_path):
     result = ablation_scores.probe_report([(path, tmp_path)])['reading']
     assert set(result['arms']) == {'current/gpt-6.2-sol/low', 'current/gpt-6.2-sol/medium'}
     assert result['pairs'][0]['tie'] == 1
+
+
+def test_reconcile_keeps_unknown_outside_reported_tokens(tmp_path,monkeypatch):
+    import json
+    from hashlib import sha256
+    from ballagent import product,providers
+    from tools.provider_reconcile import reconcile
+    def save(path,value):
+        path.write_text(json.dumps(value))
+        return sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','common')
+    job=dict(case='one',name='trial',model='gpt-6.2-sol',variant='current',experiment='B',repeat=1)
+    digest=save(tmp_path/'panel',[dict(id='one',question='Test')])
+    info=dict(processing='common',panel='panel',sha256=digest,sources={},jobs=[job])
+    manifest=tmp_path/'plan'
+    pin=save(manifest,info)
+    dest=tmp_path/'trial'
+    dest.mkdir()
+    save(dest/'job.json',dict(manifest=pin,job=job,roles={'planner':dict(model=job['model'])},sources={}))
+    run=product.Limits().run()
+    run.product_meter.dispatch=('openai','planner',job['model'])
+    run.product_meter.reserve(1000,200)
+    run.product_meter.failed('model_transport_failure')
+    (dest/'0.id').write_text(run.id)
+    send=dict(provider='openai',model=job['model'],role='planner',pricing_version=providers.VERSION)
+    trace=dict(metrics=dict(model_sends=[send],latency_ms=100,schema_errors=0),usage=dict(sends=1),tools=[])
+    save(dest/'0.json',trace)
+    stats=reconcile(manifest,tmp_path)
+    assert stats['unknown_usage']==1 and stats['held_nano']==4500000 and 'input' not in stats
+    send['settled']=True
+    save(dest/'0.json',trace)
+    with pytest.raises(ValueError,match='accounting'):reconcile(manifest,tmp_path)
