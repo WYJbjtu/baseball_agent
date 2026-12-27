@@ -247,6 +247,7 @@ def transaction():
                 bound_nano INTEGER, estimated_nano INTEGER, returned TEXT, cached INTEGER,
                 written INTEGER, reasoning INTEGER, outcome TEXT, latency_ms INTEGER)""")
             c.execute("CREATE TABLE IF NOT EXISTS openai_holds(send INTEGER PRIMARY KEY, until_utc REAL)")
+            c.execute("CREATE TABLE IF NOT EXISTS substitution_requests(request TEXT PRIMARY KEY)")
             yield c
     except (sqlite3.Error, OSError):
         raise Stop('product accounting unavailable') from None
@@ -263,11 +264,44 @@ def blocked_input(fingerprint):
         return bool(c.execute('SELECT 1 FROM tool_metadata WHERE blocked_input=?',(fingerprint,)).fetchone())
 
 
+def studying():
+    return providers.research() and os.getenv('BASEBALL_PRODUCT_STUDY')=='substitution-v1'
+
+
+def study_balance(c):
+    """One irreversible campaign membership per request. Count legacy holds conservatively too."""
+    raw=os.getenv('BASEBALL_SUBSTITUTION_LIMIT_CENTS','3000')
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>4 or int(raw)>3000:
+        raise Stop('BASEBALL_SUBSTITUTION_LIMIT_CENTS must be 0 through 3000')
+    cap=int(raw)*10_000_000
+    priced,held,prior=c.execute("""
+        SELECT sum(estimated_nano),
+               sum(CASE WHEN estimated_nano IS NULL THEN bound_nano END),
+               sum(CASE WHEN member.request IS NULL THEN bound_nano END)
+        FROM campaign JOIN sends ON send=id LEFT JOIN substitution_requests member USING(request)
+        WHERE member.request IS NOT NULL OR estimated_nano IS NULL""").fetchone()
+    tools,pending=c.execute("""
+        SELECT sum(micro_usd),count(*)-count(micro_usd)
+        FROM web_tools JOIN substitution_requests USING(request)""").fetchone()
+    priced=(priced or 0)+(tools or 0)*1000
+    held=(held or 0)+pending*750_000
+    return dict(limit_nano=cap,estimated_nano=priced,held_nano=held,prior_held_nano=prior or 0,
+                remaining_nano=cap-priced-held)
+
+
+def reserve_study(c,request,amount):
+    # Must run inside the same BEGIN IMMEDIATE as the corresponding send/operation.
+    if study_balance(c)['remaining_nano']<amount:
+        raise FinalizationReserve('substitution study ceiling')
+    c.execute('INSERT OR IGNORE INTO substitution_requests VALUES(?)',(request,))
+
+
 def reserve_tool(request,operation,fingerprint):
     with transaction() as c:
         if c.execute('SELECT 1 FROM restriction').fetchone():raise Stop('provider access paused')
         if c.execute('SELECT 1 FROM tool_metadata WHERE blocked_input=?',(fingerprint,)).fetchone():
             raise Stop('previously rejected tool input; choose a different request')
+        if studying():reserve_study(c,request,750_000+800_000_000)
         row=c.execute('INSERT INTO web_tools(request,operation) VALUES(?,?)',(request,operation)).lastrowid
         c.execute("INSERT INTO tool_metadata(id,disposition,scope) VALUES(?,'pending',?)",(row,operation))
         return row
@@ -324,7 +358,9 @@ def model_pause(c):
 def campaign(c, provider):
     count, priced, held = c.execute("""
         SELECT count(*),sum(estimated_nano),sum(CASE WHEN estimated_nano IS NULL THEN bound_nano END)
-        FROM campaign WHERE provider=?""",(provider,)).fetchone()
+        FROM campaign JOIN sends ON send=id LEFT JOIN substitution_requests member USING(request)
+        WHERE provider=? AND (member.request IS NULL OR estimated_nano IS NULL OR ?)""",
+        (provider,provider=='openai' and 'BASEBALL_OPENAI_LIMIT_CENTS' in os.environ)).fetchone()
     cap = providers.ceiling() if provider=='openai' else 600_000_000
     return dict(sends=count,estimated_nano=priced,held_nano=held or 0,
                 remaining_nano=cap-(priced or 0)-(held or 0),limit_nano=cap)
@@ -344,7 +380,8 @@ def status(limits, request=None):
         tools={op:{'attempts':n,'unknown':unknown,'estimated_micro_usd':cost} for op,n,unknown,cost in c.execute(
             '''SELECT operation,count(*),count(*)-count(micro_usd),sum(micro_usd) FROM web_tools
                WHERE day=CURRENT_DATE GROUP BY operation''')}
-        return {**({'campaign':{p:campaign(c,p) for p in ('deepseek','openai')},
+        return {**({'substitution':study_balance(c)} if studying() else {}),
+                **({'campaign':{p:campaign(c,p) for p in ('deepseek','openai')},
                     'openai_paused':openai_paused(c)} if providers.shared() else {}), 'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
                 'model_bounds_today':{'reserved':active,'closed_unknown':today['unsettled']-active},
                 'research_today':tools,'research_tools':web_usage(c,request),
@@ -392,7 +429,12 @@ class Meter:
                     _,miss,out = RATES[model]
                     price = 2*(input_bound*miss+output_bound*out)
                     reserve = 0 if role=='composer' else 20_000_000
-                if campaign(c,provider)['remaining_nano'] < price+reserve:
+                if studying():
+                    # A mixed turn can still have an expensive OpenAI final step.
+                    cushion=0 if role=='composer' else 450_000_000 if role=='judge' else 800_000_000
+                    reserve_study(c,self.request,price+cushion)
+                if (not studying() or provider=='openai' and 'BASEBALL_OPENAI_LIMIT_CENTS' in os.environ
+                        ) and campaign(c,provider)['remaining_nano'] < price+reserve:
                     raise FinalizationReserve(provider+' cumulative campaign ceiling')
             self.pending = c.execute("INSERT INTO sends(request,input,output,state) VALUES(?,?,?,'reserved')",
                                      (self.request,input_bound,output_bound)).lastrowid

@@ -1,4 +1,4 @@
-"""Offline common-profile reconciliation. Never print individual requests, results or ledger IDs."""
+"""Offline shared-profile reconciliation. Never print individual requests, results or ledger IDs."""
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -14,8 +14,8 @@ from tools.ablation_scores import continuation_pins
 
 def reconcile(manifest, directory, subsets=()):
     frozen, cases = load(manifest)
-    if frozen.get('processing') != 'common':
-        raise ValueError('expected a common-profile study')
+    if frozen.get('processing') not in ('common','research'):
+        raise ValueError('expected a shared-profile study')
     pin = sha256(manifest.read_bytes()).hexdigest()
     bindings = continuation_pins(manifest, frozen, subsets)
     counts = Counter(scheduled=len(frozen['jobs']))
@@ -53,11 +53,21 @@ def reconcile(manifest, directory, subsets=()):
                 requests.add(request)
                 rows = db.execute('''SELECT * FROM sends LEFT JOIN campaign ON send=id
                                      WHERE request=? ORDER BY id''',(request,)).fetchall()
+                operations=db.execute('SELECT operation,status,state,micro_usd FROM web_tools WHERE request=? ORDER BY id DESC',
+                                      (request,)).fetchall() if frozen['processing']=='research' else []
+                for op in operations:
+                    counts['tools']+=1
+                    if op['micro_usd'] is None:counts['held_nano']+=750_000
+                    else:counts['priced_nano']+=op['micro_usd']*1000
+                if frozen['processing']=='research' and (rows or operations):
+                    if not db.execute('SELECT 1 FROM substitution_requests WHERE request=?',(request,)).fetchone():
+                        raise ValueError('missing campaign membership')
                 if trace.exists():
                     record = json.loads(trace.read_bytes())
                     metrics = record['metrics']
                     sends = metrics['model_sends']
-                    if record['tools'] or len(rows)!=len(sends) or len(rows)!=record['usage']['sends']:
+                    actual=[(op['operation'],op['status'],op['state'],op['estimated_micro_usd']) for op in record['tools']]
+                    if actual!=[tuple(op) for op in operations] or len(rows)!=len(sends) or len(rows)!=record['usage']['sends']:
                         raise ValueError('dispatch mismatch')
                     counts.update(turns=1, latency_ms=metrics['latency_ms'],schema_errors=metrics['schema_errors'])
                 else:

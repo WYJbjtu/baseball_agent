@@ -169,8 +169,12 @@ def paused(state):
 def preflight(frozen, cases):
     if any(k.startswith('BASEBALL_PRODUCT_') for k in os.environ):
         raise ValueError('use clean local defaults')
-    if frozen.get('processing', 'existing') not in ('existing', 'common'):
+    if frozen.get('processing', 'existing') not in ('existing', 'common', 'research'):
         raise ValueError('invalid processing policy')
+    if frozen.get('processing') == 'research':
+        if frozen.get('study')!='substitution-v1' or not frozen.get('sources'):
+            raise ValueError('explicit research study and sources required')
+        os.environ.update(BASEBALL_PRODUCT_PROCESSING='research', BASEBALL_PRODUCT_STUDY=frozen['study'])
     if frozen.get('processing') == 'common':
         if frozen.get('sources') != dict(web=True, index='none', standalone=False):
             raise ValueError('common processing requires the restricted source pin')
@@ -195,6 +199,13 @@ def preflight(frozen, cases):
     if (not current.get('seal') or current['seal'] != frozen['seal']
             or current['knowledge_fingerprint'] != frozen['knowledge'] or current['native_search_enabled']):
         raise ValueError('serving mismatch')
+    if providers.research():
+        if (sorted(current.get('relations',[]))!=sorted(frozen['relations']) or not current['directory_ids']
+                or not current['pitch_fields'] or not current.get('retrosheet_dates')):
+            raise ValueError('incomplete research environment')
+        from ballagent import sandbox
+        if sandbox.health()['state']!='verified isolated interpreter':
+            raise ValueError('isolated Python unavailable')
     return limits
 
 

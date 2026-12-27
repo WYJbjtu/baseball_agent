@@ -19,11 +19,13 @@ class MappingCheck(Check):
     details: dict[str, int]
 
 
-def run_one(name, kind):
+def run_one(name, kind, *, study=False):
     if any(k.startswith('BASEBALL_PRODUCT_') for k in os.environ):
         raise Stop('use a clean process for smoke checks')
     os.environ.update(BASEBALL_PRODUCT_PROCESSING='common', BASEBALL_PRODUCT_MODEL=name,
                       BASEBALL_PRODUCT_OUTPUT_COMPOSER='512', BASEBALL_PRODUCT_OUTPUT_ANALYTICS='512')
+    if study:
+        os.environ.update(BASEBALL_PRODUCT_PROCESSING='research', BASEBALL_PRODUCT_STUDY='substitution-v1')
     product.credentials()
     run=product.Limits.configured().run()
     prompt='Reply only with the word ready.'
@@ -46,11 +48,15 @@ def run_one(name, kind):
         Image.new('RGB',(96,96),'blue').save(image,format='PNG')
         png=sandbox.raster(base64.b64encode(image.getvalue()).decode())
         # Synthetic fixture only. The real product must obtain handles from Analytics.
-        from unittest.mock import patch
-        content=[{'type':'text','text':'What color?'},{'type':'image_url',
-            'image_url':{'url':'data:image/png;base64,'+png,'detail':'original'}}]
-        with patch.object(model,'user_content',return_value=(content,[{'synthetic':True}])):
-            return execute(run,'analytics','Answer with the dominant color in one English word.',{},Check,kind)
+        source='pitches' if study else 'logs'
+        version=dict(processing=providers.processing(),source_relations=[source],retrosheet=not study)
+        if not study:
+            os.environ.update(BASEBALL_WEB_ENABLED='1',BASEBALL_FOUNDATION_LOGS='1')
+        run.tables['t0']=dict(source='parquet',version=version,columns=['n'],rows=[[1]])
+        run.tables['t1']=dict(source='python',version=version,columns=['n'],rows=[[1]],inputs=['t0'],
+                              png=png,digest='synthetic')
+        return execute(run,'analytics','Answer with the dominant color in one English word.',
+                       {'question':'What color?', 'visual_refs':['t1']},Check,kind)
     return execute(run,role,prompt,data,schema,kind)
 
 
@@ -71,9 +77,10 @@ def execute(run,role,prompt,data,schema,kind):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('model',choices=providers.OPENAI)
+    parser.add_argument('model',choices=[*providers.OPENAI,*providers.DEEPSEEK])
     parser.add_argument('kind',choices=('text','decision','mapping','stream','image'))
+    parser.add_argument('--study',action='store_true',help='charge the separately approved substitution study')
     parser.add_argument('--live',action='store_true',required=True)
     args=parser.parse_args()
-    try:run_one(args.model,args.kind)
+    try:run_one(args.model,args.kind,study=args.study)
     except Stop as exc:raise SystemExit(str(exc)) from None
