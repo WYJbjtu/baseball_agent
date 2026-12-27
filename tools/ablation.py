@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import threading
 from unittest.mock import patch
@@ -20,6 +21,28 @@ WORKER = delivery._worker
 
 def dump(value):
     return json.dumps(value, ensure_ascii=False, default=str, separators=(',', ':'))
+
+
+def check_storage(target):
+    # An early warning, not a reservation against concurrent use of the volume.
+    if shutil.disk_usage(target).free < 64 * 1024**2:
+        raise SystemExit('study paused for low output space')
+
+
+def save_once(path, value):
+    """Publish only complete private receipts. Preserve a failed write for inspection."""
+    pending = path.with_name('.' + path.name + '.pending')
+    with pending.open('xb') as stream:
+        stream.write(value.encode('utf-8'))
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.link(pending, path)  # atomic, never replaces a prior receipt
+    pending.unlink()
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def worker(pipe, question, run, previous, *, treatment, stop):
@@ -230,6 +253,7 @@ def main():
         signal.signal(sig, lambda *_: cancelled.set())
 
     def guard():
+        check_storage(target)
         if cancelled.is_set() or (target / 'STOP').exists() or paused(product.status(limits)):
             raise SystemExit('study paused')
 
@@ -252,13 +276,13 @@ def main():
         history = stores.ConversationStore()
         with stop_on_exception(target), policy(job):
             product.credentials()  # load a scoped local file again after restoring the preflight environment
-            (dest / 'job.json').write_text(dump(dict(job=job, roles=role_settings.catalog(), sources=sources(),
+            save_once(dest / 'job.json', dump(dict(job=job, roles=role_settings.catalog(), sources=sources(),
                 manifest=sha256(args.manifest.read_bytes()).hexdigest(), refused=sorted(delivery._refused_sources))))
             for i, question in enumerate(case.get('questions', [None])):
                 guard()
                 run = limits.run()
                 run.diagnostics = True
-                (dest / f'{i}.id').write_text(run.id)
+                save_once(dest / f'{i}.id', run.id)
                 if job['experiment'] == 'A':
                     with patch.object(delivery, '_worker', partial(worker, treatment=job['variant'], stop=target / 'STOP')):
                         answer = delivery.deliver(question, run, previous=history.get(name),
@@ -282,8 +306,8 @@ def main():
                 metrics = telemetry.summary(run)
                 state = product.status(limits, run.id)
                 tools = state['research_tools']
-                (dest / f'{i}.json').write_text(dump(dict(result=result, metrics=metrics, events=run.events,
-                                                         usage=state['turn'], tools=tools)))
+                save_once(dest / f'{i}.json', dump(dict(result=result, metrics=metrics, events=run.events,
+                                                        usage=state['turn'], tools=tools)))
                 print('end', name, i, metrics['latency_ms'], len(metrics['model_sends']), metrics['stop'], flush=True)
                 if (state['turn']['unsettled'] or metrics['model_errors'] or paused(state)
                         or any(t['state'] == 'unknown' or t['estimated_micro_usd'] is None for t in tools)):

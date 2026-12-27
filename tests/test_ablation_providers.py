@@ -10,6 +10,31 @@ from test_foundation import staged
 from tools import ablation as runner, ablation_composition as fixed, ablation_scores
 
 
+def test_storage_failure_keeps_claim_without_publishing_partial_data(tmp_path, monkeypatch):
+    path = tmp_path / '0.json'
+    runner.save_once(tmp_path / '0.id', 'existing')
+    with monkeypatch.context() as m:
+        def full(_):
+            raise OSError('full')
+        m.setattr(runner.os, 'fsync', full)
+        with pytest.raises(OSError), runner.stop_on_exception(tmp_path):
+            runner.save_once(path, '{}')
+    assert (tmp_path / 'STOP').exists() and not path.exists()
+    assert (tmp_path / '0.id').read_text() == 'existing'
+    with pytest.raises(FileExistsError):
+        runner.save_once(path, 'retry')
+    with pytest.raises(FileExistsError):
+        runner.save_once(tmp_path / '0.id', 'different')
+    assert (tmp_path / '0.id').read_text() == 'existing'
+
+
+def test_output_space_guard(tmp_path, monkeypatch):
+    usage = runner.shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(runner.shutil, 'disk_usage', lambda _: usage._replace(free=1024))
+    with pytest.raises(SystemExit, match='low output space'):
+        runner.check_storage(tmp_path)
+
+
 def test_common_model_selection_and_handoffs(monkeypatch):
     job = dict(model='F', variant='seven', roles={
         'planner': {'model': 'P', 'thinking': 'disabled'},
