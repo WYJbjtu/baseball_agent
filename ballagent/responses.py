@@ -69,9 +69,14 @@ def request(config, instructions, content, fmt, stream):
         content = [{'type':'input_text','text':content[0]['text']}] + [
             {'type':'input_image','image_url':b['image_url']['url'],'detail':'auto'}
             for b in content[1:]]
+    messages = [dict(role='user',content=content)]
+    # Responses checks JSON-mode instructions inside input messages. Top-level
+    # instructions alone do not satisfy that preflight on every deployment.
+    if fmt['type']=='json_object':
+        messages.insert(0,dict(role='developer',content='Return only the requested JSON object.'))
     return json.dumps(dict(model=config.model, store=False, stream=stream,
         service_tier='default', prompt_cache_options={'mode':'explicit'},
-        instructions=instructions, input=[dict(role='user',content=content)],
+        instructions=instructions, input=messages,
         text={'format':fmt}, max_output_tokens=config.output, **config.parameters()),
         ensure_ascii=False,separators=(',',':')).encode()
 
@@ -163,11 +168,14 @@ async def failure(response):
             break
         raw.extend(block)
     try:
-        code = json.loads(raw)['error']['code']
+        error = json.loads(raw)['error']
+        code = error.get('code')
+        if 'json' in str(error.get('message','')).lower() and 'input' in str(error.get('message','')).lower():
+            return 'api_json_input_error'
         if code in ('invalid_api_key','insufficient_quota','rate_limit_exceeded','model_not_found',
                     'unsupported_country_region_territory','invalid_json_schema','unsupported_parameter',
                     'unsupported_value','invalid_request_error','context_length_exceeded'):
             return 'api_'+code
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         pass
     return 'http_'+str(response.status_code)

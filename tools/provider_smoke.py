@@ -15,6 +15,10 @@ class Check(Strict):
     answer: str
 
 
+class MappingCheck(Check):
+    details: dict[str, int]
+
+
 def run_one(name, kind):
     if any(k.startswith('BASEBALL_PRODUCT_') for k in os.environ):
         raise Stop('use a clean process for smoke checks')
@@ -31,6 +35,10 @@ def run_one(name, kind):
         prompt='Give the sum in digits as a string.'
         role,schema='analytics',Check
         data={'question':'2+3'}
+    elif kind=='mapping':
+        prompt='Give the sum in digits as a string. Use an empty details map.'
+        role,schema='analytics',MappingCheck
+        data={'question':'3+4'}
     elif kind=='image':
         from PIL import Image
         from ballagent import sandbox
@@ -49,7 +57,7 @@ def run_one(name, kind):
 def execute(run,role,prompt,data,schema,kind):
     try:
         result=asyncio.run(model.complete(role,prompt,data,schema,run))
-        expected={'decision':'5','image':'blue'}.get(kind,'ready')
+        expected={'decision':'5','mapping':'7','image':'blue'}.get(kind,'ready')
         ok=result.answer.strip().lower().rstrip('.')==expected
     finally:
         product.record_turn(run)
@@ -64,7 +72,7 @@ def execute(run,role,prompt,data,schema,kind):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model',choices=providers.OPENAI)
-    parser.add_argument('kind',choices=('text','decision','stream','image'))
+    parser.add_argument('kind',choices=('text','decision','mapping','stream','image'))
     parser.add_argument('--live',action='store_true',required=True)
     args=parser.parse_args()
     try:run_one(args.model,args.kind)

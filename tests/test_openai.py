@@ -208,3 +208,13 @@ def test_two_formats_one_request(monkeypatch,profile):
     assert seen==[responses.URL,model.URL]
     status=product.status(profile.limits)
     assert all(p['sends']==1 and p['estimated_nano'] for p in status['campaign'].values())
+
+
+def test_map_contract_has_explicit_json_instruction():
+    from ballagent.domain import Strategy
+    fmt=responses.strict_format(model.role_contract(Strategy,True)[0])
+    cfg=role_settings.RoleSettings(SOL,'native','low',2048,24000,1,{},'off',False,'openai')
+    req=json.loads(responses.request(cfg,'Return JSON','question',fmt,False))
+    assert fmt['type']=='json_object' and req['input'][0]['role']=='developer'
+    assert 'JSON' in req['input'][0]['content']
+    assert req['input'][-1]['content']=='question'
