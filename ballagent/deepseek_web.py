@@ -129,7 +129,7 @@ def page_query(run,query,domains,intent):
 def content_request(run,query,domains,intent=None):
     """Resolve the role's preference against the *server* ceiling before deduplication."""
     if (intent is False or domains or run.required_publishers or run.context.publisher_scope is not None or
-            run.context.required_collection or run.rag_campaign or run.strict_campaign or not run.product_meter):return False
+            run.context.local_source or run.context.required_collection or run.rag_campaign or run.strict_campaign or not run.product_meter):return False
     targets=[h.lower() for h in re.findall(r'(?i)(?<!\S)site:([^\s]*)',query)]
     if len(targets)!=len(re.findall(r'(?i)\bsite:',query)):return False  # negative or ambiguous filter, not a page selection
     try:excluded=(*RESTRICTED,*(fetch_paths() or {}),*separate_rules())
@@ -149,7 +149,7 @@ def restricted_path(host,path):
 
 def denial(run,url,*,excerpts=False,interactive=False):
     if (not run.product_meter or run.rag_campaign is not None or run.strict_campaign or run.required_publishers or
-            run.context.publisher_scope is not None or run.context.required_collection or
+            run.context.publisher_scope is not None or run.context.local_source or run.context.required_collection or
             DEEPSEEK in run.web_closed or 'web' in run.web_closed):return 'provider content outside request scope'
     # Temporary backpressure on new requests does not invalidate an already
     # authorized excerpt. Preserve legacy, account and explicit content stops.
@@ -354,7 +354,7 @@ def native_available(run):
     # after an error, model override or transfer of the role's working context.
     from .role_settings import settings
     if not (os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')=='1' and run.inspect_research and search_use()
-            and not run.required_publishers and run.context.publisher_scope is None and not run.context.required_collection
+            and not run.required_publishers and run.context.publisher_scope is None and not run.context.local_source and not run.context.required_collection
             and not run.discoveries and not run.web_closed and run.web_left>0 and not run.restricted):return False
     config=settings('web_research')
     return (config.model=='deepseek-flash' and config.thinking=='disabled' and

@@ -59,7 +59,7 @@ async def article(response, run, allowed, output):
         if sent and monotonic()-sent<.08:continue
         # A provisional selection or replacement may be superseded. Maintain
         # SSE progress but delay those previews until the composed packet.
-        if delayed:
+        if delayed or '{{' in text:
             if first and part.strip():
                 run.event('answer_token');first=False
             continue

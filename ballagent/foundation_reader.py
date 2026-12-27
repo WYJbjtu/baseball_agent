@@ -71,7 +71,16 @@ def logs_allowed(run):
 
 
 def allowed(run):
-    return set(RELATIONS) - (set() if logs_allowed(run) else {'logs'})
+    return analytical_sources(run) & RELATIONS.keys()
+
+
+def analytical_sources(run):
+    ctx=run.context
+    if ctx.publisher_only or ctx.required_collection:return set()
+    eligible={'pitches',*RELATIONS}
+    if not logs_allowed(run):eligible.discard('logs')
+    if ctx.local_source in (None,'archive','statcast'):return eligible
+    return eligible & {ctx.local_source}
 
 
 def partition(table, name):
@@ -114,7 +123,7 @@ def inventory(work, years):
     result={}
     if not work.root: return result
     for year in years:
-        key=('foundation',year,logs_allowed(work.run))
+        key=('foundation',year,frozenset(allowed(work.run)))
         if key not in work.metadata:
             try:
                 with archive.season_file(work.root,year) as (part,_):

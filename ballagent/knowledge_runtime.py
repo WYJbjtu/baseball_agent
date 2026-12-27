@@ -39,22 +39,55 @@ def constrain_request(run,question):
     deny=r"(?:\b(?:do not|don't|don’t|not|never|no|without|avoid|skip|exclude|excluding|instead of|except|rather than)\s+(?:(?:use|using|consult|from|cite|read|access|the|any|your|our|local|on)\s+)*|(?:不要|不用|不能|不可|不许|禁止|排除|不含|别|別|勿)(?:用|使用|引用|查|访问|本地)*\s*)"
     if re.search(deny+r'(?:Retrosheet|daily logs?|本地|local\b|offline\b|packaged\b)',question,re.I):
         run.context.exclude_logs=True
-    named=bool(not run.context.exclude_logs and re.search(r'\bRetrosheet\b',question,re.I) and
-               not kb.blocked(re.sub(r'\bRetrosheet\b','source',question,flags=re.I)) and
-               not re.search(r'\b(?:website|online|exclusively|solely|only source|original (?:web|site|report|article|document|source))\b|网站|網頁|原文',question,re.I))
+    local=kb.local_limit(question)
+    targets=list(kb._source_targets(question))
+    mentions_logs=any(kb.local_target(label)=='logs' for label,_ in targets)
+    other_source=kb.blocked(re.sub(r'\bRetrosheet\b','',question,flags=re.I))
+    named=bool(not run.context.exclude_logs and (
+               local=='logs' or (mentions_logs or re.search(r'\bRetrosheet\b',question,re.I))
+               and not other_source
+               and not re.search(r'\b(?:website|online|exclusively|solely|only source|original (?:web|site|report|article|document|source))\b|网站|網頁|原文',question,re.I)))
     run.context.publisher_only |= kb.exclusive_publisher(question)
-    constrain_sources(run,kb.blocked(question),kb.collection_limit(question),kb.publisher_scope(question),named_logs=named)
+    collections={kb.collection_limit(question)}
+    if local=='knowledge':
+        for label,exclusive in targets:
+            if exclusive and kb.local_target(label)=='knowledge':
+                collections.add(kb.named_collection(label))
+                if re.search(r'\bmetrics? glossary$',label,re.I):collections.add('metric')
+    collections.discard(None)
+    if len(collections)>1:local='conflict'
+    constrain_sources(run,kb.blocked(question) or mentions_logs or bool(local and local!='knowledge'),
+                      next(iter(sorted(collections)),None),kb.publisher_scope(question),named_logs=named,local_source=local)
 
 
-def constrain_sources(run,excluded,collection,publisher_scope,*,named_logs=False):
+def constrain_sources(run,excluded,collection,publisher_scope,*,named_logs=False,local_source=None):
     """Intersect request-wide local evidence constraints, including on continuation."""
     ctx=run.context
+    if local_source:
+        ctx.local_source=local_source if ctx.local_source in (None,local_source) else 'conflict'
     if excluded:
         ctx.named_logs=bool(named_logs and not ctx.exclude_logs and (not ctx.local_material_excluded or ctx.named_logs))
     ctx.local_material_excluded |= excluded or (collection is not None and ctx.required_collection not in (None,collection))
     ctx.required_collection=ctx.required_collection or collection
     if publisher_scope is not None:
         ctx.publisher_scope=tuple(h for h in publisher_scope if ctx.publisher_scope is None or h in ctx.publisher_scope)
+
+    if ctx.local_source and (ctx.publisher_only or ctx.local_source=='knowledge' and ctx.local_material_excluded
+                             or ctx.local_source=='logs' and not ctx.named_logs):
+        ctx.local_source='conflict'
+
+
+def source_contract(run):
+    source=run.context.local_source
+    if not source:
+        if any(kb.local_target(label)=='knowledge' for label,_ in kb._source_targets(run.task.question)):
+            return {'local_attribution':'Local knowledge. Its records are findings, not independently visited originals.'}
+        return {}
+    if source=='knowledge':
+        return {'exclusive_local_source':source,'access':'Use knowledge findings, not external documents or analytics.'}
+    from .foundation_reader import analytical_sources
+    return {'exclusive_local_source':source,'eligible_relations':sorted(analytical_sources(run)),
+            'access':'Local observations. Wiki exclusion does not exclude authorized SQL. No independent publisher read.'}
 
 
 def source_allowed(run,passage):
@@ -63,6 +96,9 @@ def source_allowed(run,passage):
                 not run.required_publishers and not run.context.local_material_excluded and
                 run.context.required_collection in (None,passage.knowledge['collection']))
     if run.context.required_collection:return False
+    if run.context.local_source:
+        from . import retrosheet
+        if run.context.local_source!='logs' or passage.fetched_from!=retrosheet.SOURCE:return False
     selected=run.context.publisher_scope
     # Preloaded/unattributed material cannot establish a source requirement.
     if not passage.fetched_from:return selected is None and not run.required_publishers and not run.context.local_material_excluded

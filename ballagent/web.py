@@ -39,6 +39,7 @@ def host_limitation(host,run):
 
 
 def available(run):
+    if run.context.local_source or run.context.required_collection:return []
     if run.rag_campaign is not None or (run.product_meter is not None and os.getenv('BASEBALL_WEB_ENABLED') != '1'):
         return []
     if os.environ.get('BASEBALL_WEB_ENABLED','1')=='0':
@@ -219,6 +220,7 @@ def archive_index(url):
 
 def reader_allowed(run,host):
     """Is this an eligible HTML origin? The status menu is not an access list."""
+    if run.context.local_source:return False
     if not run.product_meter:return host==NPS or host in publishers()
     if not host or not locators.HOST.fullmatch(host) or find_spec('protego') is None:return False
     if (os.getenv('BASEBALL_WEB_ENABLED')!='1' or os.getenv('BASEBALL_DISCOVERY_ONLY')=='1' or
@@ -327,7 +329,7 @@ def channels(run):
 
 
 def provider_allowed(run,url,endpoint=BRAVE_ENDPOINT):
-    if run.index_leads.get(url,{}).get('restricted'):return False
+    if run.context.local_source or run.index_leads.get(url,{}).get('restricted'):return False
     if endpoint in FACTS_ONLY:
         if endpoint==DS_NATIVE and os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')!='1':return False
         return (endpoint!=DS_FACT_PAGE or deepseek_web.pages_allowed(run,urlsplit(url).hostname)) and not deepseek_web.denial(run,url,interactive=True)

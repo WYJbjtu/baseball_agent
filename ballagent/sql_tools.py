@@ -504,6 +504,8 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             if any(isinstance(v,exp.Literal) and v.this.isdecimal() and int(v.this) not in known_ids for v in vals):
                 raise ToolError('unbound MLBAM literal: resolve_entity with the exact ID in query, or JOIN the actual selected tN keys and filter that input. A directory label does not establish eligibility.')
     native=used & ({'pitches'} | set(RELATIONS))
+    if not native<=foundation_reader.analytical_sources(run):
+        raise ToolError('relation outside the requested source scope')
     if source!='artifacts' and not native:raise ToolError('use resolve_entity for directory searches')
     if native & RELATIONS.keys():
         scope_info['relations']=sorted(native)

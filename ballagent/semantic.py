@@ -84,7 +84,8 @@ def candidates(question,previous,run):
         run.context.previous_discovery=run.context.prior.pop('previous_discovery',None)
     if prefs:=previous.get('preferences'):context['preferences']=prefs
     earlier={'question':memo.get('question','')}
-    if rows:=memo.get('observations',[])[:8]:
+    from .foundation_reader import analytical_sources
+    if 'pitches' in analytical_sources(run) and (rows:=memo.get('observations',[])[:8]):
         earlier['observations']=rows
         ids={normal(r['scope']['player']):r['player_id'] for r in rows if r.get('ranking',{}).get('tied',1)==1}
     if analysis:=lab.table_focus(run,memo):
@@ -95,7 +96,7 @@ def candidates(question,previous,run):
         # among multiple documents. Recheck source rights again at import.
         selected=citations if memo.get('document_count')==1 else citations[:1] if name else []
         if selected and all((knowledge_runtime.ready(run) and knowledge_runtime.source_allowed(run,Passage(**p)))
-                if p.get('knowledge') else (os.getenv('BASEBALL_WEB_ENABLED')=='1' and
+                if p.get('knowledge') else (not run.context.local_source and os.getenv('BASEBALL_WEB_ENABLED')=='1' and
                     (host:=urlsplit(p['url']).hostname) not in run.web_closed and all(web.document_rights(host,run).values()))
                 for p in selected):
             earlier['passages']=selected
@@ -112,7 +113,8 @@ def focus(run, initial, *, selected=False):
     """User scope and native identity edges only. Never copy previews or source bodies."""
     prior=(run.context.prior or {}) if not selected or run.context.focus_question else {}
     earlier=initial.get('earlier_turn',{})
-    data={'question':run.task.question,'request_utc':run.requested_at.isoformat(timespec='seconds')}
+    data={'question':run.task.question,'request_utc':run.requested_at.isoformat(timespec='seconds'),
+          **knowledge_runtime.source_contract(run)}
     if prefs:=initial.get('preferences'):data['preferences']=prefs
     conversation={k:prior[k] for k in ('question','subject_question','refinement','status','source_scope') if prior.get(k)}
     if earlier.get('question'):conversation.setdefault('question',earlier['question'])
@@ -203,7 +205,7 @@ async def reconsider(run, initial, doubt, invoke):
 
 def projection(run,role):
     reading=run.task.understanding
-    data={}
+    data=knowledge_runtime.source_contract(run)
     if run.context.named_logs:
         from .foundation_reader import logs_allowed
         if logs_allowed(run):

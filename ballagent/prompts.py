@@ -372,11 +372,18 @@ class Prompts:
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
             raise FinalizationReserve('context_capacity')
         r=self.run
+        pair_tokens=[]
+        if config and role in ('judge','composer') and data.get('analysis_tables'):
+            from .comparison import enrich
+            tables,pair_tokens=enrich(r,role,data['analysis_tables'],config.context_bytes-len(raw))
+            data={**data,'analysis_tables':tables}
+            raw=encode(data)
         if config and role in ('judge','composer') and schema.__name__ not in ('Proofread','VisualRepair'):
             catalog=data.get('presentation_options_not_evidence',{})
             from .presentation import selection
             r.event('visual_context', role=role, tables=[v['ref'] for v in data.get('analysis_tables',[])
                     if 'ref' in v and not v.get('access')], catalog=bool(catalog),
+                    **({'pair_tokens':pair_tokens} if pair_tokens else {}),
                     selectors=list(dict.fromkeys(selection(s) for s in catalog.get('compatible_selectors',()))),
                     **({'citations':data['basis_lines']} if 'basis_lines' in data else {}))
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),

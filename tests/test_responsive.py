@@ -111,6 +111,7 @@ def test_local_feedback_escalates_on_a_failed_decision_and_pins_win(desk,monkeyp
     assert params('composer',{'conflicts_not_findings':['conflicting reports']})['reasoning_effort']=='high'
     assert params('judge',{})=={'thinking':{'type':'disabled'},'temperature':0.2}
     assert params('judge',{'analysis_tables':[{'source':'python'}]})['reasoning_effort']=='low'
+    assert params('judge',{'analysis_tables':[{'checked_comparisons':[{'rank':1}]}]})['reasoning_effort']=='low'
     monkeypatch.setenv('BASEBALL_PRODUCT_EFFORT_ANALYTICS','max');r.analytical_feedback=True
     assert params('analytics',{})['reasoning_effort']=='max'
     assert params('analytics',{'format_errors':['shape']})['reasoning_effort']=='max'

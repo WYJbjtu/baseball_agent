@@ -46,7 +46,7 @@ def tokens(s):
 
 _COLLECTIONS='|'.join(get_args(Collection))
 _FACET=rf'(?:{_COLLECTIONS}) (?:collection|records)'
-_LOCAL_TARGET=rf'(?:local (?:knowledge|archive|corpus)|shared knowledge|{_FACET})\b|本地知识库'
+
 _EXCLUSIVE=r'(?:only|exclusively|solely)'
 _USE=r'(?:use|using|cite|citing|consult|consulting|from)'
 _PREFIX=rf'(?:{_EXCLUSIVE} {_USE}|{_USE} {_EXCLUSIVE})'
@@ -71,35 +71,64 @@ def collection_limit(text):
     return named_collection(m[0]) if m else None
 
 
-def _external_targets(q):
+def _source_targets(q):
     # A request to read a named adapter's actual page is a source
     # assignment, not permission to fan out to unrelated publishers.
     named=re.match(r"\s*(?:please\s+)?(?:find and )?(?:read|consult|open)\s+(?:an? |the )?"
                    r"(?:actual |original )?(national park service|nps|wikipedia|crossref)\s+"
                    r"(?:page|entry|article|record)\b",q,re.I)
     if named and not re.search(r'\b(?:or|other sources|other reports|also search)\b',q,re.I):
-        yield named[1]
+        yield named[1],False
     # A leading attribution names a publisher even without the word
     # "only". Do not lock on bare mentions or an optional example mid-query.
     lead=re.match(r"\s*(?:from|based on)\s+((?:[a-z0-9-]+\.)+[a-z]{2,63})(?:['’]s)?"
                   r"(?:\s+(?:reporting|reports?|coverage|articles?|records?|website))?\s*[,，:]",q,re.I)
-    if lead:yield lead[1]
+    if lead:yield lead[1],False
     # Inspect the selected target, not other source names elsewhere in the question.
     for m in re.finditer(rf'(?:\b(?:according to|{_PREFIX})|{_DIRECTIVE}{_LIMIT})\s+(?:the )?|(?:只(?:用|引用|能用)|仅(?:用|引用)|以(?=[^，。！？]{{0,40}}(?:来源|網頁|网页|報導|报道|網站|网站|出版物|\.com|\.gov|\.org)[^，。！？]{{0,8}}(?:为准|為準)))',q,re.I):
         # The period in U.S. is not a sentence boundary before a publisher name.
         tail=re.sub(r'\bU\.S\.(?=\s+National\b)','US',q[m.end():],flags=re.I)
-        if not re.match(_LOCAL_TARGET,tail,re.I):
-            target=re.split(r'[,;:!?，；：。！？]|\.(?!\w)|\s+(?:for|to)\s+',tail,maxsplit=1,flags=re.I)[0]
-            # A measurement attributed to our own pitch data isn't a request
-            # to restrict an independent web question to a publisher named
-            # "our local PostgreSQL pitch data". Never relax exclusive scopes.
-            if m[0].lower().startswith('according to ') and re.fullmatch(
-                    r'(?:our )?local (?:PostgreSQL|Statcast) (?:pitch )?(?:data|records|database)',target.strip(),re.I):continue
-            yield target
-    for m in re.finditer(rf'\b{_USE} (?:the )?((?:[^,;.!?]|\.(?=\S))+?) {_EXCLUSIVE}{_END}|\b{_SOLE_SOURCE}\b',q,re.I):
-        if m[1]:local=re.fullmatch(_LOCAL_TARGET,m[1],re.I)
-        else:local=re.search(rf'(?:{_LOCAL_TARGET})\s*$',q[:m.start()],re.I)
-        if not local:yield m[1] or re.split(r'\b(?:use|cite|consult)\s+(?:the )?',q[:m.start()],flags=re.I)[-1]
+        target=re.split(r'[,;:!?，；：。！？]|\.(?!\w)|\s+(?:for|to)\s+',tail,maxsplit=1,flags=re.I)[0]
+        yield target.strip(),not m[0].lower().startswith('according to ')
+    for m in re.finditer(rf'\b{_USE} (?:the )?((?:[^,;.!?]|\.(?=\S))+?) {_SUFFIX}{_END}|\b{_SOLE_SOURCE}\b',q,re.I):
+        yield (m[1] or re.split(r'\b(?:use|cite|consult)\s+(?:the )?',q[:m.start()],flags=re.I)[-1]).strip(),True
+
+
+# Recognize complete source labels, never a local-looking prefix of a domain or
+# newspaper title. These are semantic restrictions, not access grants.
+def local_target(target):
+    from .foundation_catalog import RELATIONS
+    name=re.sub(r'^(?:the |our |your )?','', ' '.join(target.casefold().split()))
+    if re.fullmatch(r"(?:local |archived |sealed |offline |local archive |locally stored )?"
+                    r"(?:(?:retrosheet(?:['’]s)? )?daily[ -]|retrosheet(?:['’]s)? )logs?(?: (?:data|records|table|relation|collection|archive))?"
+                    r"|(?:本地|离线|離線)?(?:retrosheet\s*)?(?:每日|逐日)(?:日志|日誌|记录|紀錄)",name):
+        return 'logs'
+    relation=re.fullmatch(r'(?:local |sealed |archive |local archive )?`?([a-z_]+)`?(?: table| relation| dataset)?',name)
+    if relation and relation[1] in {'pitches',*RELATIONS} and (name!=relation[1] or '_' in name or name=='logs'):
+        return relation[1]
+    if re.fullmatch(r'local (?:archive|parquet)|sealed parquet',name):return 'archive'
+    if re.fullmatch(rf'{_FACET}|(?:local |shared |offline |built-in |baseball agent )+'
+                    rf'(?:knowledge(?: base)?|corpus|wiki|baseball wiki|(?:baseball |metric |metrics )?glossary|{_FACET})'
+                    r'|本地(?:知识库|知識庫|术语表|術語表)',name):
+        return 'knowledge'
+    if _OBSERVATIONS.fullmatch(name) or _LOCAL_FEED.fullmatch(name):return 'statcast'
+
+
+def local_limit(q):
+    locks={kind for target,exclusive in _source_targets(q) if exclusive and (kind:=local_target(target))}
+    if collection_limit(q):locks.add('knowledge')
+    if len(locks)>1:return 'conflict'
+    return next(iter(locks),None)
+
+
+def _external_targets(q):
+    for target,exclusive in _source_targets(q):
+        kind=local_target(target)
+        # Keep the historic empty origin tuple for observation-only callers.
+        # It closes public readers, not the analytical workbench.
+        if kind and not (exclusive and kind in ('statcast','archive')):continue
+        if not exclusive and re.fullmatch(r'(?:our )?local PostgreSQL (?:pitch )?(?:data|records|database)',target,re.I):continue
+        yield target
 
 
 def blocked(q):
@@ -129,7 +158,7 @@ def exclusive_publisher(q):
     # Keep that tuple (no web access) and the Wiki exclusion. Distinguish it
     # from a named but unknown publisher before suppressing Analytics.
     targets=list(_external_targets(q))
-    if targets and all(_OBSERVATIONS.fullmatch(t.strip()) or _LOCAL_FEED.fullmatch(t.strip()) for t in targets):
+    if targets and all(local_target(t) for t in targets):
         return False
     return (publisher_scope(q) is not None and bool(re.search(
         rf'\b(?:{_PREFIX}|{_LIMIT}|{_SOLE_SOURCE})\b|\b{_USE} [^,;!?]{{1,120}} {_EXCLUSIVE}{_END}'

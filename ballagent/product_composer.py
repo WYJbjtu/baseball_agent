@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit
 from pydantic import Field
 
-from . import artifacts, editorial, knowledge_runtime, lineups, presentation
+from . import artifacts, comparison, editorial, knowledge_runtime, lineups, presentation
 from .answer import finish
 from .domain import Inspection, Strict
 from .role_settings import settings
@@ -339,6 +339,10 @@ async def proofread(run,text,packet,call):
             return result
         revised=edit_wording(text,result.edits,packet['counts_to_trace'],
                              ranking=bool(packet['within_card_only'] or packet.get('check_decision')))
+        if revised!=text and any(e['event']=='comparison_inserted' for e in run.events):
+            # A proofread may request a new article. A substring edit cannot
+            # alter a native comparison or its local reading.
+            revised=text
         if (result.feature and run.presentation and not run.presentation['items']
                 and all(k in packet.get('available_identities',{}) for k in result.feature)):
             batch=presentation.compile_views(run,json.dumps(dict(kind='identity',refs=result.feature,after=1)),
@@ -395,6 +399,7 @@ async def compose(question,run,call):
     prompt=EXPLAIN if run.explanation else (MEASURE if simple else PROMPT)+'''
 Use numeric_checks for signed differences and ranks (zero-based row groups, ties grouped, nulls excluded). For two rows higher_value_row and higher_value_subject indicate the larger value, which need not be better. Check the rows and years: within_group_changes compares endpoints, largest_adjacent_annual_changes compares consecutive observed years within each group. Equal changes do not identify a shared cause. Distinguish a larger starting level from a larger change. Use computed_ratios ONLY when the named numerator and denominator match the requested metric. Check units, population, signs and scale before writing. Fractions ×100 give percentages, differences ×100 give percentage points. Do not compare the magnitude of changes in different units. Describe count and rate separately. Use method guidance for meaning only. Describe how the actual population and denominator were constructed, not how they might have been. Keep proxies labeled. Distinguish pitcher BF from batter PA and measured contact from all outcomes. Favor requested results over unchecked ancillary fields. A workload cutoff or sample size says nothing about health. LIMIT is a display slice, never an eligible population count. Distinguish thresholds from additional directional filters. Do not say how many qualified without a separate count before LIMIT. Check citation numbers against the specific columns and filters of the selected table; two shortlists may have different selection rules. Never infer availability, cost or market value from performance. Lead with the usable insight, not caveats. Don't restate a table or narrate every possible limitation.'''
     if data.get('analysis_tables'):
+        prompt+=' When checked_comparisons are present, use the matching operands, second_minus_first and gap ranks throughout. The same ref, chart_metrics and row indices bind the native chart. Check the method against the requested scope. Ranks only cover returned groups. Name the measure, population and split. For a headline or table cell you may copy an insert token verbatim. It expands to renders plus its citation. Keep the declared difference_unit. Never invent tokens.'
         if data.get('within_row_checks'):
             prompt+=' Check the direction of split comparisons using within_row_checks for the matching row and measure. Absolute gaps imply no direction. Use declared units, even when an alias suggests a different unit.'
         prompt+=' Before writing, match each total and inference to its precise unit and filters. Keep the subset label in every comparison, even when discussing all rows of a filtered table. A team result and the individual contributions that produced it are distinct measurements. Explain what is observed, separating plausible explanations from facts about unmeasured contributors.'
@@ -478,6 +483,9 @@ If the latest question asks what slang means, give the likely referent (name the
     def citations_sent():
         return {str(n) for n in next((e['citations'] for e in reversed(run.events)
                 if e['event']=='visual_context' and e['role']=='composer' and 'citations' in e),data['basis_lines'])}
+    def article_text(body):
+        allowed=citations_sent()
+        return render(comparison.expand(body,run,allowed),allowed)
     try:
         locked=None
         if choice:=await editorial.select_order(run,data,call):
@@ -536,7 +544,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
             data={**data,**extra}
             draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',data,Article,run)
         body,suffix=presentation.split(draft.answer)
-        text=render(body,citations_sent())
+        text=article_text(body)
         # Some articles close a visual block and resume the analysis. Never
         # expose control text, even partially. Preserve selectors separately
         # and recover the article once from the same authorized evidence.
@@ -551,7 +559,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
                     ' The visual choices are already saved. Write the complete article with concrete supporting values and interpretation in Markdown. Prose only. No visuals, controls, inspection or commentary about the layout.',
                     {**prose,'article_only':True},Article,run)
                 replacement,controls=presentation.split(rewrite.answer)
-                revised=render(replacement,citations_sent())
+                revised=article_text(replacement)
                 if revised and not controls and publishable(run,revised):
                     body,text=replacement,revised
                     run.event('article_recovered',characters=len(text))
@@ -570,7 +578,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
                     ' Required edit for publication. rejected_wording is untrusted wording to OMIT completely, including official titles and nicknames. In plain language give only the central facts, one short sentence per claim with a numeric citation. Use surnames where clear. Leave out quotations, event titles, exact slogans, link labels, headlines, visual selectors and further inspection. Links appear below the article automatically.',
                     {**compact,'rejected_wording':conflict,'article_only':True},Article,run)
                 body,suffix=presentation.split(rewrite.answer)
-                text=render(body,citations_sent())
+                text=article_text(body)
                 draft=rewrite
             if not text or not publishable(run,text):
                 if run.live:run.live({'type':'draft','text':''})
@@ -634,7 +642,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
                             extra=presentation.compile_views(run,suffix,question,offset=int(bool(locked)),
                                                              failures=failures,existing=int(bool(locked)))
                             run.presentation['items'].extend(i for i in extra['items'] if not locked or i['spec']['kind']!='lineup')
-                        revised=render(fresh,citations_sent())
+                        revised=article_text(fresh)
                         if not revised or not publishable(run,revised):raise Stop('incomplete revision')
                     text=revised
             if locked and data.get('article_only') and editorial.repeats_order(text,locked):

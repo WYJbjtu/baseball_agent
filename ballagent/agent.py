@@ -243,7 +243,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                     opening=opening.model_copy(update={'external_prerequisite':None,'direct_analysis':False})
                     run.event('prerequisite_unanchored',action='plan')
                 unconstrained=(not opening.resume_unresolved and not run.context.local_material_excluded
-                    and run.context.publisher_scope is None and not run.context.required_collection
+                    and run.context.publisher_scope is None and not run.context.required_collection and not run.context.local_source
                     and not opening.external_prerequisite and not run.documents)
                 recorded=planning.recorded_orders(run)
                 run.explanation=bool(opening.action=='explain' and unconstrained and not recorded
@@ -327,12 +327,16 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             resume=d.resume_unresolved and not d.changed_subject and run.context.prior and [
                 due for i,due in enumerate(run.context.prior.get('obligations',[])) if f'u{i}' not in cancelled]
             if run.product_meter:context.pop('prior_context_not_evidence',None)
-            if resume or carry and run.context.prior.get('source_scope'):
+            continuation=resume or carry or run.product_meter and d.use_prior_subject and not d.changed_subject
+            if continuation and (run.context.prior or {}).get('source_scope'):
                 scope=run.context.prior['source_scope']
                 run.context.exclude_logs|=scope.get('exclude_logs',False)
                 run.context.publisher_only|=scope.get('publisher_only',False)
                 knowledge_runtime.constrain_sources(run,scope['local_material_excluded'],scope['collection'],scope['publisher_scope'],
-                                                    named_logs=scope.get('named_logs',False))
+                                                    named_logs=scope.get('named_logs',False),local_source=scope.get('local_source'))
+                if run.context.publisher_only or run.context.local_source or run.context.local_material_excluded:
+                    run.explanation=run.simple_analysis=False
+                    direct_knowledge=None
                 run.required_publishers=tuple(scope['publishers'])
                 if run.product_meter:run.context.verify_prior|=scope.get('verify_online',False)
             if run.product_meter and d.use_prior_subject and not d.changed_subject:
@@ -583,10 +587,16 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                     stop_reason='no_progress';break
                 marker=current
             sources=web.available(run);before=run.progress_marker();had_rows=bool(results)
+            if run.product_meter and run.context.local_source=='conflict':
+                anchor_clauses()
+                web_gap='incompatible source restrictions'
+                run.event('strategy_rejected',reason=web_gap)
+                stop_reason='dependency_unavailable';break
             if (run.product_meter and run.context.publisher_only and not sources and not web.retrosheet.available(run)
                     and not run.documents and not passages):
                 anchor_clauses()
-                web_gap='no permitted reader for the selected publisher'
+                web_gap=('unrecognized or incompatible publisher constraint' if run.context.publisher_scope==()
+                         else 'no permitted reader for the selected publisher')
                 run.event('strategy_rejected',reason=web_gap)
                 stop_reason='dependency_unavailable';break
             prior_measurements=len(results)

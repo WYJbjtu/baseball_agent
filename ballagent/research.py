@@ -364,6 +364,8 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
     previous=len(run.passages);ref=None;offset=0;last_gap=None;format_errors=None;open_credit=False
     actions=run.context.navigation if external else set()
     compare=[];match=None;duplicates=0
+    if run.context.local_source and run.context.local_source not in ('knowledge','logs'):
+        return 'only the selected local analytical source is permitted'
     if run.product_meter is not None and run.context.publisher_scope==():
         return 'could not identify the exact host for the required publisher; a different publisher would not meet that source constraint'
     local=knowledge_runtime.ready(run) and not (seed or allowed or run.context.local_material_excluded or run.context.publisher_scope is not None or run.required_publishers or run.external_prerequisite)

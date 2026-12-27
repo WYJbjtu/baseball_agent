@@ -56,7 +56,9 @@ def capabilities(run,work):
                      'scope':'Observed decisions, not a census. player_name is pitcher. Both clubs share game and inning. Use available relations at their own grain. Check coverage and reuse tables by key.'},
         'web_research':{'assignment':'research','routes':web.available(run),'channels':list(channels),'retrosheet':channels.get('retrosheet'),
                         'stopped':run.research_stop(),'held_or_unavailable':cat.get('web',{}).get('origin_limitations',{})}}
-    if fields:
+    if run.context.local_source=='knowledge':
+        result['analytics']={'permitted':False,'reason':'only local knowledge requested'}
+    elif fields:
         info=result['analytics']
         for source,view in schemas.items():
             info[source]={**info[source],**{k:v for k,v in view.items() if k!='pitches'}}
@@ -169,6 +171,7 @@ def brief(work,initial,remaining,direction,web_gap,analysis_gap):
     catalog,fields=capabilities(run,work)
     data={'question':run.task.question,'requirements':run.task.view(),'objective_status':run.task.status,
           'source_constraints':{'exclude_local_material':ctx.local_material_excluded,'collection':ctx.required_collection,
+                                **knowledge_runtime.source_contract(run),
                                 'publisher_scope':ctx.publisher_scope,'required_publishers':run.required_publishers},
           'request_utc':run.requested_at.isoformat(timespec='seconds'),'capabilities_not_evidence':catalog,
           'observed_logical_fields':fields,'planning_actions_left':remaining,'budget':run.budget()}
@@ -328,6 +331,24 @@ def normalize_handoff(plan,run,*,work=None):
         plan=plan.model_copy(update=dict(analysis=None,knowledge=None,lookups=[],rank=None,pick=None,
             research_first=False,after_pick=False,
             research=plan.research or (True if plan.read is None and not plan.search else None)))
+    elif run.context.local_source=='knowledge':
+        if plan.lookups or plan.rank or plan.pick or plan.analysis or plan.research or plan.search or plan.read is not None:
+            run.event('assignment_normalized',reason='local knowledge only')
+            plan=plan.model_copy(update=dict(analysis=None,lookups=[],rank=None,pick=None,
+                research=None,search=None,read=None,research_first=False,after_pick=False))
+    elif run.context.local_source:
+        from .foundation_reader import analytical_sources
+        # Typed lookups and leaderboards scan pitches. They are never a
+        # substitute for a selected non-pitch relation.
+        if 'pitches' not in analytical_sources(run) and (plan.lookups or plan.rank or plan.pick):
+            run.event('assignment_normalized',reason='selected relation requires scoped analysis')
+            plan=plan.model_copy(update=dict(analysis=plan.analysis or True,lookups=[],rank=None,pick=None,after_pick=False))
+        if (run.context.local_source=='logs' and work is not None and 'logs' in analytical_sources(run)
+                and plan.research and not plan.publishers and not plan.search and plan.read is None
+                and not run.external_prerequisite and not any(r.kinds & {'p','d'} for r in run.task.requirements)):
+            run.event('assignment_normalized',reason='requested local Daily Logs')
+            plan=plan.model_copy(update=dict(analysis=plan.analysis or plan.research,research=None,
+                                             research_first=False,strategy=None))
     elif work is not None and _use_log_relation(plan,work):
         run.event('assignment_normalized',reason='recorded batting order requires native Daily Logs slots')
         plan=plan.model_copy(update=dict(analysis=plan.research,research=None,research_first=False,strategy=None))

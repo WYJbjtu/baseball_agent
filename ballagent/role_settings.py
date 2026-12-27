@@ -115,7 +115,7 @@ def invocation(config, role, run, data):
         if role=='judge':
             tables=data.get('analysis_tables',[])
             if (data.get('inspection_complete') or data.get('visual_refs') or tables and data.get('passages')
-                    or any(v.get('population_checks') or v.get('source')=='python' or v.get('inputs') for v in tables)
+                    or any(v.get('checked_comparisons') or v.get('population_checks') or v.get('source')=='python' or v.get('inputs') for v in tables)
                     or data.get('pick') or len(data.get('passages',[]))>1):return params
             return direct
         if 'counts_to_trace' in data and 'within_card_only' in data:

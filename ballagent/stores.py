@@ -43,6 +43,7 @@ class WorkingContext:
     named_logs: bool = False
     exclude_logs: bool = False
     publisher_only: bool = False
+    local_source: str | None = None  # exclusive logical source, intersected across continuations
     publisher_scope: tuple[str,...] | None = None  # () = named source, no verified host
     guidance_refs: dict[tuple,tuple[str,...]] = field(default_factory=dict,repr=False)  # bounded, versioned lookup cache; no source bodies
 
@@ -253,8 +254,11 @@ class ConversationStore:
                 due.append({'source':src,'anchor':(a,n),'evidence':need,'relations':item.get('relations',[]),**temporal});unresolved.append(text)
         self.context[k]={'request':run.id,'question':q,'status':term.get('status','unanswered'),
                          'unresolved':unresolved,'obligations':due,'originals':{d['source']:originals[d['source']] for d in due}}
-        if due or run.product_meter and run.task.visuals:
+        constrained=(run.context.local_source or run.context.publisher_scope is not None
+                     or run.context.local_material_excluded or run.context.exclude_logs or run.required_publishers)
+        if due or run.product_meter and (run.task.visuals or constrained):
             self.context[k]['source_scope']={'local_material_excluded':run.context.local_material_excluded,
+                                             **({'local_source':run.context.local_source} if run.context.local_source else {}),
                                              **({'named_logs':True} if run.context.named_logs else {}),
                                              **({'exclude_logs':True} if run.context.exclude_logs else {}),
                                              **({'publisher_only':True} if run.context.publisher_only else {}),
