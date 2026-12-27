@@ -50,11 +50,13 @@ source .venv/bin/activate
 ./start-local
 ```
 
-Once configured, just run **`./start-local`** from the project root. The local desk reads `~/.baseball-agent-product/serving.json` on each start; no per-terminal edition exports are needed. Check the startup banner or **Sources & usage** for the edition and observed dates. Stop with Ctrl-C before switching, then start a fresh conversation.
+Open [127.0.0.1:8765](http://127.0.0.1:8765/) on the same machine. Keep this single-operator desk on numeric loopback. Never expose it through a tunnel or reverse proxy.
 
-Open **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)**. Only the numeric loopback host and same-origin desk are supported. This is a trusted single-operator tool, not a public service; **never expose it through a tunnel or reverse proxy**. Use **Sources & usage** to inspect actual coverage and the last model send. A refresh does not buy a probe. By default live questions and eligible evidence go to DeepSeek. This normal local profile has **no daily spending cap**. Standalone Search and Fetch require separate billing authorization. Chat-native DeepSeek research is off by default. The local defaults use Pro for Semantic Interpreter, Planner and Web Research, Flash for the other four roles. No browser key entry.
+The composer starts on **Standard · Medium**. Light uses Flash, Standard uses a mix of DeepSeek Pro and Flash, and Expert uses GPT-6.2 Sol. Select Low, Medium or High independently. Preferences apply to the next question, including follow-ups. Change profiles without restarting. **Sources & usage** shows local accounting and includes the preference reset. **Execution and resources** shows the models, effort and evidence references for each answer.
 
-The [model switching guide and study](docs/engineering/FULL_CAPABILITY_MODEL_SUBSTITUTION.md#local-switching) explains the shared `research` policy. With permission to send the described evidence to both processors, run `export BASEBALL_PRODUCT_PROCESSING=research` once in the shell. Then use e.g. `BASEBALL_PRODUCT_MODEL=gpt-6.2-sol ./start-local` or `BASEBALL_PRODUCT_MODEL_ANALYTICS=gpt-6.2-sol ./start-local`. The optional [restricted study](docs/engineering/OPENAI_PROVIDER_AND_CROSS_MODEL_STUDY.md#operator-guide) uses `common` for Daily Logs alone. Both shared policies enforce cumulative model limits. See the [source and comparison review](docs/engineering/EVIDENCE_COMPARISON_RELIABILITY.md) for changes to evidence handling.
+For Expert, review the [evidence permissions](docs/engineering/FULL_CAPABILITY_MODEL_SUBSTITUTION.md#evidence-permissions), configure private provider keys, then run **`./start-local --setup`** once with the desk stopped. This asks for shared research authorization and cumulative interactive limits in US cents. Enter zero to prevent spending on a provider, or `keep` to preserve its current limit. Earlier unresolved reservations still count. Use **`./start-local --usage`** to inspect them. Without setup the original DeepSeek-only configuration retains its existing uncapped local policy. Shared processing has no interactive allowance until configured. Search and Fetch require their own opt-in.
+
+For subsequent starts run **`./start-local`**. The launcher preserves the private serving selection. See the [interactive guide](docs/engineering/INTERACTIVE_MODELS_AND_ARTIFACT_CONTINUITY.md) for permissions, limits, overrides, history, verification and outstanding restrictions.
 
 - Type a question or edit a suggestion. Send with the button or Ctrl/Cmd+Enter. The progress area distinguishes provisional samples and draft text from the final. **Finish now** stops new work and requests a checked answer from completed work. **Cancel** aborts the turn; work already sent can still cost money. **New conversation** drops prior context. The visible index is tab-local; there is no transcript database. Server context expires after 15 minutes idle or a restart.
 - Read the analysis first. Expand exact evidence, scoped rows, retained query/code and **Execution and resources → Research inspector** for detail. The inspector's export can contain search terms, titles and locators: keep it private. A local citation is not a live publisher visit. Measurements reflect available rows, not official totals. A successful turn is not a guarantee of factual completeness.
@@ -94,7 +96,7 @@ The **Semantic Interpreter** reads the user's intent, expected depth and constra
 For a full development environment use `uv sync --locked --all-extras`. Run offline regressions from the repository root:
 
 ```bash
-env -u DEEPSEEK_API_KEY -u POSTGRES_PASSWORD -u BASEBALL_WEB_ENABLED BASEBALL_PG_ENABLED=0 python -m pytest -q
+python tools/offline_tests.py
 node --test tests/client.test.cjs
 python -m tools.prepare_parks --check
 python tools/prepare_portraits.py coverage
@@ -103,6 +105,6 @@ python -m playwright install chromium
 python -m tools.visual_smoke --screenshots /tmp/baseball-previews
 ```
 
-The full Python suite builds many isolated SQLite fixtures. Allow several GB of temporary space or set `TMPDIR` to a private disk-backed directory. The browser check runs the real desk and loopback stream with an offline test worker. It never pays for inference. The old campaign launchers are historical, fail-closed utilities, **not** startup or test instructions. Private campaign clearances, transcripts, captures and evaluation ledgers are intentionally excluded. The last historical formal product grade was 5/9; the visual work is not a model re-evaluation.
+The offline runner checks filesystem capacity and uses a private disposable directory. On WSL it also checks the Windows volume backing the virtual disk. Set `BASEBALL_WSL_HOST_DRIVE` if the disk is on a drive other than C. Keep test output for diagnostics. The runner removes its own fixtures even after failures. The browser check runs the real desk and loopback stream with an offline test worker. It never pays for inference. The old campaign launchers are historical, fail-closed utilities, **not** startup or test instructions. Private campaign clearances, transcripts, captures and evaluation ledgers are intentionally excluded. The last historical formal product grade was 5/9; the visual work is not a model re-evaluation.
 
 [Public snapshot and future synchronization](docs/PUBLICATION.md) · [GitHub](https://github.com/WYJbjtu/baseball_agent)
