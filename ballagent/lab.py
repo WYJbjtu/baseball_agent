@@ -73,7 +73,7 @@ class Action(Strict):
     queries: list[Annotated[str,Field(min_length=1,max_length=100)]]=Field(default_factory=list,max_length=12)
     sql: Program=Field(default='',max_length=12000)
     code: Program=Field(default='',max_length=16000)
-    input_artifacts: list[Ref]=Field(default_factory=list,max_length=12)
+    input_artifacts: list[Annotated[str,Field(pattern=r'^[trh]\d{1,3}$')]]=Field(default_factory=list,max_length=12)
     offset: int=Field(default=0,ge=0,le=2048)
     limit: int=Field(default=24,ge=1,le=64)
     columns: list[str]=Field(default_factory=list,max_length=40)
@@ -530,6 +530,12 @@ def tool(a,work,entities,defer=False):
         return {'candidates':found,'status':status if found else 'unresolved identity'}
     # Bind only explicit native names in a parsed expression. No inferred
     # population, arbitrary files or retyped values when the input list is omitted.
+    if any(k.startswith('h') for k in a.input_artifacts):
+        if a.tool!='inspect_artifact':raise ToolError('Inspect historical handles first, then use the resulting tN references.')
+        from .continuity import retrieve
+        mapped=[retrieve(run,k,'analytics') if k.startswith('h') else k for k in a.input_artifacts]
+        if not all(mapped):raise ToolError('Historical handle unavailable. Inspect eligible inputs or use authorized observations.')
+        a=a.model_copy(update={'input_artifacts':mapped})
     names=set()
     if a.tool=='execute_python':
         try:
@@ -697,12 +703,15 @@ def retain_tables(run,refs):
 
 def reusable_tables(run,memo):
     """Validate in parent-first order, including before the first model sees identities."""
-    if run.context.publisher_only:return {}
+    if run.context.publisher_only or run.context.required_collection:return {}
     saved=memo.get('native_tables',{})
     allowed={}
     for key in sorted(saved,key=lambda s:int(s[1:])):
         t=saved[key]
         if t.get('local_only') or input_restriction(run,t):continue
+        if memo.get('invalid'):
+            from .continuity import origin
+            if origin(memo,key) in memo['invalid']:continue
         # Older derived tables may lack flags. A denied parent cannot
         # supply a descendant. Private parents intentionally aren't saved.
         if any(p in saved and p not in allowed for p in t.get('inputs',())):continue
@@ -726,14 +735,15 @@ def _measurement_focus(run,memo,mapping=None,age=0):
     if tables:return {'request':focus['request'],'tables':tables}
 
 
-def table_focus(run,memo,*,restore=False):
+def table_focus(run,memo,*,restore=False,age_offset=0):
     """Recheck each snapshot independently, then rebind its local input IDs.
 
     A method mentioning t0 may now use t3. Preserve the method and show that
     mapping explicitly. Never turn a missing private ancestor into a live ID.
     """
-    origins={};views={}
-    for age,packet in enumerate((memo,*memo.get('earlier_measurements',()))):
+    origins={v['retained_from']:ref for ref,t in run.tables.items() if 'retained_from' in (v:=t['version'])}
+    views={}
+    for age,packet in enumerate((memo,*memo.get('earlier_measurements',())),age_offset):
         if not (focus:=_measurement_focus(run,packet,age=age)):continue
         request=focus['request']
         if restore:
@@ -786,7 +796,7 @@ async def analyze(objective,work,call):
     from .role_settings import settings
     run=work.run;rank_inputs(run)
     entities=run.entity_candidates
-    from .assessment import defective_refs
+    from .assessment import defective_refs,measurement_identity
     conflicts=set(run.task.assessments[-1]['conflicts'] if run.task.assessments else ())
     invalid=defective_refs(run,disputed=conflicts) | conflicts
     # Cache the assignment's INPUT state. Its outputs may themselves enable
@@ -798,7 +808,7 @@ async def analyze(objective,work,call):
                        if r['status'] not in ('supported','context'))
     def inputs():
         return ('analysis',' '.join(objective.casefold().split()).strip('.?!'),len(run.results),len(run.passages),
-                frozenset((t['digest'],t['code']) for k,t in run.tables.items() if k not in invalid and t['rows'] and
+                frozenset(measurement_identity(t) for k,t in run.tables.items() if k not in invalid and t['rows'] and
                           (not t.get('local_only') or t.get('version',{}).get('aggregate_input'))),
                 run.established_subject,work.fact_dependency,tuple(k for k,v in entities.items() if v),repair,open_support)
     basis=inputs()
@@ -807,12 +817,14 @@ async def analyze(objective,work,call):
         return work.metadata[basis]
     run.context.delegate(run,'analytics')
     steps=[];seen=set();stalled=0;last='no measurement';finished=False;failures=[]
-    start=len(run.tables);digests={t['digest'] for t in run.tables.values()}
+    start=len(run.tables);measurements={measurement_identity(t) for t in run.tables.values()}
     schemas=schema_views(work)
     run.context.logical_fields={k:v['pitches'] for k,v in schemas.items()}
     requested=False;considered_method=False
     source_passages=[(j,p) for j,p in enumerate(run.passages) if f'p{j}' not in invalid and knowledge_runtime.source_allowed(run,p)]
-    if anchor:=run.external_prerequisite or work.fact_dependency:
+    if getattr(work,'independent_measurement',None):
+        source_passages=[]
+    elif anchor:=run.external_prerequisite or work.fact_dependency:
         from .state import key as outcome_key
         required={ref for req in run.task.requirements if outcome_key(req.quote)==outcome_key(anchor)
                   for ref in run.task.supporting_refs(req)}
@@ -908,14 +920,14 @@ async def analyze(objective,work,call):
                 if memoize:
                     for view in result.get('separate_results',[result]):
                         t=run.tables[view['ref']]
-                        usable=bool(t['rows']) and t['digest'] not in digests
+                        usable=bool(t['rows']) and measurement_identity(t) not in measurements
                         progress|=usable and (not t.get('local_only') or bool(t.get('version',{}).get('aggregate_input')))
                         if usable and not t.get('local_only') and run.research_stalled:
                             # A newly measured population can supply a different
                             # search subject. Never reset an actual round or hold.
                             run.research_stalled=False
                             run.event('research_basis_changed',ref=view['ref'])
-                        digests.add(t['digest'])
+                        measurements.add(measurement_identity(t))
                         if not progress:last=view.get('access') or ('empty result; inspect filters and available categories' if not t['rows'] else 'same result already acquired')
                 elif action.tool=='resolve_entity':
                     progress=bool(result['candidates'])

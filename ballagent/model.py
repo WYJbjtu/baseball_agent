@@ -69,7 +69,7 @@ def role_contract(schema, product):
         contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext')}
         if schema.__name__ in ('Strategy','Assignment'):
             props=contract['properties']
-            contract['properties']={k:props[k] for k in ('approach','deliverable','reinterpret','retrieve','analysis','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
+            contract['properties']={k:props[k] for k in ('approach','deliverable','reinterpret','retrieve','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
     def compact(v):
         if isinstance(v,dict):return {k:compact(x) for k,x in v.items() if k!='title' or not isinstance(x,str)}
         if isinstance(v,list):return [compact(x) for x in v]
@@ -133,6 +133,7 @@ async def complete(role, instructions, data, schema, run: Run):
     provider = config.provider if config else 'deepseek'
     openai = provider == 'openai'
     shared = product is not None and providers.shared()
+    metered = shared or getattr(product, 'selection', None) is not None
     if shared:
         from .processing import authorize
         from .retrosheet import CREDIT
@@ -193,7 +194,7 @@ async def complete(role, instructions, data, schema, run: Run):
     # Fresh decisions, not provider tool continuations. Never replay reasoning.
     stream=prose and run.live is not None
     if openai:
-        body = responses.request(config,instructions,content,fmt,stream)
+        body = responses.request(config,instructions,content,fmt,stream,parameters=parameters)
     else:
         body = json.dumps({'model': model_name, 'messages': messages, 'max_tokens': output,
                        'response_format': {'type':'text' if prose or native else 'json_object'}, **parameters,
@@ -242,7 +243,7 @@ async def complete(role, instructions, data, schema, run: Run):
             raise FinalizationReserve('finalization reserve')
         timer=asyncio.timeout(min(timeout,window))
         try:
-            if shared:
+            if metered:
                 product.dispatch = (provider,role,model_name)
             run.reserve_send(bound, output)
         except FinalizationReserve as exc:
@@ -258,9 +259,8 @@ async def complete(role, instructions, data, schema, run: Run):
                 async with client.stream('POST', responses.URL if openai else URL, content=body,
                                          headers={'Authorization': 'Bearer '+key,'Content-Type':'application/json','Accept-Encoding':'identity'}) as resp:
                     if openai and resp.status_code != 200:
-                        code = await responses.failure(resp)
-                        run.event('http_status',role=role,status=resp.status_code,code=code)
-                        pause = resp.status_code in (401,402,403,407,451) or code=='api_insufficient_quota'
+                        run.restricted = True  # an interrupted error body must not look like Finish Now
+                        pause = resp.status_code in (401,402,403,407,451)
                         until = None
                         if not pause and (resp.status_code==429 or 'retry-after' in resp.headers):
                             from .tool_policy import retry_at
@@ -268,7 +268,15 @@ async def complete(role, instructions, data, schema, run: Run):
                             until = retry_at(resp.headers.get('retry-after','60'),now)
                             pause = until is None
                             if until is not None:until = max(now+1,until)
+                        if pause or until is not None:
+                            product.note_openai_pause(until)
+                        code = await responses.failure(resp)
+                        if code in ('api_insufficient_quota','api_invalid_api_key','api_unsupported_country_region_territory'):
+                            pause = True
+                        elif code=='api_rate_limit_exceeded' and until is None and not pause:
+                            until = time()+60
                         product.failed(code,pause=pause,until=until)
+                        run.event('http_status',role=role,status=resp.status_code,code=code)
                         raise Stop('openai_'+code)
                     if product and ('retry-after' in resp.headers or resp.status_code in (401,402,403,407,429,451)):
                         from .tool_policy import retry_at
@@ -295,7 +303,7 @@ async def complete(role, instructions, data, schema, run: Run):
                         else:
                             from .model_stream import article
                             result=await article(resp,run,{str(n) for n in data.get('basis_lines',[])},output,
-                                                 expected=model_name if shared and providers.research() else None)
+                                                 expected=model_name if metered and not providers.common() else None)
                     else:
                         raw = bytearray()
                         async for chunk in resp.aiter_raw(8192):
@@ -308,7 +316,7 @@ async def complete(role, instructions, data, schema, run: Run):
                 result = responses.envelope(result,model_name)
             if not isinstance(result,dict) or result.get('error') is not None:
                 raise Stop('invalid_model_envelope')
-            if shared and providers.research() and not openai and not providers.matches_response(model_name,result.get('model')):
+            if metered and not providers.common() and not openai and not providers.matches_response(model_name,result.get('model')):
                 raise Stop('unexpected_response_model')
             if meter is not None and len(result['choices']) != 1:
                 raise Stop('invalid_model_output')
@@ -349,7 +357,7 @@ async def complete(role, instructions, data, schema, run: Run):
                 # In JSON-object mode free text (including refusals in any
                 # language) is NOT a role decision. Do not retry an ambiguous
                 # refusal. Known usage can be settled without authorizing more work.
-                if shared:
+                if metered:
                     from .telemetry import estimate
                     price = estimate(dict(model=model_name, settled=True, input_tokens=inp,
                         output_tokens=out, **counts), run.requested_at + timedelta(
@@ -508,4 +516,6 @@ async def complete(role, instructions, data, schema, run: Run):
         finally:
             elapsed=round((monotonic()-start)*1000)
             run.event('model_end',role=role,latency_ms=elapsed)
-            if shared:product.timing(elapsed)
+            if metered:
+                try:product.timing(elapsed)
+                except Stop:run.event('model_timing_unavailable',role=role)

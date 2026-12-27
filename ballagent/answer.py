@@ -213,6 +213,16 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         if invalid:=[origin for ref in sorted(bad)
                      if (origin:=run.tables.get(ref,{}).get('version',{}).get('retained_from'))]:
             run.event('invalid_prior_tables',origins=invalid)
+        # A correction can arrive with the defect report. Keep it distinct
+        # from a mixed finding which still depends on a rejected operand.
+        corrections={}
+        for note in getattr(verdict,'notes',()):
+            if note.status!='supported' or note.outcome not in labels or note.ref not in run.tables:continue
+            part=labels[note.outcome]
+            refs=findings.get(part,())
+            if (note.ref in refs and not bad.intersection(refs)
+                    and note.ref not in prior.get('requirements',{}).get(note.outcome,{}).get('refs',())):
+                corrections.setdefault(part,set()).add(note.ref)
         for label,part in labels.items():
             req=next(r for r in run.task.requirements if r.quote==part)
             if label in verdict.withdraw:
@@ -224,7 +234,12 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         # labels. A new association cannot rehabilitate a defective artifact.
         for part,ptrs in findings.items():
             findings[part]=[p for p in ptrs if p not in bad and (part,p) not in excluded]
-            if bad.intersection(ptrs):defects[part]='artifact or its input was defective or disputed'
+            if bad.intersection(ptrs):
+                changed=corrections.get(part,set()).intersection(direct_refs(part))
+                if changed and bad.intersection(ptrs)<=run.tables.keys():
+                    run.event('finding_replacement',removed=sorted(bad.intersection(ptrs)),reviewed=sorted(changed))
+                else:
+                    defects[part]='artifact or its input was defective or disputed'
     # Recheck *this user outcome* against the local revision, even on a
     # reassessment or conversation reuse. A pN attached to a measurement can
     # establish its subject in a different year, but only via its actual row edge.
@@ -632,7 +647,9 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
                              *(ref for req in run.task.requirements for ref in run.task.supporting_refs(req) if ref in tables),
                              *tables])
         saved=run.memory['native_tables']=retain_tables(run,order)
+        usage=run.task.assessments[-1].get('table_use',{})
         run.memory['analytical_focus']={'request':run.id,'assessment':run.task.assessments[-1]['id'],
+                                        'usage':{k:usage[k] for k in saved if k in usage},
                                         'tables':[preview(k,run.tables[k],limit=2 if len(tables)<=4 else 0,budget=650,method=False) |
                                                   {'citation':citation,'version':{'subjects':run.tables[k].get('version',{}).get('subjects',[])}}
                                                   for k,citation in table_lines if k in saved]}

@@ -71,7 +71,7 @@ class Continuation(Strict):
     focus: str | None = Field(default=None,max_length=1200)
     requirements: list[MissedNeed] = Field(default_factory=list,max_length=8)
     retain_refs: list[Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=16)
-    refs: list[Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
+    refs: list[Annotated[str,Field(pattern=r'^[hrpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
     action: Literal['plan','assess','finalize','inspect']
     reason: Literal['dependent_work','change_strategy','evidence_ready','no_feasible_path','sufficient_evidence']
 
@@ -354,6 +354,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                     # a fresh verification. Never promote a search hypothesis.
                     run.context.local_material_excluded=True
                     context.get('earlier_turn',{}).pop('passages',None)
+            if d.changed_subject:run.context.history=[]
             if not d.use_prior_subject or d.changed_subject:
                 work.prior_ids.clear();work.prior_rank=prior_rank=False;run.rank_gap=run.cited_name=None;context.pop('earlier_turn',None)
             elif (ps:=context.get('earlier_turn',{}).get('passages')):
@@ -410,6 +411,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
         return d
 
     def needs_source():
+        if work.independent_measurement:return False
         anchor=run.external_prerequisite or work.fact_dependency
         return anchor and not any(
             outcome_key(req.quote)==outcome_key(anchor) and any(k.startswith('p') for k in run.task.supporting_refs(req))
@@ -498,6 +500,8 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 prompt+=' Verification online needs a newly acquired web passage for the requested fact. A prior or newly executed measurement alone is not a verification.'
             if run.external_prerequisite or work.fact_dependency:
                 prompt+=' The required external fact must itself be established by passage text before any dependent measurement. Verify actual availability, status, time and terms, not performance, rumor or a historical association.'
+            if work.independent_measurement:
+                prompt+=' Check the independent measurement separately. Do not admit it for a dependent outcome without the actual prerequisite. Retain valid independent findings even when a dependent result remains open.'
             if run.tables:
                 payload['visual_refs']=knowledge_runtime.visual_selection(run,'judge',{v['ref'] for v in payload['analysis_tables']})
                 prompt+=' Check extra counts and supplied captions against actual eligibility and grain. A false scope label will appear in the evidence appendix. Request a corrected result and mark the defective table incorrect.'
@@ -586,7 +590,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
         for step in range(plans):
             if not run.acquiring():stop_reason=run.acquisition_stop;break
             prior_requests=len(run.context.assistance)
-            work.fact_dependency=None
+            work.fact_dependency=work.independent_measurement=None
             if run.limits:
                 current=run.progress_marker()
                 idle=idle+1 if current==marker else 0
@@ -609,8 +613,9 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             prior_measurements=len(results)
             if needs_source() and not sources and not web.retrosheet.available(run) and not run.passages and not run.documents:
                 web_gap='no available external research route to establish '+run.external_prerequisite
-                run.event('analysis_deferred',reason='missing source prerequisite')
-                stop_reason='dependency_unavailable';break
+                if not run.product_meter or not planning.separable_measurements(run):
+                    run.event('analysis_deferred',reason='missing source prerequisite')
+                    stop_reason='dependency_unavailable';break
             if run.product_meter is None:
                 payload=dict(evidence('planner') if step else context);payload.update(request_parts=list(enumerate(parts)),available_sources=sources,publisher_origins=web.readers(run),budget=run.budget(),archive_configured=root is not None)
                 payload.update(requirements=run.task.view(),objective_status=run.task.status,previous_plans=run.context.revisions)
@@ -636,13 +641,15 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                     proposal=(await planning.propose(work,context,plans-step,strategy,web_gap,analysis_gap,invoke) if run.product_meter else
                               await invoke('planner',PLAN,payload,Plan,run))
                 if not run.acquiring():stop_reason=run.acquisition_stop;break
-                plan=proposal if isinstance(proposal,Plan) else Plan(**proposal.model_dump(exclude={'retrieve','approach','deliverable','reinterpret'}))
+                plan=proposal if isinstance(proposal,Plan) else Plan(**proposal.model_dump(exclude={'retrieve','approach','deliverable','reinterpret','independent_outcome'}))
             except Stop as exc:
                 if not run.product_meter and step==0 and str(exc)=='model_schema_mismatch' and step+1<plans and run.can_send(3) and run.remaining()>10:
                     context['format_errors']=next((e['issues'] for e in reversed(run.events) if e['event']=='schema_error'),[]);continue
                 raise
             context.pop('format_errors',None)
-            if run.product_meter:plan=planning.normalize_handoff(plan,run,work=work)
+            if run.product_meter:
+                plan=planning.separate_assignment(plan,proposal,work)
+                plan=planning.normalize_handoff(plan,run,work=work)
             if (run.product_meter and plan.research_first and plan.analysis and not run.external_prerequisite
                     and (plan.research or plan.search or plan.read is not None or plan.knowledge)):
                 # A Planner-chosen dependency guards this assignment, not all
@@ -652,7 +659,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             # answered by the previous turn's lack of reading permission.
             continued_public=run.context.focus_question and run.context.previous_discovery and any(
                 'current_state' in r.temporal or r.kinds & {'p','d'} or (r.source and not r.kinds) for r in run.task.requirements)
-            if not step and not plan.no_alternative and (run.context.verify_prior or continued_public) and not (plan.research or plan.search or plan.read is not None):
+            if not step and not plan.no_alternative and not work.independent_measurement and (run.context.verify_prior or continued_public) and not (plan.research or plan.search or plan.read is not None):
                 plan=plan.model_copy(update={'research':True,'knowledge':None,'no_alternative':False})
             if needs_source() and not plan.no_alternative:
                 # Preserve the opening dependency across revisions. Neither a new
@@ -677,7 +684,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             goals=planning.assignment(plan,proposal,question) if run.product_meter else {}
             if run.product_meter:
                 plan=planning.feasible(plan,work,attempted)
-                if not plan.analysis:work.fact_dependency=None
+                if not plan.analysis:work.fact_dependency=work.independent_measurement=None
             run.context.revise({'revision':step+1,'strategy':plan.strategy,'knowledge':bool(plan.knowledge),'lookups':len(plan.lookups),'rank':bool(plan.rank),'analysis':bool(plan.analysis),
                                 'research':bool(plan.research or plan.search or plan.read is not None),'research_first':plan.research_first,
                                 'revisit':plan.revisit,'no_alternative':plan.no_alternative,**goals})
@@ -728,6 +735,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 work.prior_scopes=[row['scope'] for row in context.get('earlier_turn',{}).get('observations',[])][:8]
                 from . import lab
                 work.earlier=context.get('earlier_turn',{})
+                if work.independent_measurement:work.earlier={k:v for k,v in work.earlier.items() if k!='passages'}
                 # Only Planner commissions work. Review gaps are advisory.
                 try:analysis_gap=await (lab if run.product_meter is not None else analytics).analyze(plan.analysis,work,invoke)
                 except Stop as exc:

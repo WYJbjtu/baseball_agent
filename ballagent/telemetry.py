@@ -1,5 +1,6 @@
 """Turn measurements only. No grants, prompts, result values or reasoning text."""
 from collections import Counter
+import re
 from . import providers
 from datetime import timedelta
 
@@ -61,6 +62,45 @@ def timeline(events):
             'unattributed_ms':round(wall-occupied([(0,startup),*intervals]),2)}
 
 
+def artifact_usage(events):
+    """Turn-local identifiers only. Projection, serialization and reference are separate observations."""
+    by_role={}; retrievals=[]; unavailable=Counter(); operations={}; available=[]; answer={}
+    def refs(values):
+        return [v for v in values if isinstance(v,str) and re.fullmatch(r'[thpr]\d{1,3}',v)][:32]
+    for e in events:
+        kind=e['event']
+        if kind=='history_inventory':
+            available=refs(e['available'])
+            unavailable.update(e['unavailable'].values())
+        elif kind=='history_unavailable':
+            unavailable[e['reason']]+=1
+        elif kind=='history_retrieval':
+            retrievals.append(dict(role=e['caller'],mapping=refs([e['handle'],e['ref']])))
+        elif kind=='analysis_result' and e.get('inputs'):
+            operations[e['ref']]=refs(e['inputs'])
+        elif kind=='article_references':
+            answer=dict(citations=refs(e['cited']),components=refs(e['component_tables']))
+        elif kind in ('artifact_projection','verified_wire','assessment'):
+            role=e.get('role','judge')
+            if role not in by_role:by_role[role]={}
+            groups=by_role[role]
+            if kind=='assessment':
+                fields={'reviewed':e.get('table_use',{}), 'admitted':e.get('tables',[])}
+            elif kind=='artifact_projection':
+                fields={'projected':e['tables'],'offered':e['discoverable'],'methods':e['methods']}
+            else:
+                fields={'serialized_values':e.get('tables',[]),'serialized_history':e.get('history',[]),
+                        'serialized_index':e.get('discoverable',[]),'images':e.get('images',[])}
+            for field,values in fields.items():
+                if ids:=refs(values):
+                    groups[field]=list(dict.fromkeys(groups.get(field,[])+ids))[:32]
+            if e.get('choices'):
+                groups['prior_entries']=sorted(set(groups.get('prior_entries',[])+e['choices']))[:12]
+    result=dict(available=available,unavailable=dict(unavailable),retrieved=retrievals[:32],
+                inputs=operations,roles={r:v for r,v in by_role.items() if v},**answer)
+    return {k:v for k,v in result.items() if v}
+
+
 def summary(run):
     sends=[];counts=Counter();status=reason=None;context_bytes={}
     for e in run.events:
@@ -95,6 +135,7 @@ def summary(run):
     final=next((e.get('method') for e in reversed(run.events) if e['event']=='final'),None)
     completed=bool(counts['composition']) and final in ('composer','composer guidance','composer checkpoint')
     diagnostics={}
+    if usage:=artifact_usage(run.events):diagnostics['artifacts']=usage
     for e in run.events:
         if e['event']=='assessment':
             diagnostics['table_dispositions']=dict(Counter(e.get('table_use',{}).values()))

@@ -63,11 +63,35 @@ small{display:block;margin:.6rem 0;overflow-wrap:anywhere}
 #question::placeholder{color:#717d88}
 .actions,.meta,#controls{display:flex;align-items:center;gap:1rem}
 #open-lookup{margin-right:auto}
+#preferences{display:flex;gap:.38rem;align-items:center}
+#preferences label{font-size:.77rem;line-height:1.15;font-weight:550;color:var(--muted)}
+#preferences select{display:block;margin-top:.22rem}
+.actions:has(#preferences:not([hidden])){align-items:end}
+.actions:has(#preferences:not([hidden])) .shortcut{line-height:42px}
+@media(max-width:1080px){#preferences:not([hidden])~.shortcut{display:none}}
+#preferences select{font-size:.94rem;font-weight:600;width:auto;color:var(--ink);border-color:var(--line);padding:.38rem .5rem;min-height:42px}
+#profile-description{display:block;margin-top:.35rem;color:var(--muted);font-size:.83rem}
+#restore{margin:0 .5rem .7rem 0}
+@media(max-width:860px){
+ .actions:has(#preferences:not([hidden])){flex-wrap:wrap;row-gap:.4rem}
+ #preferences:not([hidden]){order:-1;flex-basis:100%}
+ #preferences select{font-size:1rem;min-height:44px}
+ #preferences:not([hidden])~.shortcut{display:none}
+}
 #open-lookup.subtle{border:0;padding:.45rem .5rem;margin-left:-.5rem;font-weight:600}
 .shortcut,.meta,.meta button{color:var(--muted);font-size:.83rem}
 #send{min-width:165px;min-height:43px}
 #send span{font-size:1.25rem;line-height:1}
 #controls{padding:.75rem 1rem}
+#controls:has(#preferences){flex-wrap:wrap}
+#controls #preferences::before{content:'Next turn';font-size:.86rem;color:var(--muted)}
+#controls #preferences{flex-wrap:wrap}
+#controls #preferences select{min-width:0}
+@media(max-width:860px){
+ #controls #preferences{order:1;flex-basis:100%}
+ #controls #preferences::before{margin-right:auto}
+ #controls #working{flex-basis:100%}
+}
 #controls span{margin-right:auto}
 #editor:not([hidden])+#controls{display:none}
 .meta{justify-content:space-between;margin:.5rem 0;line-height:1.4}

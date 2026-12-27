@@ -244,13 +244,14 @@ class PlanningContext(Strict):
     dataset: Literal['parquet','postgres'] | None = None
     years: list[Annotated[int,Field(ge=1876,le=2100)]] = Field(default_factory=list,max_length=12)
     fields: list[Annotated[str,Field(pattern=r'^[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)
-    artifacts: dict[Annotated[str,Field(pattern=r'^[ptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
+    artifacts: dict[Annotated[str,Field(pattern=r'^[hptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
     assessments: list[Annotated[str,Field(pattern=r'^[aoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
     conversation: bool = False
 
 
 class Assignment(Acquisitions):
     # Current assignment only; these are never user requirements or evidence.
+    independent_outcome: Annotated[str,Field(pattern=r'^o[0-9]{1,2}$')] | None = None
     approach: str | None = Field(default=None,max_length=320)
     deliverable: str | None = Field(default=None,max_length=600)
 
@@ -321,7 +322,7 @@ class TableReview(Strict):
         return value
 
     notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
-    inspect: Inspection = Field(default_factory=dict,max_length=2)
+    inspect: dict[Annotated[str,Field(pattern=r'^[ht][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
     repair: str | None = Field(default=None,max_length=480)  # concrete missing computation, not a new user requirement
     temporal: dict[OutcomeRef,TemporalBasis] = Field(default_factory=dict,max_length=16)
     referent: CitedSubject | None = None

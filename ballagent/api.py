@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager, suppress
 from importlib.resources import files
 import os
 import secrets
+from typing import Literal
 from time import monotonic
 from threading import Event
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from starlette.routing import Route
 
 from . import archive, awareness, delivery, pg, product, serving, telemetry
 from .domain import Ranking, Scope, Strict
-from . import providers
+from . import providers, role_settings, interactive
 from .runtime import Run, Stop
 from .stores import ConversationStore
 
@@ -30,6 +31,8 @@ SECURITY = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Refer
 
 
 class Message(Strict):
+    profile: Literal['Light','Standard','Expert'] = 'Standard'
+    effort: Literal['Low','Medium','High'] = 'Medium'
     question: str = Field(min_length=1,max_length=2400)
     thread: str | None = Field(default=None,min_length=32,max_length=32,pattern=r'^[A-Za-z0-9_-]+$')
 
@@ -68,6 +71,10 @@ def activity(run):
                               'acquisition_stop','assessment','composition'):continue
         item={k:e[k] for k in ('ms','event','role','tool','ref','operation','stage','latency_ms','model','input_tokens','output_tokens',
                                'reasoning_tokens','cache_hit_tokens','finish_reason','reasoning_only','mode','caller','target') if k in e}
+        if e['event']=='model_send':
+            params=e.get('parameters',{})
+            item.update(provider=e.get('provider'),effort=params.get('reasoning',{}).get('effort')
+                        or params.get('reasoning_effort') or params.get('thinking',{}).get('type'))
         if e['event']=='model_send' and e.get('images'):item['figures']=[v['ref'] for v in e['images']]
         trace.append(item)
     metrics={}
@@ -116,13 +123,21 @@ def desk_request(req):
 
 def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_addresses=False, preview=False):
     # All access below is on one event loop; only isolated delivery is sent to a thread.
-    threads = ConversationStore(); busy = set(); launches = deque()
+    busy = set(); threads = ConversationStore(busy=busy); launches = deque()
     active = {}  # (HttpOnly owner, thread, request) -> finish signal, never a history API
 
     limits = limits or product.Limits.configured()
 
+    def selectable():
+        return limits.profile=='local' and not (preview or archive_only or role_settings.operator_pinned())
+
     def configured():
-        return not preview and not archive_only and product.configured()
+        if preview or archive_only:return False
+        if product.configured():return True
+        if selectable() and providers.shared():
+            try:return bool(product.openai_key())
+            except Stop:pass
+        return False
 
     def client_usage(accounting):
         if not accounting or limits.profile=='local':return accounting
@@ -148,7 +163,7 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
                 catalog.pop('llm',None)
                 catalog['postgres']={'state':'available' if (pg_inventory or {}).get('state')=='reader verified' else 'not verified'}
                 if 'web' in catalog:catalog['web']={k:catalog['web'][k] for k in ('index','publisher_origins','wiki','crossref')}
-            return response({'model_configured':configured(), 'accounting':client_usage(accounting), 'web_routes':routes,'capabilities':catalog,
+            return response({'model_configured':configured(), 'selectable':selectable(), 'accounting':client_usage(accounting), 'web_routes':routes,'capabilities':catalog,
                              'knowledge':catalog.get('shared_knowledge',{}).get('state')=='readable',
                              **({'active_requests':len(busy)} if limits.profile=='local' else {})})
         except (OSError,Stop):
@@ -202,8 +217,11 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
                 question=(Ranking if req.url.path=='/api/rank' else Scope).model_validate_json(raw); thread=None
         except (ValidationError,ValueError,TimeoutError):
             return response({'error':'invalid or incomplete request'},422)
-        if isinstance(question,str) and not configured():
-            return response({'error':'Live model unavailable on this desk. Use an exact lookup or view recorded sessions.'},503)
+        if isinstance(question,str):
+            if not configured():
+                return response({'error':'No live model configured. Check local credentials or use Exact lookup.'},503)
+            if not selectable() and message.model_fields_set.intersection({'profile','effort'}):
+                return response({'error':'Model selection is controlled by the server.'},409)
         now=monotonic()
         threads.expire(busy)
         cookie=req.cookies.get('desk_session','')
@@ -218,9 +236,21 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             return response({'error':'local request limit reached; try later'},429)
         previous=threads.get((owner,thread)) if thread else None
         thread=thread or secrets.token_urlsafe(24);key=(owner,thread)
-        if limits.starts_per_hour:launches.append(now)
-        busy.add(key)
         run=limits.run() if isinstance(question,str) else Run()
+        busy.add(key)
+        if limits.starts_per_hour:launches.append(now)
+        effective=None
+        if isinstance(question,str) and limits.profile=='local':
+            try:
+                effective=await asyncio.to_thread(interactive.prepare,run,message.profile,message.effort)
+            except Stop as exc:
+                busy.discard(key)
+                if limits.starts_per_hour:
+                    with suppress(ValueError):launches.remove(now)
+                return response({'error':str(exc)},503)
+            except BaseException:
+                busy.discard(key)
+                raise
         cancel=Event();options={}
         streaming=isinstance(question,str) and req.headers.get('accept')=='application/x-ndjson'
         if streaming:
@@ -249,7 +279,13 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         async def terminal_response():
             try:
                 text=job.result()
-                usage=await asyncio.to_thread(product.status,limits,run.id) if isinstance(question,str) else None
+                usage=None
+                if isinstance(question,str):
+                    # Retain a completed packet even if the connection goes
+                    # away while the optional accounting summary waits on a lock.
+                    threads.commit(key,question,run)
+                    try:usage=await asyncio.to_thread(product.status,limits,run.id)
+                    except (Stop,OSError):usage={'unavailable':True}
             except Stop:
                 return response({'error':'product accounting unavailable'},503)
             except (OSError,RuntimeError):
@@ -259,12 +295,17 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
                 for event in run.events:print(json.dumps(event,ensure_ascii=False),file=sys.stderr)
             if isinstance(question,str):
                 usage['tool_calls'] = sum(e['event']=='tool_charge' for e in run.events)
-                threads.commit(key,question,run)
             from . import visual_delivery
             terminal=visual_delivery.terminal(run)
             focus=(run.memory or {}).get('analytical_focus',{})
             handles=[{k:v[k] for k in ('ref','total_rows','source','figure','citation') if k in v} for v in focus.get('tables',[]) if v['ref'] in run.memory['native_tables']]
-            result=response({'answer':text,'analysis_tables':handles,'citations':citations(run,text),'observations':run.published,'thread':thread if isinstance(question,str) else None,'request':run.id,
+            reason=next((e.get('reason') for e in reversed(run.events)
+                         if e['event']=='model_capacity_stop' and
+                         ('interactive limit' in e.get('reason','') or 'BASEBALL_OPENAI_LIMIT_CENTS' in e.get('reason',''))),None)
+            if not reason and any(e['event']=='tool_budget_stop' for e in run.events):
+                reason='Standalone tool limit reached. Review Sources & usage.'
+            result=response({'answer':text,**({'configuration':effective} if effective else {}),
+                             **({'budget_notice':reason} if reason else {}),'analysis_tables':handles,'citations':citations(run,text),'observations':run.published,'thread':thread if isinstance(question,str) else None,'request':run.id,
                              **({'presentation':run.presentation} if run.presentation else {}),
                              'activity':activity(run),'usage':client_usage(usage),'disposition':terminal.get('status'),'stop_reason':terminal.get('reason')})
             return result
@@ -350,6 +391,14 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             from .role_settings import catalog
             label = ' / '.join(sorted({{'deepseek':'DeepSeek','openai':'OpenAI'}[v['provider']]
                                     for v in catalog().values()})) if configured() else ''
+            if selectable() and configured():
+                processors=[]
+                if os.getenv('DEEPSEEK_API_KEY'):processors.append('DeepSeek')
+                if providers.shared():
+                    with suppress(Stop):
+                        if product.openai_key():processors.append('OpenAI')
+                label=' / '.join(processors)
+            content=content.replace(b'{{selectors}}', b'' if selectable() and not gallery else b'hidden')
             content=content.replace(b'{{processor}}',label.encode())
             content=content.replace(b'{{ask_state}}', b'' if configured() else b'disabled').replace(b'{{model_status}}',
                 b'Live model configured ('+label.encode()+b'). Ready for your question.' if configured() else
@@ -386,8 +435,14 @@ def serve(*, archive_only=False, gallery=False):
                     workers=1,access_log=False,proxy_headers=False)
         return
     try:
-        product.credentials(archive_only=archive_only)
         limits = product.Limits.configured()
+        if not archive_only:interactive.configure()
+        if limits.profile=='local' and not archive_only and not role_settings.operator_pinned():
+            # Either provider can be configured independently.
+            product._deepseek_key(product.directory(),optional=True)
+            if not os.getenv('DEEPSEEK_API_KEY') and providers.shared():product.openai_key()
+            elif not os.getenv('DEEPSEEK_API_KEY'):product.credentials()
+        else:product.credentials(archive_only=archive_only)
         product.configure_sources(archive_only=archive_only)
         if limits.profile=='local':
             run=Run() if archive_only else limits.run()

@@ -27,3 +27,6 @@ ballagent = ["ui/*.html", "ui/*.js", "ui/*.css", "ui/assets/*.json", "ui/assets/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Drop successful per-test databases as soon as their test ends.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1

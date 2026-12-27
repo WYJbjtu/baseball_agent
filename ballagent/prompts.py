@@ -221,6 +221,10 @@ class Prompts:
         if self.run.product_meter and role in ('orchestrator','planner','analytics','web_research','judge'):
             ctx=self.run.context
             dependency=self.run.external_prerequisite or (getattr(self.work,'fact_dependency',None) if role in ('analytics','judge') else None)
+            if role in ('analytics','judge') and (quote:=getattr(self.work,'independent_measurement',None)):
+                data={**data,'independent_measurement':quote,
+                      'scope_limit':'Measure only this separate outcome. Never assume a missing prerequisite or treat this result as establishing the dependent question.'}
+                if role=='analytics':dependency=None
             if dependency:data={**data,'external_fact_required_before_analysis':dependency}
             if self.run.analysis_focus and role in ('judge','planner'):
                 data={**data,'suggested_output_refs_not_approval':self.run.analysis_focus}
@@ -310,9 +314,21 @@ class Prompts:
                                         for t in data.get('analysis_tables',())):
                 from .foundation_catalog import PITCH_LABELS
                 data['statcast_classification_not_coverage']=PITCH_LABELS
+        if config and schema.__name__ not in ('Proofread','VisualRepair'):
+            from .continuity import project
+            data=project(self.run,role,data)
         original=data
         def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
         raw=encode(data)
+        if config and len(raw)>config.context_bytes:
+            # Historical discovery is optional. Never evict a requested page,
+            # source lock or actual measurement to fit these secondary views.
+            for keys in (('prior_methods_by_ref',),('history_index','history_access'),
+                         ('prior_choices_not_evidence','prior_support_by_entry','decision_scope')):
+                if data.keys() & set(keys):
+                    data={k:v for k,v in data.items() if k not in keys}
+                    raw=encode(data)
+                    if len(raw)<=config.context_bytes:break
         if config and len(raw)>config.context_bytes and role=='web_research' and 'window' in data:
             from .research import fit_navigation
             data=fit_navigation(data,config.context_bytes);raw=encode(data)
@@ -386,6 +402,9 @@ class Prompts:
                     **({'pair_tokens':pair_tokens} if pair_tokens else {}),
                     selectors=list(dict.fromkeys(selection(s) for s in catalog.get('compatible_selectors',()))),
                     **({'citations':data['basis_lines']} if 'basis_lines' in data else {}))
+        if config:
+            from .continuity import trace_projection
+            trace_projection(r,role,data)
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),
                 **({'judge_passage_refs':[v['ref'] for v in data.get('passages',[]) if isinstance(v,dict) and 'ref' in v]}
                    if role=='judge' and r.inspect_research else {}),

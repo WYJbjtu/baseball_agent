@@ -138,6 +138,7 @@ def _relation(tab, rows, columns, metrics, axis):
             group.update(widest_rank=largest[value], narrowest_rank=smallest[-value])
     item = dict(varying=axis, value_unit=unit, difference_unit=difference_unit,
                 grain=tab['version']['statistical']['grain'],
+                fixed_scope=tab['version']['statistical']['scope'],years=tab['years'],
                 definitions={k: metrics[k]['definition'] for k in columns},
                 ranks='returned groups only, ties share competition rank, nulls excluded',
                 groups=result, chart_metrics=list(columns))
@@ -145,6 +146,8 @@ def _relation(tab, rows, columns, metrics, axis):
         item['credit_role'] = first['credit_role']
     if first.get('quantity', '').startswith('avg:'):
         item['weighting'] = 'one per non-null measured observation'
+    if first.get('quantity')=='fraction of rows':
+        item['weighting'] = 'indicator mean over all rows including null-tested rows'
     if first.get('counts'):
         item['weighting'] = 'ratio of projected counts within each group'
     return item
@@ -221,7 +224,7 @@ def checked(ref, tab, tables=None, budget=9500):
 def _equation(tab, axis, group, item):
     """Compact optional inline arithmetic. Only verified labels and native units."""
     unit = item['value_unit']
-    if unit not in ('mph', 'rpm', '%', 'fraction', 'ft', 'in', 'count', 'degrees'):
+    if unit not in ('mph', 'rpm', '%', 'fraction', 'ft', 'in', 'count', 'degrees', '°'):
         return
     def label(key, value):
         if key in ('batter', 'pitcher', 'player_id'):

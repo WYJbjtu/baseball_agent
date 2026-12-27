@@ -41,9 +41,20 @@
      <textarea id="question" dir="auto" rows="2" maxlength="2400" required placeholder="What would you like to know?"></textarea>
      <div class="actions">
       <button id="open-lookup" type="button" class="subtle"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M3 4h18v16H3zM3 9h18M9 4v16M3 14h18m-6-5v11"/></svg>Exact lookup</button>
+      <div id="preferences" {{selectors}}>
+       <label>Profile<select id="profile" aria-label="Research profile" aria-describedby="profile-description">
+        <option title="Fast answers and everyday baseball questions.">Light</option>
+        <option selected title="Balanced performance for general baseball research.">Standard</option>
+        <option title="Advanced analysis and complex research.">Expert</option>
+       </select></label>
+       <label>Thinking effort<select id="effort" aria-label="Thinking effort">
+        <option>Low</option><option selected>Medium</option><option>High</option>
+       </select></label>
+      </div>
       <span class="shortcut" id="hint">Ctrl + Enter</span>
       <button id="send" {{ask_state}} type="submit">Send question <span aria-hidden="true">↑</span></button>
      </div>
+     <small id="profile-description" aria-live="polite" hidden></small>
     </div>
     <div id="controls"><span id="working">Preparing your answer…</span>
      <button id="cancel" type="button" class="subtle" disabled>Cancel</button>
@@ -71,6 +82,7 @@
 </main>
 <dialog id="inventory"><form method="dialog"><button class="close" aria-label="Close">×</button></form><div class="kicker">Research desk</div><h2>Sources &amp; usage</h2>
  <p id="connection">{{model_status}}</p><small id="resources"></small><p id="capabilities"></p>
+ <button class="subtle" type="button" id="restore" hidden>Restore Standard and Medium</button>
  <button id="connect" type="button">Refresh source status</button>
 </dialog>
 <dialog id="exact"><form method="dialog"><button class="close" aria-label="Close">×</button></form><div class="kicker">Local archive &nbsp; / &nbsp; no model calls</div><h2>Exact lookup</h2><p>Measure a pitch in the regular season. This won’t change conversation memory.</p>

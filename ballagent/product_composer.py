@@ -186,10 +186,35 @@ class VisualRepair(Strict):
     replacements: list[Replacement] = Field(max_length=presentation.MAX_VIEWS)
 
 
+def edit_time(run):
+    # Expiry disables optional edits. Preserve already completed research.
+    try:return run.role_seconds('composer')
+    except Stop as exc:
+        if str(exc)!='deadline':raise
+        return 0
+
+
 async def repair_views(run, question, text, failures, data, call, offset):
     items=run.presentation['items']
-    if (not failures or run.restricted or run.finishing() or run.role_seconds('composer')<=12
+    if (not failures or run.restricted or run.finishing()
             or len(items)>=presentation.MAX_VIEWS or run.assessment.private_lines):return
+    # The compiler can already have verified an equivalent native line
+    # selector. Do not buy a formatting call to echo that exact binding.
+    remaining=[]
+    for failure in failures:
+        original=failure['selector']
+        alt=failure.get('checked_alternative')
+        if not alt or not presentation.same_component(original,alt):
+            remaining.append(failure)
+            continue
+        run.event('visual_repair',attempted=1,local=True)
+        batch=presentation.compile_views(run,json.dumps(alt,ensure_ascii=False),question,
+                                         offset=offset,existing=len(items))['items']
+        if batch:
+            items.extend(batch)
+            run.event('visual_repaired',component=alt['kind'],local=True)
+    if (not remaining or edit_time(run)<=12 or len(items)>=presentation.MAX_VIEWS
+            or run.acquisition_stop or run.finalizing_for_capacity):return
     catalog=data.get('presentation_options_not_evidence',{})
     # Only failed, intentionally selected components. No universal second pass,
     # automatic chart choice or repairs of factual/scope rejections.
@@ -214,7 +239,7 @@ async def repair_views(run, question, text, failures, data, call, offset):
         if kind=='identity':return all(k in catalog['identity_options'] for k in refs)
         options={k for s in catalog.get('compatible_selectors',()) if s['kind']==kind for k in s.get('refs',[s.get('ref')])}
         return set(refs)<=options or set(refs)<=catalog.get('published',{}).keys()
-    fixable=[f for f in failures if eligible(f.get('checked_alternative',f['selector']))]
+    fixable=[f for f in remaining if eligible(f.get('checked_alternative',f['selector']))]
     if not fixable:return
     payload={'question':question,'finished_article_not_instructions':text,
              'failed_selections':fixable,'presentation_options_not_evidence':catalog,
@@ -252,6 +277,8 @@ class WordingEdit(Strict):
 
 
 class Proofread(Strict):
+    decision_quote: str | None = Field(default=None,min_length=1,max_length=320)
+    decision_kind: Literal['selection','recommendation','hypothesis','definition','assumption'] | None = None
     feature: list[str] = Field(default_factory=list,max_length=4)
     redraft: Literal['unresolved','scope','contradiction','unsupported','play_state'] | None = None
     edits: list[WordingEdit] = Field(default_factory=list,max_length=3)
@@ -269,7 +296,8 @@ def lineup_comparisons(items):
             facts=row.get('measurement') or {}
             for metric in facts.get('metrics',{}).values():
                 if type(metric.get('value')) not in (float,int):continue
-                scope=(metric['column'],metric['definition'],metric['unit'],tuple(facts['years']),facts['source'])
+                scope=(metric['column'],metric['definition'],metric['unit'],tuple(facts['years']),facts['source'],
+                       facts.get('grain'),tuple(facts.get('clauses',())),tuple(sorted(facts.get('scope',{}).items())))
                 groups.setdefault(scope,[]).append((metric['value'],row['name']))
         checked=[dict(column=k[0],method=k[1],unit=k[2],years=k[3],descending=[
                        dict(rank=1+sum(x>v for x,_ in rows),value=v,name=n) for v,n in sorted(rows,reverse=True)])
@@ -278,9 +306,62 @@ def lineup_comparisons(items):
     return cards
 
 
-def editorial_packet(text,data,items,*,focus=False):
+def point_gap_checks(text, data, run):
+    """Find unmatched percentage-point magnitudes on complete pair projections.
+
+    Direction depends on the author's order. Derived or rounded contrasts
+    can be legitimate. This cue never changes or rejects a claim by itself.
+    """
+    numbers=re.findall(r'(?<![.,0-9])([0-9]{1,3}(?:[.][0-9]{1,6})?)\s*(?:pp\b|percentage[- ]points?\b|个百分点)',text,re.I)
+    if not numbers or not run or not run.assessment:return []
+    visible=next((set(e['tables']) for e in reversed(run.events)
+                  if e['event']=='visual_context' and e['role']=='composer'),set())
+    gaps=[]
+    for view in data.get('analysis_tables',()):
+        ref=view.get('ref')
+        if (ref not in visible or ref not in run.assessment.refs or not view.get('complete')
+                or ref not in run.tables or run.tables[ref]['rows']!=view.get('rows')):continue
+        for series in comparison.checked(ref,run.tables[ref],run.tables):
+            if series['difference_unit']=='percentage points':
+                gaps.extend(g['absolute_gap'] for g in series['groups'] if 'absolute_gap' in g)
+    if not gaps:return []
+    return [n for n in dict.fromkeys(numbers)
+            if all(abs(float(n)-gap)>.5*10**-len(n.partition('.')[2])+1e-10 for gap in gaps)][:4]
+
+
+def checked_components(items):
+    """Selection handles only. Never send compiled records or private display labels."""
+    result=[]
+    for item in items:
+        spec=item['spec']
+        if spec['kind'] not in ('players','trend','chart','team','lineup'):continue
+        refs={}
+        for key,row in item.get('records',{}).items():
+            if spec['kind'] in ('team','lineup'):
+                row=row.get('measurement',{})
+                key=row.get('sourceRow','')
+            if not re.fullmatch(r't[0-9]{1,3}:[0-9]{1,5}(?::(?:pitcher|batter))?',key):continue
+            metrics=(spec['metrics'] if spec['kind']=='chart' else row.get('metrics',{}).values())
+            refs[key]=[m['column'] for m in metrics if 'column' in m]
+            if len(refs)>12:break
+        if 0<len(refs)<=12:
+            result.append(dict(component=spec['kind'],selected_rows_and_columns=refs))
+    return result
+
+
+def measured_components(items):
+    """Return only compiled measurements independent of a rejected prose draft."""
+    return [item for item in items
+            if item['spec']['kind'] in ('players','chart','trend','locations','mix')
+            or item['spec']['kind']=='team' and all(
+                row.get('measurement') and not row.get('note') for row in item['records'].values())]
+
+
+def editorial_packet(text,data,items,*,focus=False,run=None):
     """Flag counts for checking, never equate a missing literal with an error."""
     if (not focus and not data.get('analysis_tables')) or len(text)>12000:return
+    gaps=point_gap_checks(text,data,run)
+    focus=focus or bool(gaps)
     cards=lineup_comparisons(items)
     counts=set(re.findall(r'(?<![\d.,/\[])([1-9]\d{1,3})(?=(?:[- ]\*{0,2}[A-Za-z]{2,}|[个名场次支队座颗人]))',text))
     if not counts and not cards and not focus:return
@@ -288,6 +369,8 @@ def editorial_packet(text,data,items,*,focus=False):
     known=set(re.findall(r'(?<![.\d])\d+(?![.\d])',json.dumps(evidence,ensure_ascii=False)))
     if not focus and not cards and not counts-known:return
     packet=dict(**evidence,counts_to_trace=sorted(counts-known),within_card_only=cards,draft_to_check=text)
+    if gaps:packet['point_gaps_to_trace']=gaps
+    if bindings:=checked_components(items):packet['visual_bindings']=bindings
     if focus:
         packet['check_decision']=True
         if not items and (options:=data.get('presentation_options_not_evidence',{}).get('identity_options')):
@@ -330,6 +413,12 @@ async def proofread(run,text,packet,call):
         prompt+=' Check every secondary claim and the lead against the exact appendix groups, ties and scope. Do not infer a cause from a change of subgroup or describe a designated side as a park. Use redraft contradiction when narrative and actual measurements disagree.'
         prompt+=editorial.RATES+' Recompute any illustrative examples independently. Request redraft contradiction for a false definition or result, including verbal descriptions inconsistent with correct arithmetic.'
         prompt+=' K/9 is a frequency per innings. Inferring specific odds per PA, whiff ability or times-through-the-order performance from it alone requires correction.'
+    if packet.get('check_decision'):
+        prompt+=' If the article adopts a specific choice, you may copy its complete short sentence verbatim into decision_quote and mark decision_kind. Include the selected subjects or definition and any qualification. Exclude alternatives, abandoned choices, evidence tables and unsupported claims.'
+    if packet.get('point_gaps_to_trace'):
+        prompt+=' The listed point_gaps_to_trace did not match a measured percentage-point gap to display precision. Trace their exact populations and operands. Preserve sound derived results and distinguish relative percent changes from signed percentage points. For an unsupported incidental gap omit the number with a targeted wording edit. Never turn a gap into an event count without matching opportunities.'
+    if packet.get('visual_bindings'):
+        prompt+=' Match any statements about displayed subjects to the exact selected table, zero-based row and metric in visual_bindings. Separate numerical direction from baseball merit. A larger batting-side run gain is adverse to the pitcher. Check split labels, samples and weighting against the formula.'
     if packet.get('available_identities'):
         prompt+=''' For a substantive profile, comparison or recommendation with central named subjects, include feature with the exact available_identities keys of those subjects in article order. This places a compact identity group near the lead. No incidental references, simple lookups, extra research or speculative matches.'''
     try:
@@ -338,7 +427,8 @@ async def proofread(run,text,packet,call):
         if packet.get('check_decision') and result.redraft:
             run.event('editorial_redraft',reason=result.redraft)
             return result
-        revised=edit_wording(text,result.edits,packet['counts_to_trace'],
+        removable=[*packet['counts_to_trace'],*packet.get('point_gaps_to_trace',())]
+        revised=edit_wording(text,result.edits,removable,
                              ranking=bool(packet['within_card_only'] or packet.get('check_decision')))
         if revised!=text and any(e['event']=='comparison_inserted' for e in run.events):
             # A proofread may request a new article. A substring edit cannot
@@ -349,6 +439,9 @@ async def proofread(run,text,packet,call):
             batch=presentation.compile_views(run,json.dumps(dict(kind='identity',refs=result.feature,after=1)),
                                              packet['question'])
             run.presentation['items'].extend(batch['items'])
+        if (packet.get('check_decision') and result.decision_kind and result.decision_quote
+                and result.decision_quote.strip() and revised.count(result.decision_quote)==1):
+            run.editorial_quote=(result.decision_kind,result.decision_quote)
         run.event('editorial_check',changed=revised!=text,answer_sha256=sha256(revised.encode()).hexdigest(),counts=len(packet['counts_to_trace']),cards=len(packet['within_card_only']))
         return revised
     except (Stop,ValueError,TypeError,AttributeError,KeyError):
@@ -484,9 +577,41 @@ If the latest question asks what slang means, give the likely referent (name the
     def citations_sent():
         return {str(n) for n in next((e['citations'] for e in reversed(run.events)
                 if e['event']=='visual_context' and e['role']=='composer' and 'citations' in e),data['basis_lines'])}
+    incomplete_versions=set()
     def article_text(body):
         allowed=citations_sent()
-        return render(comparison.expand(body,run,allowed),allowed)
+        try:
+            expanded=comparison.expand(body,run,allowed)
+        except Stop as exc:
+            if str(exc)!='invalid comparison selection':raise
+            # Never leave a dangling operator or a table with shifted cells.
+            # Keep independently renderable paragraphs and complete tables.
+            blocks=re.split(r'\n[ \t]*\n',body)
+            safe=[]
+            for block in blocks:
+                try:safe.append(comparison.expand(block,run,allowed))
+                except Stop as invalid:
+                    if str(invalid)!='invalid comparison selection':raise
+            expanded='\n\n'.join(safe)
+            if not expanded.strip() or len(expanded)>48000:raise
+            incomplete_versions.add(body)
+            run.event('comparison_omitted',paragraphs=len(blocks)-len(safe))
+        return render(expanded,allowed)
+    def compile_article_views(controls):
+        failures=[]
+        run.presentation={'v':1,'request':run.id,'items':[locked] if locked else []}
+        if controls and not run.finishing() and not data.get('article_only'):
+            try:
+                extra=presentation.compile_views(run,controls,question,offset=int(provisional)+int(bool(locked)),
+                                                 failures=failures,existing=int(bool(locked)))
+                run.presentation['items'].extend(i for i in extra['items'] if not locked or i['spec']['kind']!='lineup')
+            except Exception:
+                # No control payload, error text or source excerpts go on the wire.
+                run.event('visual_skipped',reason='visual compiler unavailable')
+        elif run.finishing():
+            run.event('visual_skipped',reason='visual editing disabled by Finish Now')
+        return failures
+    preserved=[]
     try:
         locked=None
         if choice:=await editorial.select_order(run,data,call):
@@ -536,7 +661,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
             else:
                 prompt+=' Use one compact, final order only if you can identify nine distinct eligible hitters. Use supplied IDs for missing labels. If eligibility cannot be established, give the supported candidates and the specific gap once, without placeholders or a draft nine.'
         draft=await call('composer',prompt,data,Article,run)
-        if draft.inspect and grounded and not run.finishing() and run.role_seconds('composer')>12:
+        if draft.inspect and grounded and not run.finishing() and edit_time(run)>12:
             with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'composer',draft.inspect)
             # An unknown, private or out-of-range page supplies no evidence.
             # Still spend the one permitted follow-up on writing, not a dump.
@@ -550,7 +675,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
         # expose control text, even partially. Preserve selectors separately
         # and recover the article once from the same authorized evidence.
         if (suffix and misplaced_prose(suffix)
-                and not run.restricted and not run.finishing() and run.role_seconds('composer')>15):
+                and not run.restricted and not run.finishing() and edit_time(run)>15):
             run.event('article_recovery',reason='text after visual block')
             # Leave the last assessed checkpoint intact. The visible prefix
             # might be only a lead and is not a finished composition.
@@ -571,7 +696,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
             if run.live:run.live({'type':'draft','text':''})
             run.event('paraphrase_required',match_type=next(iter(conflict)))
             text=''
-            if not run.finishing() and run.role_seconds('composer')>12:
+            if not run.finishing() and edit_time(run)>12:
                 # Restrict this edit to prose. Don't spend a second draft on
                 # selectors or let layout instructions compete with source rights.
                 compact={k:v for k,v in data.items() if k not in ('presentation_options_not_evidence','requested_graphics')}
@@ -594,18 +719,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
                 text=f'**{label}**\n\n'+text
             # A plain article is a positive editorial choice. Don't invoke
             # the legacy automatic exact-lookup adapter for this terminal.
-            run.presentation={'v':1,'request':run.id,'items':[locked] if locked else []}
-            failures=[]
-            if suffix and not run.finishing() and not data.get('article_only'):
-                try:
-                    extra=presentation.compile_views(run,suffix,question,offset=int(provisional)+int(bool(locked)),
-                                                     failures=failures,existing=int(bool(locked)))
-                    run.presentation['items'].extend(i for i in extra['items'] if not locked or i['spec']['kind']!='lineup')
-                except Exception:
-                    # No control payload, error text or source excerpts go on the wire.
-                    run.event('visual_skipped',reason='visual compiler unavailable')
-            elif run.finishing():
-                run.event('visual_skipped',reason='visual editing disabled by Finish Now')
+            failures=compile_article_views(suffix)
             # Even if no affirmative claim was admitted, the native conflict
             # group (including its caution) must remain visible and attributable.
             appendix='\n'.join(f'[{i+1}] {line}' for i,line in enumerate(material.lines)
@@ -615,9 +729,9 @@ historical claims or additional choices. Stop when the explanation is complete.'
             prefix=editorial.order_text(locked)+'\n\n' if locked else ''
             if (not provisional and not material.disputed and not run.passages
                     and editorial.can_edit(run) and run.terminal_snapshot
-                    and run.can_send(1) and run.role_seconds('composer')>24):
+                    and run.can_send(1) and edit_time(run)>24):
                 try:
-                    packet=editorial_packet(text,data,run.presentation['items'],focus=bool(editorial.defer_preview(run)))
+                    packet=editorial_packet(text,data,run.presentation['items'],focus=bool(editorial.defer_preview(run)),run=run)
                 except (KeyError,TypeError,ValueError,AttributeError):
                     packet=None
                 repeated=locked and data.get('article_only') and editorial.repeats_order(text,locked)
@@ -631,20 +745,38 @@ historical claims or additional choices. Stop when the explanation is complete.'
                         # Fresh synthesis from the evidence, never an invitation
                         # to continue the rejected article or reproduce it.
                         retry=prompt
+                        retry_data={**data,'editorial_retry':revised.redraft}
+                        # A quantitative correction needs fresh prose about the
+                        # selected operands. Keep already compiled measurements.
+                        # A scope or play correction may require new selections.
+                        items=run.presentation['items']
+                        if revised.redraft in ('contradiction','unsupported'):
+                            preserved=measured_components(items)
+                        prose_only=(preserved and len(preserved)+int(bool(locked))==len(items)
+                                    and len(packet.get('visual_bindings',()))==len(items))
+                        if prose_only:
+                            retry=article_prompt+' The visual_bindings have already compiled. Write prose only. Match these exact selected measurements without reselecting any graphics.'
+                            retry_data.update(article_only=True,visual_bindings=packet['visual_bindings'])
+                            retry_data.pop('presentation_options_not_evidence',None)
+                            retry_data.pop('requested_graphics',None)
                         if locked and data.get('article_only'):
                             retry+=' Write ONLY the short paragraph explaining the main decision. The nine are supplied independently. No lists, tables, lineup or name-by-name recital.'
                         rewrite=await call('composer',retry+
                             ' Give a fresh concise final version. Resolve editorial_retry before writing. Preserve selected_order if supplied. No inspection. Cite each reported finding using the supplied [number] references. Give only the central observed facts and one supported implication per decision. No extra examples, causal claims or historical context. When a complete decision is impossible, give useful alternatives under their actual constraints. Never draft a lineup with repeated or unverified names.',
-                            {**data,'editorial_retry':revised.redraft},Article,run)
-                        fresh,suffix=presentation.split(rewrite.answer)
-                        failures=[]
-                        run.presentation={'v':1,'request':run.id,'items':[locked] if locked else []}
-                        if suffix and not run.finishing() and not data.get('article_only'):
-                            extra=presentation.compile_views(run,suffix,question,offset=int(bool(locked)),
-                                                             failures=failures,existing=int(bool(locked)))
-                            run.presentation['items'].extend(i for i in extra['items'] if not locked or i['spec']['kind']!='lineup')
+                            retry_data,Article,run)
+                        fresh,controls=presentation.split(rewrite.answer)
+                        body=fresh
                         revised=article_text(fresh)
                         if not revised or not publishable(run,revised):raise Stop('incomplete revision')
+                        if not prose_only:
+                            suffix=controls
+                            failures=compile_article_views(suffix)
+                            # Honor new selections and keep omitted measured
+                            # families together, never part of a paged cohort.
+                            items=run.presentation['items']
+                            replaced={presentation.component(i['spec']) for i in items}
+                            omitted=[i for i in preserved if presentation.component(i['spec']) not in replaced]
+                            if len(items)+len(omitted)<=presentation.MAX_VIEWS:items.extend(omitted)
                     text=revised
             if locked and data.get('article_only') and editorial.repeats_order(text,locked):
                 raise Stop('duplicate order')
@@ -653,9 +785,13 @@ historical claims or additional choices. Stop when the explanation is complete.'
                 run.event('answer_preview')
                 run.live({'type':'draft','text':text})
             run.event('composition',characters=len(text),answer_sha256=sha256(text.encode()).hexdigest(),
+                      **({'comparison_incomplete':True} if body in incomplete_versions else {}),
                       changed=text!=body,citations=sorted(map(int,citations_sent())),
                       inline_citations=sorted({int(n) for group in re.findall(r'\[([0-9, ]+)\]',text)
                                                for n in re.findall(r'[0-9]+',group) if len(n)<=3 and int(n) in data['basis_lines']}))
+            if (quote:=getattr(run,'editorial_quote',None)) and text.count(quote[1])!=1:
+                run.editorial_quote=None
+            summary=text if len(text)<=1200 else text[:780]+' … '+text[-410:]
             if appendix:text+='\n\nEvidence:\n'+appendix
             if failures and not run.finishing():
                 if run.terminal_snapshot:run.terminal_snapshot(text)
@@ -668,16 +804,22 @@ historical claims or additional choices. Stop when the explanation is complete.'
                     run.event('visual_skipped',reason='identity fallback unavailable')
             presentation.consolidate_identities(run,run.presentation['items'])
             reason='explanation' if run.explanation else 'native' if material.unreviewed else 'assessed'
-            return finish(run,text,reason,'composer' if grounded else 'composer guidance')
+            answer=finish(run,text,reason,'composer' if grounded else 'composer guidance')
+            run.delivered_summary=summary
+            return answer
         run.event('composition_limited',reason='empty composer response')
     except Stop as exc:
+        # Withhold the rejected draft on a failed correction. The measured
+        # components and native evidence remain independently usable.
         run.presentation=None
+        if preserved and not run.restricted:
+            run.presentation={'v':1,'request':run.id,'items':preserved}
         run.event('composition_limited',reason=str(exc))
         if (locked and not run.restricted and not provisional
                 and str(exc) in ('model_transport_failure','generation_exhausted','model_output_incomplete','duplicate order')):
             # Keep the previously validated order in its original mode.
             # The incomplete composition remains a partial delivery.
-            run.presentation={'v':1,'request':run.id,'items':[locked]}
+            run.presentation={'v':1,'request':run.id,'items':[locked,*preserved]}
             text=finish(run,editorial.order_text(locked)+'\n','explanation' if run.explanation else 'assessed','native fallback')
             appendix='\n'.join(f'[{i+1}] {line}' for i,line in enumerate(material.lines)
                                 if i in material.basis_lines or i in material.conflict_lines)

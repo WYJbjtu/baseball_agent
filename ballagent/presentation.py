@@ -715,8 +715,11 @@ def measure(m, values, version):
         require(not unit or unit==('fraction' if pair['multiplier']==1 else '%'), 'count ratio scale mismatch')
         num,den=pair['numerator'],pair['denominator']
         if values[num] is not None and values[den] is not None:
-            extra_fields['counts']={'numerator':integer(values[num]),'denominator':integer(values[den]),
-                                    'columns':[num,den]}
+            from .statistical import _value
+            bound=_value(dict(column=m.column,counts=pair),values)
+            extra_fields['counts']={k:v for k,v in bound['counts'].items() if k!='multiplier'}
+        else:
+            require(value is None,'missing ratio operands')
     if value is not None and m.unit in ('%', 'fraction'):
         require(0 <= value <= (1 if m.unit == 'fraction' else 100))
     if m.unit == 'fraction' and value is not None:
@@ -862,11 +865,13 @@ def cards(view, run):
                     rank = view.rank or (ranks[0] if len(ranks) == 1 else None)
                     if rank:
                         require(rank in ranks, 'unverified rank column')
-                        record['rank'] = integer(values[rank], 1)
+
                     # A verified rank belongs on the badge, not in the measured
                     # stat list. Never promote a count, literal or row position.
                     fields = [m for m in metrics if not (view.kind == 'players' and m.column == rank and not m.unit and not m.n)]
                     require(fields, 'missing measured metric')
+                    if rank and statistical.rank_matches(version,rank,[m.column for m in fields]):
+                        record['rank'] = integer(values[rank], 1)
                     record['metrics'] = {f'm{j}': measure(m, values, version) for j, m in enumerate(fields)}
                     suffix = ':' + role if t['version'].get('role_bindings') else ''
                     records[f'{key}:{i}{suffix}'] = record

@@ -23,6 +23,40 @@ def clock(monkeypatch):
     return seconds
 
 
+@pytest.mark.parametrize('reason', ['budget','finish'])
+def test_predispatch_stop_never_marks_an_unrelated_tool_lease(tools,monkeypatch,clock,reason):
+    from threading import Event
+    from ballagent import interactive
+
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic')
+    path = product.directory()/'interactive.json'
+    def allow(cents):
+        path.write_text(json.dumps(dict(research=True,deepseek_cents=cents,openai_cents=200)))
+        path.chmod(0o600)
+    allow(0 if reason=='budget' else 10)
+    interactive.prepare(tools,'Expert')
+    calls=[]
+    def server(req):
+        calls.append(req.url.path)
+        return reply({'results':[]})
+    wire(monkeypatch,server)
+    with monkeypatch.context() as m:
+        if reason=='finish':
+            tools.finish_signal=Event()
+            m.setattr(product,'guard_storage',tools.finish_signal.set)  # interruption inside the transaction
+        with pytest.raises(deepseek_web.ToolFailure if reason=='budget' else model.FinalizationReserve):
+            asyncio.run(deepseek_web.search('first',tools,()))
+    assert not calls and not access.receipt(DS).get('held')
+    assert not product.status(tools.limits,tools.id)['research_tools']
+    assert any(e['event']=='tool_budget_stop' for e in tools.events)==(reason=='budget')
+    allow(10)
+    sibling = tools.limits.run()
+    interactive.prepare(sibling,'Light')
+    assert not asyncio.run(deepseek_web.search('independent',sibling,()))
+    assert calls==['/v1/tools/search']
+
+
 def test_killed_standalone_attempt_expires_without_replay_or_refund(tools, monkeypatch, clock):
     calls = []
     def serve(req):

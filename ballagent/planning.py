@@ -169,6 +169,35 @@ def inventory(run):
     return out
 
 
+def separable_measurements(run):
+    """Candidate local questions, never permission to assume an unavailable fact."""
+    from .state import key
+    ctx=run.context
+    if (ctx.publisher_only or ctx.local_source in ('knowledge','conflict') or ctx.required_collection
+            or ctx.verify_prior or run.required_publishers):
+        return {}
+    lock=key(run.external_prerequisite or '')
+    return {f'o{i}':req.quote for i,req in enumerate(run.task.requirements)
+            if req.origin in ('semantic','coordinator','prior request') and req.kinds=={'r'}
+            and req.status in ('open','partial') and not run.task.reading_for(req.quote)
+            and not run.task.temporal_for(req.quote).intersection(('current_state','unresolved','latest_entity_season'))
+            and (not lock or lock not in key(req.quote) and key(req.quote) not in lock)}
+
+
+def separate_assignment(plan,proposal,work):
+    """Keep the source requirement on the ledger while scoping one independent analysis."""
+    target=getattr(proposal,'independent_outcome',None)
+    if not target:return plan
+    run=work.run
+    quote=separable_measurements(run).get(target)
+    if not quote or plan.research_first or plan.after_pick or plan.pick or plan.rank or plan.lookups:
+        run.event('assignment_normalized',reason='independent measurement not anchored')
+        return plan
+    work.independent_measurement=quote
+    run.event('independent_assignment',outcome=target)
+    return plan.model_copy(update={'analysis':quote,'research_first':False,'no_alternative':False})
+
+
 def brief(work,initial,remaining,direction,web_gap,analysis_gap):
     run=work.run;ctx=run.context
     catalog,fields=capabilities(run,work)
@@ -189,6 +218,13 @@ def brief(work,initial,remaining,direction,web_gap,analysis_gap):
     for key in ('preferences','format_errors'):
         if initial.get(key):data[key]=initial[key]
     if run.external_prerequisite:data['external_fact_required_before_analysis']=run.external_prerequisite
+    if run.external_prerequisite or web_gap or any(r.temporal & {'current_state'} or r.kinds & {'d','p'} for r in run.task.requirements):
+        if options:=separable_measurements(run):
+            data['potential_independent_measurements']=options
+            data['independent_outcome_policy']=(
+                'Check which, if any, of these user outcomes is answerable WITHOUT the pending external fact. '
+                'Use independent_outcome with its oN id and research_first false to commission just that measurement now. '
+                'A paired external assignment remains separate. Do not guess dependent identities, dates or eligibility.')
     if run.established_subject:data['established_subject']=run.established_subject
     if direction:data['coordination']=direction
     if waiting:=work.pending():data['waiting']=waiting

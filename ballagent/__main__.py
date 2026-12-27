@@ -20,6 +20,8 @@ def main():
     subs.add_parser('ask').add_argument('question')
     mode=subs.add_parser('serve',help='same-origin loopback API and browser interface').add_mutually_exclusive_group()
     mode.add_argument('--archive-only',action='store_true',help='disable live questions intentionally')
+    mode.add_argument('--setup',action='store_true',help='set private interactive limits and shared research permission, then exit')
+    mode.add_argument('--usage',action='store_true',help='show local interactive spending and holds, then exit')
     mode.add_argument('--gallery',action='store_true',help='serve only the offline visual fixtures, without any API or credentials')
     subs.add_parser('chat',help='isolated follow-ups in this process; /reset forgets the last turn')
     lookup = subs.add_parser('lookup', help='fully specified local query, no LLM')
@@ -36,16 +38,35 @@ def main():
     a = cli.parse_args()
     if a.command == 'knowledge':return knowledge_cli.execute(a)
     if a.command == 'serve':
+        if a.setup or a.usage:
+            from . import interactive
+            try:
+                if a.setup:
+                    interactive.setup()
+                else:
+                    interactive.configure()
+                    interactive.print_usage()
+            except (Stop,OSError,EOFError,ValueError) as exc:
+                cli.error(str(exc) if isinstance(exc,Stop) else 'Check private file access and enter valid limits.')
+            return
         from .api import serve
         serve(archive_only=a.archive_only,gallery=a.gallery); return
     if a.command in ('ask','chat'):
         try:
+            from . import interactive
+            interactive.configure()
             product.credentials()
             limits = product.Limits.configured()
             product.status(limits)
             product.configure_sources()
         except (OSError,ValueError,Stop) as exc:
             cli.error(str(exc) if isinstance(exc, Stop) else 'cannot read private product configuration')
+    def new_turn():
+        run = limits.run()
+        if limits.profile == 'local':
+            try:interactive.prepare(run)
+            except Stop as exc:cli.error(str(exc))
+        return run
     if a.command == 'chat':
         turns = ConversationStore()
         for line in sys.stdin:
@@ -54,12 +75,12 @@ def main():
                 turns.forget('cli'); print('Previous turn cleared.',flush=True); continue
             if question in ('/quit','/exit'):
                 break
-            run=limits.run(); print(deliver(question,run,previous=turns.get('cli')),flush=True); turns.commit('cli',question,run)
+            run=new_turn(); print(deliver(question,run,previous=turns.get('cli')),flush=True); turns.commit('cli',question,run)
             if a.trace:
                 for event in run.events:
                     print(json.dumps(event),file=sys.stderr)
         return
-    run = limits.run() if a.command=='ask' else Run()
+    run = new_turn() if a.command=='ask' else Run()
     try:
         if a.command == 'ask':
             text = deliver(a.question, run)

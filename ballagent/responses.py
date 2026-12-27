@@ -63,7 +63,7 @@ def restore(value, contract):
     return visit(value,root)
 
 
-def request(config, instructions, content, fmt, stream):
+def request(config, instructions, content, fmt, stream, *, parameters=None):
     if isinstance(content,list):
         content = [{'type':'input_text','text':content[0]['text']}] + [
             {'type':'input_image','image_url':b['image_url']['url'],'detail':'auto'}
@@ -76,7 +76,7 @@ def request(config, instructions, content, fmt, stream):
     return json.dumps(dict(model=config.model, store=False, stream=stream,
         service_tier='default', prompt_cache_options={'mode':'explicit'},
         instructions=instructions, input=messages,
-        text={'format':fmt}, max_output_tokens=config.output, **config.parameters()),
+        text={'format':fmt}, max_output_tokens=config.output, **(parameters or config.parameters())),
         ensure_ascii=False,separators=(',',':')).encode()
 
 
@@ -168,11 +168,12 @@ async def failure(response):
         raw.extend(block)
     try:
         error = json.loads(raw)['error']
-        code = error.get('code')
+        code = error.get('code') or error.get('type')
+        if code in ('invalid_api_key','insufficient_quota','rate_limit_exceeded','unsupported_country_region_territory'):
+            return 'api_'+code
         if 'json' in str(error.get('message','')).lower() and 'input' in str(error.get('message','')).lower():
             return 'api_json_input_error'
-        if code in ('invalid_api_key','insufficient_quota','rate_limit_exceeded','model_not_found',
-                    'unsupported_country_region_territory','invalid_json_schema','unsupported_parameter',
+        if code in ('model_not_found','invalid_json_schema','unsupported_parameter',
                     'unsupported_value','invalid_request_error','context_length_exceeded'):
             return 'api_'+code
     except (ValueError, KeyError, TypeError, AttributeError):

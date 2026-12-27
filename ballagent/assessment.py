@@ -52,6 +52,14 @@ def defective_refs(run, notes=(), *, disputed=()):
     return bad
 
 
+def measurement_identity(table, fallback=None):
+    """Equal values can come from different populations or different operands.
+
+    Only a progress key. Exact tool replay and publication use their own checks.
+    """
+    return table.get('digest',fallback),table.get('code'),tuple(table.get('inputs',()))
+
+
 def contributions(run, review):
     """What was admitted for *which* outcome and in what capacity, not activity."""
     qualified={(n['outcome'],n.get('ref')) for n in review.get('notes',()) if n['status']=='incomplete'}
@@ -61,7 +69,7 @@ def contributions(run, review):
             # populations. This is a progress hint, never a substitute ref.
             if ref in run.tables:
                 t=run.tables[ref]
-                identity=(t.get('digest',ref),t.get('code'),tuple(t.get('inputs',())))
+                identity=measurement_identity(t,ref)
             elif ref.startswith('p'):
                 p=run.passages[int(ref[1:])]
                 identity=(p.url,p.fetched_from,p.paragraph,p.text)

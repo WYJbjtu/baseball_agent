@@ -59,15 +59,15 @@ def receipt(host, operation='search'):
 
 
 @asynccontextmanager
-async def allocation(host,run,*,operation=None):
+async def allocation(host,run,*,operation=None,reserve=None):
     if host in (HELD_ORIGIN,EXA_HELD):raise Stop('source under external access hold')
     if operation is not None and (host!=tool_policy.HOST or operation not in tool_policy.OPERATIONS or not run.product_meter):
         raise Stop('invalid tool allocation')
-    async with _locked(host,run,operation=operation) as observe:yield observe
+    async with _locked(host,run,operation=operation,reserve=reserve) as observe:yield observe
 
 
 @asynccontextmanager
-async def _locked(host,run,*,one_shot=False,registrar=False,operation=None,reservation_only=False):
+async def _locked(host,run,*,one_shot=False,registrar=False,operation=None,reservation_only=False,reserve=None):
     # One exception, for the fixed recovery launcher only. Routine callers
     # still go through allocation() and cannot enable Crossref by configuration.
     if one_shot and registrar or (host==HELD_ORIGIN)!=(one_shot or registrar):raise Stop('invalid or held source allocation')
@@ -119,7 +119,11 @@ async def _locked(host,run,*,one_shot=False,registrar=False,operation=None,reser
             tools=state.setdefault('tools',{})
             tools[operation]=info
             save({**receipt,'tools':tools,'next':time()+delay,'interval':delay})
-        if operation:checkpoint(tool_policy.disposition(operation,None,{},time()))
+        if operation:
+            # Check funding under the source lock, after rate and permission
+            # checks. A denied reservation must not create a shared wire lease.
+            if reserve is not None:reserve()
+            checkpoint(tool_policy.disposition(operation,None,{},time()))
         elif reservation_only:
             # No request to this origin: reserve spacing for a provider read.
             # Keep its last actual (robots) receipt even if this worker dies.

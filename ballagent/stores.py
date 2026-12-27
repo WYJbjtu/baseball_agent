@@ -28,6 +28,8 @@ class WorkingContext:
     research_feedback: list[dict] = field(default_factory=list)
     navigation_targets: list[dict] = field(default_factory=list,repr=False)
     prior: dict | None = None
+    history: list[dict] = field(default_factory=list,repr=False)  # local archive, never serialized into role data
+    editorial_decision: dict | None = field(default=None,repr=False)
     prior_lineup: dict | None = field(default=None,repr=False)  # private IDs only, never facts or labels
     focus_question: str | None = None  # user scope only; not evidence or prior prose
     focus_goal: str | None = None  # a later user refinement, not a generated summary
@@ -229,21 +231,25 @@ class MemoryService:
 
 class ConversationStore:
     """Two independent logical stores under one expiry/ownership index. No disk or client history."""
-    def __init__(self,clock=monotonic):
-        self.clock=clock;self.expiry={};self.context={};self.memory={};self.preferences={};self.pages={}
+    def __init__(self,clock=monotonic,*,busy=()):
+        # The API owns this live set. Every access can trigger expiration,
+        # including a page request in a different conversation.
+        self.busy=busy
+        self.clock=clock;self.expiry={};self.context={};self.memory={};self.preferences={};self.pages={};self.archives={}
 
     def forget(self,k):
-        for store in (self.expiry,self.context,self.memory,self.preferences,self.pages):store.pop(k,None)
+        for store in (self.expiry,self.context,self.memory,self.preferences,self.pages,self.archives):store.pop(k,None)
 
     def expire(self,busy=()):
         for k,until in list(self.expiry.items()):
-            if k not in busy and until<=self.clock():self.forget(k)
+            if k not in busy and k not in self.busy and until<=self.clock():self.forget(k)
 
     def get(self,k):
         self.expire()
         if k not in self.expiry:return None
         return {**MemoryService.retrieve(self.memory.get(k)), 'conversation_context':self.context[k],
-                'preferences':self.preferences.get(k,[])}
+                'preferences':self.preferences.get(k,[]),
+                **({'research_archive':self.archives[k]} if self.archives.get(k) else {})}
 
     def artifact(self,k,request,ref):
         self.expire()
@@ -309,7 +315,11 @@ class ConversationStore:
                                              'publisher_scope':run.context.publisher_scope,
                                              **({'verify_online':True} if focus and focus.get('verify_prior') else {})}
         if run.product_meter:
+            from . import continuity
+            continuity.capture(run)
+            self.archives[k]=continuity.archive(self.archives.get(k,[]),run,q,prior if continuing else {})
             ctx=self.context[k]
+            ctx['subject_request']=prior.get('subject_request',run.id) if continuing else run.id
             if (term.get('status')=='explained' or
                     run.explanation and term.get('reason')=='presentation_incomplete'):
                 from .lineups import proposal_context
@@ -317,7 +327,12 @@ class ConversationStore:
                 # erase a resolved nine. Keep the missing receipt below.
                 if proposal:=proposal_context(run):
                     ctx['editorial_order']=proposal
-            elif continuing and pending and prior.get('editorial_order'):
+            # A tactical explanation between the proposal and a later edit
+            # need not render the nine again. Do not revive an old order
+            # across a replacement request or an ambiguous new set of cards.
+            if (continuing and prior.get('editorial_order') and 'editorial_order' not in ctx
+                    and (pending or not any(v['kind']=='lineup' for v in run.task.visuals)
+                         and not any(i['spec']['kind']=='lineup' for i in (run.presentation or {}).get('items',())))):
                 ctx['editorial_order']=prior['editorial_order']
             if run.task.visuals:
                 missing=outstanding(run)
@@ -347,4 +362,6 @@ class ConversationStore:
         # Only an explicit user-directed preference is retained as such, never a model inference.
         match=re.match(r'(?i)^(?:my preference is|for future turns[:,])\s*(.{1,240}?)(?:[.!?](?:\s|$)|$)',q)
         if match:self.preferences[k]=[match[0]]
-        if len(self.expiry)>48:self.forget(min(self.expiry,key=self.expiry.get))
+        if len(self.expiry)>48:
+            idle=[key for key in self.expiry if key not in self.busy]
+            if idle:self.forget(min(idle,key=self.expiry.get))

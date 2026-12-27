@@ -18,6 +18,9 @@ _last_pg = None  # server/CLI lifetime; a guarded read outcome, never credential
 
 
 def _worker(pipe, request, run, previous):
+    if run.product_meter and getattr(run.product_meter, 'selection', None):
+        from . import role_settings
+        role_settings.activate(run.product_meter.selection)
     # Native tool lanes can report timings concurrently. Never interleave
     # Connection frames; only the parent writes to a browser.
     lock=Lock()
@@ -33,7 +36,7 @@ def _worker(pipe, request, run, previous):
         from .retrosheet import SOURCE
         links=[{'url':p.url,'title':p.title,'local_record':bool(p.knowledge) or p.fetched_from==SOURCE,**({'provider':PROVIDERS[p.fetched_from]} if p.fetched_from in PROVIDERS else {})} for i,p in enumerate(run.passages)
                if material and p.url in text and (f'p{i}' in material.refs or i in material.disputed)]
-        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers,c.named_logs,c.exclude_logs,c.publisher_only,c.local_source),links,run.presentation,run.task.visuals)
+        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers,c.named_logs,c.exclude_logs,c.publisher_only,c.local_source,c.editorial_decision),links,run.presentation,run.task.visuals)
     def checkpoint(text):
         with run.timing('assessment_checkpoint'):
             # Store the assessed state at the same instant as the native
@@ -46,6 +49,13 @@ def _worker(pipe, request, run, previous):
     try:
         args = {'root': archive_root(), 'run': run}
         answer = exact(request, **args) if isinstance(request,(Scope,Ranking)) else asyncio.run(ask(request, previous=previous, **args))
+        if run.product_meter:
+            from .continuity import capture
+            try:
+                capture(run)
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                run.context.editorial_decision = None
+                run.event('decision_capture_unavailable')
         send('answer',packet(answer))
     except Exception as exc:
         import traceback
@@ -76,6 +86,7 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
         c.exclude_logs = len(scope)>5 and scope[5]
         c.publisher_only = len(scope)>6 and scope[6]
         c.local_source = scope[7] if len(scope)>7 else None
+        c.editorial_decision = scope[8] if len(scope)>8 else None
         return text
     snapshot=None;interrupted=False
     proc = ctx.Process(target=_worker, args=(writer, request, run, previous), daemon=True)
@@ -100,6 +111,14 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
                     _last_pg={'state':'reader verified' if value.get('verified') else 'reader unavailable','utc':datetime.now(UTC).isoformat(timespec='seconds')}
                 if value['event'] in ('web_stop','read_stop') and value.get('refused'):
                     _refused_sources.add(value['provider'])
+            # Never lose a complete terminal packet or assessed checkpoint
+            # to a deadline expiring during the last IPC read.
+            if kind=='snapshot':
+                snapshot=value
+            if kind == 'answer':
+                text=unpack(value)
+                if run.product_meter:run.event('worker_received')
+                return text
             run.remaining()
             if progress is not None:
                 if kind=='live':progress(value)
@@ -107,12 +126,6 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
                     progress({'type':'progress','message':message,
                               'finalizing':value['event']=='role' and value.get('role')=='composer'})
             if kind=='failure':raise Stop('worker_error')
-            if kind=='snapshot':
-                snapshot=value;continue
-            if kind == 'answer':
-                text=unpack(value)
-                if run.product_meter:run.event('worker_received')
-                return text
         raise Stop('deadline')
     except (EOFError, Stop, OSError) as exc:
         interrupted=True
@@ -141,7 +154,13 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
                 proc.close()
                 if interrupted and run.product_meter is not None:
                     from . import product
-                    product.interrupted(run.id)
+                    try:
+                        product.interrupted(run.id)
+                    except Stop:
+                        # Every dispatch already holds a durable reservation.
+                        # Do not turn cleanup failure into a lost checkpoint
+                        # or free the unclassified bounds.
+                        run.event('interruption_accounting_unavailable')
         if run.product_meter is not None:
             from . import product
             try:product.record_turn(run)

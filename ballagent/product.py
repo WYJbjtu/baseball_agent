@@ -8,6 +8,7 @@ from time import time
 from pathlib import Path
 import sqlite3
 import stat
+from threading import Lock
 
 from .model import FinalizationReserve, unique_object
 from .runtime import Run, Stop
@@ -23,13 +24,44 @@ def directory():
     return root
 
 
+def _private(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+            and info.st_nlink == 1 and not info.st_mode & 0o077)
+
+
 def private_fd(path, flags):
     fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    info = os.fstat(fd)
-    if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1 and not info.st_mode & 0o077):
+    if not _private(os.fstat(fd)):
         os.close(fd)
         raise Stop('unsafe product state file; expected a private operator-owned regular file')
     return fd
+
+
+_ledger_creation = Lock()
+
+
+def ledger_path(*, create=False):
+    """Only SQLite may open an existing ledger.
+
+    Closing even a separate raw descriptor on POSIX drops another thread's
+    process-owned SQLite locks. Limit raw descriptors to exclusive creation
+    before this process opens any SQLite connection on the new inode.
+    """
+    path = directory()/'usage.sqlite3'
+    with _ledger_creation:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if not create:
+                return None
+            try:
+                os.close(private_fd(path, os.O_RDWR | os.O_CREAT | os.O_EXCL))
+            except FileExistsError:
+                pass  # another process created the ledger first
+            info = path.lstat()
+        if not _private(info):
+            raise Stop('unsafe product state file; expected a private operator-owned regular file')
+    return path
 
 
 # Existing originals with reviewed quotation and conversation rights, not a reading whitelist.
@@ -237,12 +269,11 @@ class Limits:
 @contextmanager
 def transaction():
     # Private directory; no browser-selected path or SQL. Atomic across CLI, API and killed workers.
-    path = directory()/'usage.sqlite3'
-    os.close(private_fd(path, os.O_RDWR | os.O_CREAT))
     try:
-        # Parallel study workers may queue behind a synchronous settlement.
+        path = ledger_path(create=True)
+        # Desk workers and studies may queue behind a synchronous settlement.
         # Wait locally for the writer lock, never replay a model request.
-        with closing(sqlite3.connect(path, timeout=10 if studying() else 1)) as c, c:
+        with closing(sqlite3.connect(path.as_uri()+'?mode=rw', uri=True, timeout=10)) as c, c:
             c.execute('PRAGMA synchronous=FULL')
             c.execute('BEGIN IMMEDIATE')
             c.execute('''CREATE TABLE IF NOT EXISTS sends(id INTEGER PRIMARY KEY, request TEXT NOT NULL,
@@ -266,6 +297,7 @@ def transaction():
                 written INTEGER, reasoning INTEGER, outcome TEXT, latency_ms INTEGER)""")
             c.execute("CREATE TABLE IF NOT EXISTS openai_holds(send INTEGER PRIMARY KEY, until_utc REAL)")
             c.execute("CREATE TABLE IF NOT EXISTS substitution_requests(request TEXT PRIMARY KEY)")
+            c.execute("CREATE TABLE IF NOT EXISTS interactive_requests(request TEXT PRIMARY KEY)")
             yield c
     except (sqlite3.Error, OSError):
         raise Stop('product accounting unavailable') from None
@@ -314,12 +346,22 @@ def reserve_study(c,request,amount):
     c.execute('INSERT OR IGNORE INTO substitution_requests VALUES(?)',(request,))
 
 
-def reserve_tool(request,operation,fingerprint):
+def reserve_tool(request,operation,fingerprint,*,interactive_turn=False,run=None):
     with transaction() as c:
+        guard_storage()
+        if run is not None:
+            if request!=run.id:raise Stop('product accounting mismatch')
+            run.outbound()
+            run.acquisition_time()  # Finish Now may have arrived during the writer wait.
         if c.execute('SELECT 1 FROM restriction').fetchone():raise Stop('provider access paused')
         if c.execute('SELECT 1 FROM tool_metadata WHERE blocked_input=?',(fingerprint,)).fetchone():
             raise Stop('previously rejected tool input; choose a different request')
-        if studying():reserve_study(c,request,750_000+800_000_000)
+        if c.execute('SELECT 1 FROM interactive_requests WHERE request=?',(request,)).fetchone():
+            from . import interactive
+            interactive.check(c,'deepseek',750_000,interactive.policy())
+        elif interactive_turn:
+            raise Stop('interactive request missing from ledger')
+        elif studying():reserve_study(c,request,750_000+800_000_000)
         row=c.execute('INSERT INTO web_tools(request,operation) VALUES(?,?)',(request,operation)).lastrowid
         c.execute("INSERT INTO tool_metadata(id,disposition,scope) VALUES(?,'pending',?)",(row,operation))
         return row
@@ -332,7 +374,7 @@ def note_tool(receipt,info,fingerprint):
     with transaction() as c:
         c.execute('UPDATE web_tools SET status=? WHERE id=?',(info['status'],receipt))
         if info['scope']=='account':
-            c.execute('INSERT OR IGNORE INTO restriction VALUES(?)',('account_'+info['kind'],))
+            c.execute('INSERT OR IGNORE INTO restriction VALUES(?)',('deepseek:account_'+info['kind'],))
         c.execute('UPDATE tool_metadata SET disposition=?,scope=?,provider_code=?,blocked_input=? WHERE id=?',
                   (info['kind'],info['scope'],info.get('code'),blocked,receipt))
 
@@ -354,6 +396,8 @@ def record_turn(run):
     """Supplement the immutable send/tool receipts, including cancelled turns."""
     from .telemetry import summary
     metrics=summary(run)
+    if selection := getattr(run.product_meter, 'selection', None):
+        metrics['configuration'] = selection.view()
     with transaction() as c:
         c.execute('''CREATE TABLE IF NOT EXISTS turn_metrics(request TEXT PRIMARY KEY,
                      stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, metrics TEXT NOT NULL)''')
@@ -377,7 +421,8 @@ def campaign(c, provider):
     count, priced, held = c.execute("""
         SELECT count(*),sum(estimated_nano),sum(CASE WHEN estimated_nano IS NULL THEN bound_nano END)
         FROM campaign JOIN sends ON send=id LEFT JOIN substitution_requests member USING(request)
-        WHERE provider=? AND (member.request IS NULL OR estimated_nano IS NULL OR ?)""",
+        LEFT JOIN interactive_requests desk USING(request)
+        WHERE provider=? AND ((member.request IS NULL AND desk.request IS NULL) OR estimated_nano IS NULL OR ?)""",
         (provider,provider=='openai' and 'BASEBALL_OPENAI_LIMIT_CENTS' in os.environ)).fetchone()
     cap = providers.ceiling() if provider=='openai' else 600_000_000
     return dict(sends=count,estimated_nano=priced,held_nano=held or 0,
@@ -388,7 +433,34 @@ def openai_paused(c):
     return bool(c.execute('SELECT 1 FROM openai_holds WHERE until_utc IS NULL OR until_utc>?',(time(),)).fetchone())
 
 
+def _hold_openai(c, send, until):
+    # A later body can strengthen a header-level cooldown to an account hold.
+    # SQLite's scalar max returns NULL if either side is a permanent hold.
+    c.execute("""INSERT INTO openai_holds VALUES(?,?)
+                 ON CONFLICT(send) DO UPDATE SET until_utc=max(until_utc,excluded.until_utc)""",
+              (send, until))
+
+
+def provider_paused(c, provider):
+    """A model hold only applies to its provider. Legacy unscoped restrictions stay global."""
+    if provider == 'deepseek':
+        return bool(c.execute('SELECT 1 FROM restriction').fetchone() or model_pause(c))
+    if provider == 'openai':
+        return bool(c.execute("SELECT 1 FROM restriction WHERE code IS NULL OR code NOT GLOB 'deepseek:*'").fetchone()
+                    or openai_paused(c))
+    raise Stop('unknown provider')
+
+
+def guard_storage():
+    # Leave room for journaling in-flight reservations. Always allow settlement
+    # and cleanup to try, even on a volume below the dispatch threshold.
+    import shutil
+    if shutil.disk_usage(directory()).free < 8 * 1024**2:
+        raise Stop('product accounting storage low')
+
+
 def status(limits, request=None):
+    from . import interactive
     with transaction() as c:
         last = c.execute('SELECT state,stamp FROM sends ORDER BY id DESC LIMIT 1').fetchone()
         today=usage(c)
@@ -398,9 +470,10 @@ def status(limits, request=None):
         tools={op:{'attempts':n,'unknown':unknown,'estimated_micro_usd':cost} for op,n,unknown,cost in c.execute(
             '''SELECT operation,count(*),count(*)-count(micro_usd),sum(micro_usd) FROM web_tools
                WHERE day=CURRENT_DATE GROUP BY operation''')}
-        return {**({'substitution':study_balance(c)} if studying() else {}),
+        return {**({'interactive':interactive.summary(c)} if limits.profile=='local' and not studying() else {}),
+                **({'substitution':study_balance(c)} if studying() else {}),
                 **({'campaign':{p:campaign(c,p) for p in ('deepseek','openai')},
-                    'openai_paused':openai_paused(c)} if providers.shared() else {}), 'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
+                    'openai_paused':provider_paused(c,'openai'),'deepseek_paused':bool(restricted or until)} if providers.shared() else {}), 'limits':asdict(limits), 'today_utc':today, 'turn':usage(c,request) if request else None,
                 'model_bounds_today':{'reserved':active,'closed_unknown':today['unsettled']-active},
                 'research_today':tools,'research_tools':web_usage(c,request),
                 'last_send':{'state':last[0], 'utc':last[1]} if last else None,
@@ -416,6 +489,7 @@ class Meter:
     dispatch: tuple | None = None
     receipt: int | None = None
     details: dict | None = None
+    selection: object | None = None
 
     def timing(self, ms):
         if self.receipt is not None:
@@ -424,12 +498,22 @@ class Meter:
             self.receipt = None
 
 
-    def reserve(self, input_bound, output_bound):
+    def reserve(self, input_bound, output_bound, *, run=None):
         with transaction() as c:
             if self.pending is not None:
                 raise Stop('previous send not settled')
-            if c.execute('SELECT 1 FROM restriction').fetchone() or model_pause(c):
-                raise Stop('provider access paused')
+            guard_storage()
+            provider = self.dispatch[0] if self.dispatch else 'deepseek'
+            if provider_paused(c, provider):
+                raise Stop('OpenAI access paused' if provider=='openai' else 'provider access paused')
+            if run is not None:
+                # A queued writer may outlive the acquisition window or receive
+                # Finish Now while blocked. Check again before inserting a bound.
+                run.outbound()
+                if self.dispatch:
+                    role = self.dispatch[1]
+                    if run.role_seconds(role) <= 0 or (role not in ('judge','composer') and not run.acquiring()):
+                        raise FinalizationReserve('finalization reserve')
             if self.limits.profile=='cloud':
                 today = usage(c)
                 if (today['input_tokens']+input_bound > self.limits.daily_input_tokens or
@@ -437,8 +521,6 @@ class Meter:
                     raise FinalizationReserve('cloud spending protection')
             if self.dispatch:
                 provider, role, model = self.dispatch
-                if provider=='openai' and openai_paused(c):
-                    raise Stop('OpenAI access paused')
                 if provider=='openai':
                     price = providers.cost(model,input_bound,output_bound,0,input_bound)
                     reserve = 0 if role=='composer' else 450_000_000 if role=='judge' else 800_000_000
@@ -447,21 +529,30 @@ class Meter:
                     _,miss,out = RATES[model]
                     price = 2*(input_bound*miss+output_bound*out)
                     reserve = 0 if role=='composer' else 20_000_000
-                if studying():
+                if self.selection is not None:
+                    from . import interactive
+                    if not c.execute('SELECT 1 FROM interactive_requests WHERE request=?',(self.request,)).fetchone():
+                        raise Stop('interactive request missing from ledger')
+                    interactive.check(c,provider,price+reserve,interactive.policy())
+                elif studying():
                     # A mixed turn can still have an expensive OpenAI final step.
                     cushion=0 if role=='composer' else 450_000_000 if role=='judge' else 800_000_000
                     reserve_study(c,self.request,price+cushion)
-                if (not studying() or provider=='openai' and 'BASEBALL_OPENAI_LIMIT_CENTS' in os.environ
+                if self.selection is None and (not studying() or provider=='openai' and 'BASEBALL_OPENAI_LIMIT_CENTS' in os.environ
                         ) and campaign(c,provider)['remaining_nano'] < price+reserve:
                     raise FinalizationReserve(provider+' cumulative campaign ceiling')
-            self.pending = c.execute("INSERT INTO sends(request,input,output,state) VALUES(?,?,?,'reserved')",
-                                     (self.request,input_bound,output_bound)).lastrowid
+            pending = c.execute("INSERT INTO sends(request,input,output,state) VALUES(?,?,?,'reserved')",
+                                (self.request,input_bound,output_bound)).lastrowid
 
             if self.dispatch:
-                self.details = None
-                self.receipt = self.pending
                 c.execute('INSERT INTO campaign(send,provider,role,model,version,bound_nano) VALUES(?,?,?,?,?,?)',
-                          (self.pending,provider,role,model,providers.VERSION,price))
+                          (pending,provider,role,model,providers.VERSION,price))
+        # A failed insert or commit can leave its row number available to a
+        # different worker. Publish the handle only after the commit succeeds.
+        self.pending = pending
+        if self.dispatch:
+            self.details = None
+            self.receipt = pending
 
     def settle(self, used_input, used_output):
         with transaction() as c:
@@ -472,21 +563,29 @@ class Meter:
                 raise Stop('product accounting mismatch')
             if self.dispatch:
                 d=self.details
-                c.execute("""UPDATE campaign SET estimated_nano=?,returned=?,cached=?,written=?,reasoning=?,outcome=?
+                changed=c.execute("""UPDATE campaign SET estimated_nano=?,returned=?,cached=?,written=?,reasoning=?,outcome=?
                     WHERE send=?""",(d['price'],d.get('response_model'),d.get('cache_hit_tokens'),d.get('cache_write_tokens'),
-                    d.get('reasoning_tokens'),d['status'],self.pending))
+                    d.get('reasoning_tokens'),d['status'],self.pending)).rowcount
+                if changed!=1:raise Stop('product accounting mismatch')
         self.pending = None
+
+    def note_openai_pause(self, until):
+        """Record an explicit restriction before reading a potentially interrupted error body."""
+        if self.pending is None or not self.dispatch or self.dispatch[0]!='openai':
+            raise Stop('product accounting mismatch')
+        with transaction() as c:
+            _hold_openai(c, self.pending, until)
 
     def failed(self, reason, *, pause=False, until=None):
         # Unknown usage stays charged in full. A content refusal ends the turn;
         # an explicit provider access restriction also closes future product sends.
         with transaction() as c:
             if self.dispatch and self.dispatch[0]=='openai' and (pause or until is not None):
-                c.execute('INSERT OR IGNORE INTO openai_holds VALUES(?,?)',(self.pending,until))
+                _hold_openai(c, self.pending, None if pause else until)
             elif until is not None:
                 c.execute('INSERT INTO model_pauses VALUES(?,?)',(self.pending,until))
             elif pause:
-                c.execute('INSERT OR IGNORE INTO restriction VALUES(?)', (reason,))
+                c.execute('INSERT OR IGNORE INTO restriction VALUES(?)', ('deepseek:'+reason,))
             changed=c.execute("UPDATE sends SET state=? WHERE id=? AND request=? AND state='reserved'", (reason,self.pending,self.request))
             if reason in ('phase_deadline','finish_now') and changed.rowcount!=1:raise Stop('product accounting mismatch')
         if reason in ('phase_deadline','finish_now'):self.pending = None

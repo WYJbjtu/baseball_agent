@@ -362,7 +362,6 @@ def _coverage(run, receipt=None):
         members = need.get('members', [])
         # A single common scope applies across a requested quantity. Trend
         # points must occur together, not on unrelated charts.
-        trend = need['kind'] == 'trend'
         groups = [members] if need['kind'] in ('trend','bars','relationship','lineup') or len(members) <= 1 else [[m] for m in members]
         if need['kind']=='lineup' and need['count']>1:
             # Preserve explicit alternatives such as orders vs LHP and RHP.
@@ -372,7 +371,7 @@ def _coverage(run, receipt=None):
                 if None not in choices and len(choices)==need['count']:
                     groups = [[m for m in members if m[key]==choice] for choice in sorted(choices)]
                     break
-        if trend and need['count'] > 1:
+        if need['kind'] in ('trend','bars','relationship') and need['count'] > 1:
             # One request may enumerate all points for two distinct roles or
             # subjects. Never spread one series' required years across charts.
             by_series = {}
@@ -381,7 +380,10 @@ def _coverage(run, receipt=None):
                 by_series.setdefault(key, []).append(member)
             if len(by_series) == need['count']:
                 groups = list(by_series.values())
-        repeat = len(groups) == 1 and (trend or need['kind']=='lineup' or not any('subject' in m for m in members))
+        # A single shared constraint applies to every requested chart.
+        # Distinct scopes need separate charts when explicitly enumerated.
+        repeat = len(groups) == 1 and (need['kind'] in ('trend','lineup','bars','relationship')
+                                       or not any('subject' in m for m in members))
         for j in range(max(len(groups), min(need['count'], len(units)))):
             group = groups[0] if repeat else groups[j] if j < len(groups) else []
             kinds = FAMILIES.get(need['kind'], (need['kind'],))
@@ -430,6 +432,9 @@ def terminal(run):
     if method in ('native fallback','assessed fallback') and result.get('status') in ('supported','measured','explained'):
         return {**result, 'status':'unanswered' if result['status']=='explained' else 'partial',
                 'reason':'composition_incomplete'}
+    if (result.get('status') in ('supported','measured','explained')
+            and any(e['event']=='composition' and e.get('comparison_incomplete') for e in run.events)):
+        return {**result,'status':'partial','reason':'comparison_incomplete'}
     if result.get('status') in ('supported', 'measured', 'explained') and requested(run):
         if _coverage(run)[0]:
             reason = result.get('reason')

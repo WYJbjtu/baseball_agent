@@ -9,6 +9,7 @@ import json
 import os
 import socket
 import time
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
@@ -97,7 +98,42 @@ def photo_controls(browser):
     print('Measured order, single fallback, keyboard and touch photograph credits passed')
 
 
+def preferences(browser):
+    for width in (1280,390,320):
+        page=browser.new_page(viewport={'width':width,'height':844},has_touch=width<500)
+        asks=[]
+        page.on('request', lambda req: asks.append(req.url) if req.method=='POST' else None)
+        page.goto(URL+'/')
+        profile, effort=page.locator('#profile'),page.locator('#effort')
+        assert (profile.input_value(),effort.input_value())==('Standard','Medium')
+        assert page.get_by_label('Research profile').count()==1 and page.get_by_label('Thinking effort').count()==1
+        for mode in ('Light','Standard','Expert'):
+            for level in ('Low','Medium','High'):
+                profile.select_option(label=mode)
+                effort.select_option(label=level)
+                assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        page.reload()
+        assert (profile.input_value(),effort.input_value())==('Expert','High')
+        for selector in ('#sources','#restore'):
+            if width<500:page.tap(selector)
+            else:page.press(selector,'Enter')
+        assert (profile.input_value(),effort.input_value())==('Standard','Medium')
+        assert not asks
+        for mode in ('Light','Standard','Expert'):
+            for level in ('Low','Medium','High'):
+                profile.select_option(label=mode)
+                effort.select_option(label=level)
+                page.fill('#question','Profile fixture')
+                page.click('#send')
+                page.get_by_text('Received '+mode+' '+level,exact=True).wait_for(timeout=5000)
+                assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        assert len(asks)==9
+        page.close()
+    print('All nine submissions, local preferences and reset passed at 1280/390/320')
+
+
 def smoke(browser, out, cancelled, prior):
+    preferences(browser)
     page = browser.new_page(viewport={'width':1400, 'height':1000}, reduced_motion='reduce')
     page.set_default_timeout(6000)
     errors=[]
@@ -129,6 +165,10 @@ def smoke(browser, out, cancelled, prior):
     page.press('#question','Control+Enter')
     page.wait_for_selector('#samples summary')
     assert page.is_enabled('#finish') and page.is_enabled('#cancel')
+    # The active receipt remains Standard / Medium. Both controls remain usable.
+    page.select_option('#profile','Expert')
+    page.select_option('#effort','High')
+    assert 'Standard · Medium' in page.inner_text('#working')
     page.click('#finish')
     page.wait_for_selector('#draft:not(:empty)')
     assert '草稿' in page.inner_text('#draft') and page.is_disabled('#finish')
@@ -143,6 +183,8 @@ def smoke(browser, out, cancelled, prior):
     page.get_by_text('rows from python').click()
     page.get_by_text('Inspect method').click()
     wait('document.querySelector("pre").textContent.includes("Rows 1")')
+    assert 'Standard · Medium' in page.locator('#thread').text_content()
+    assert page.input_value('#profile')=='Expert' and page.input_value('#effort')=='High'
     page.fill('#question','Follow up');page.click('#send');page.wait_for_selector('#samples summary');page.click('#cancel')
     assert cancelled.wait(4)
     wait('document.querySelector("#status").textContent.includes("Cancelled")')
@@ -306,6 +348,11 @@ def run(args):
     prior=[];cancelled=Event()
     sample=json.loads(FIXTURES.read_text())['friedMix']
     def worker(question,run,*,previous,cancel,finish_now,progress):
+        choice=run.product_meter.selection
+        if question=='Profile fixture':
+            run.memory={'question':question,'observations':[]}
+            return f'Received {choice.profile} {choice.effort}'
+        assert (choice.profile,choice.effort)==(('Expert','High') if previous else ('Standard','Medium'))
         prior.append(bool(previous))
         progress({'type':'progress','message':'Reading a local test fixture…'})
         progress({'type':'sample','source':'fixture','years':[2022],'total':1,'rows':[{'n':10}]})
@@ -329,11 +376,15 @@ def run(args):
         return '## Test summary\n**Example** <script> [1].\n\n| Q | A |\n|---|---|\n| n | 10 |\n\nEvidence:\n[1] Fixture.'
 
     fake={'archive':{},'postgres':{},'shared_knowledge':{},'web':{}}
-    with socket.socket() as sock, sync_playwright() as pw:
+    with TemporaryDirectory() as home, socket.socket() as sock, sync_playwright() as pw:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(('127.0.0.1',8765))
         browser=pw.chromium.launch(executable_path=args.chromium)
-        with patch.dict(os.environ,{'DEEPSEEK_API_KEY':'local-test-double','BASEBALL_WEB_ENABLED':'0','BASEBALL_PRODUCT_DIAGNOSTICS':'0'}), \
+        with patch.dict(os.environ,{'HOME':home,'BASEBALL_PRODUCT_PROCESSING':'research','OPENAI_API_KEY':'test-double','DEEPSEEK_API_KEY':'local-test-double','BASEBALL_WEB_ENABLED':'0','BASEBALL_PRODUCT_DIAGNOSTICS':'0'}), \
              patch.object(delivery,'deliver',worker), patch.object(product,'status',return_value={}), patch.object(awareness,'catalog',return_value=fake):
+            policy=product.directory()/'interactive.json'
+            policy.touch(mode=0o600)
+            policy.write_text(json.dumps(dict(research=True,deepseek_cents=200,openai_cents=200)))
             server=uvicorn.Server(uvicorn.Config(api.create_app(limits=product.Limits()),log_level='error',proxy_headers=False))
             thread=Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start()
             try:

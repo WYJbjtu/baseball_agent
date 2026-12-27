@@ -271,7 +271,8 @@ def ratio_components(tree, *, arithmetic_only=False):
         elif ratio.args.get('typed') is False:  # DuckDB /, not PG integer division
             factor,term=exp.Literal.number('1.0'),num
         else:continue
-        if not isinstance(factor,exp.Literal) or factor.is_string or factor.this not in ('1.0','100.0'):continue
+        scales=('1.0','100.0','100') if ratio.args.get('typed') is False else ('1.0','100.0')
+        if not isinstance(factor,exp.Literal) or factor.is_string or factor.this not in scales:continue
         if len(counts.get(term,()))==len(counts.get(den,()))==1 and term!=den:
             out[e.alias]={'numerator':counts[term][0],'denominator':counts[den][0],'multiplier':int(float(factor.this))}
     return out
@@ -309,6 +310,28 @@ def _per_nine(value,cols):
     if len(a)==len(b)==1:
         return dict(label='K / 9 IP' if term.this.name=='strikeouts' else 'ER / 9 IP',
                     counts=dict(numerator=a[0],denominator=b[0],multiplier=27),credit_role='pitcher')
+
+
+def _credit_share(relation,num,den):
+    """Subset relationships of native nonnegative credits at the same grain.
+
+    Check physical operands, including any per-aggregate predicates. Unlike a
+    share, a ratio such as strikeouts per walk can legitimately exceed one.
+    """
+    from sqlglot import exp
+    if isinstance(num,exp.Filter) and isinstance(den,exp.Filter) and num.expression==den.expression:
+        num,den=num.this,den.this
+    if not all(isinstance(n,exp.Sum) and isinstance(n.this,exp.Column) for n in (num,den)):
+        return False
+    if relation=='logs':
+        subsets={'pa':{'hits','ab','home_runs','batting_strikeouts'},
+                 'ab':{'hits','home_runs','batting_strikeouts'},'hits':{'home_runs'},
+                 'batters_faced':{'strikeouts'}}
+    elif relation in ('plate_appearances','appearances','player_seasons','team_seasons'):
+        subsets={'completed_pa':{'hits','at_bats','walks','strikeouts'},
+                 'at_bats':{'hits','strikeouts'},'pitch_rows':{'automatic_rows'}}
+    else:return False
+    return num.this.name in subsets.get(den.this.name,())
 
 
 def _outing_role(term):
@@ -381,7 +404,10 @@ def measured_projection(tree, inputs, result):
     if 'samples' in out:
         out['samples']={k:[n for n in names if n in fields] for k,names in out['samples'].items()}
     if (season:=version.get('season_column')) in fields:out['season_column']=season
-    if ranks:=[k for k in version.get('rank_columns',()) if k in fields]:out['rank_columns']=ranks
+    if ranks:=[k for k in version.get('rank_columns',()) if k in fields]:
+        out['rank_columns']=ranks
+        if order:={k:m for k,m in version.get('rank_order',{}).items() if k in ranks and m['column'] in fields}:
+            out['rank_order']=order
     return dict(out,projection_of={'source':parent['source'],'digest':parent['digest'],'rows':len(parent['rows'])},
                 statistical=dict(binding,metrics=metrics,clauses=clauses),dimensions=list(binding['groups']))
 
@@ -958,6 +984,7 @@ def statistical_binding(tree, out):
             label='row count' if isinstance(agg,exp.Sum) else 'fraction of rows'
             metric=dict(label=label if split else value.sql(),quantity=label)
             if isinstance(agg,exp.Avg):
+                metric['unit']='fraction'
                 witness=next((k for k,v in cols.items() if isinstance(v,exp.Count) and isinstance(v.this,exp.Star)),None)
                 if witness:metric['sample']=witness
         elif isinstance(agg,exp.Count):
@@ -1006,6 +1033,8 @@ def statistical_binding(tree, out):
         if (pair['multiplier'] in (1,100) and num['label'].startswith('total ')
                 and den['label'].startswith('total ')):
             m['label']=('100 × ' if pair['multiplier']==100 else '')+num['label'][6:]+' / '+den['label'][6:]
+        if pair['multiplier'] in (1,100) and _credit_share(relation,cols[pair['numerator']],cols[pair['denominator']]):
+            m['unit']='fraction' if pair['multiplier']==1 else '%'
     if lookup:
         keys=set(groups.values())
         if (scope.get('lineup_order')==1 and {'game_date','lineup_slot','player_id'}<=keys
@@ -1052,11 +1081,21 @@ def display_bindings(tree, *, extract=None):
         raw=direct or source in raw_scopes or bool(extract and extract['input_grain']=='pitch')
         if raw and not any(select.args.get(k) for k in ('group','distinct','having','joins')) and not select.find(exp.AggFunc):
             raw_scopes.add(scope)
+        local_ranks={}
         nonnull={c.name for term in where_terms(select) if (c:=nonnull_column(term)) is not None}
         for field in select.expressions:
             name,value=field.alias_or_name,field.unalias()
             if isinstance(value,exp.Window) and isinstance(value.this,(exp.Rank,exp.DenseRank)):
-                meta[name]=('rank',)
+                order=value.args.get('order')
+                meta[name]=('rank',None)
+                if order and len(order.expressions)==1 and not value.args.get('partition_by'):
+                    key=order.expressions[0].this
+                    targets=[e.alias_or_name for e in select.expressions if e.alias_or_name and e.unalias()==key]
+                    if len(targets)==1:
+                        local_ranks[name]=(targets[0],value,order)
+                    elif (isinstance(key,exp.Column) and key.name in previous
+                          and any(isinstance(e,exp.Star) and not any(e.args.values()) for e in select.expressions)):
+                        local_ranks[name]=(key.name,value,order)
             elif isinstance(value,exp.Column) and value.name in previous:
                 info=previous[value.name]
                 # No field can be given another native identity by a rename.
@@ -1099,7 +1138,14 @@ def display_bindings(tree, *, extract=None):
                         if isinstance(agg,(exp.PercentileCont,exp.PercentileDisc)):
                             op=('continuous' if isinstance(agg,exp.PercentileCont) else 'discrete')+' quantile '+agg.expression.sql()
                         meta[name]=('measurement',scope,column,raw,predicate,column in nonnull,original,op)
-                elif value.find(exp.AggFunc) and not value.find(exp.Subquery,exp.Window):meta[name]=('derived',)
+                elif value.find(exp.AggFunc) and not value.find(exp.Subquery,exp.Window):meta[name]=('derived',scope,name)
+        # Keep this edge only through unchanged projections. A later CTE
+        # can give a different quantity the same column spelling.
+        for rank,(key,window,order) in local_ranks.items():
+            if key in meta:
+                target=dict(column=key,mode='dense' if isinstance(window.this,exp.DenseRank) else 'competition',
+                            descending=bool(order.expressions[0].args.get('desc')))
+                meta[rank]=('rank',target,meta[key])
     out={'dimensions':[], 'aggregate_columns':[]};conditional={}
     for name,info in meta.items():
         if info[0]=='field':
@@ -1115,7 +1161,10 @@ def display_bindings(tree, *, extract=None):
             if info[3]:
                 out.setdefault('pitch_samples',[]).append(name)
                 if info[2]=='*' and len(scopes)==1 and info[4] is None:out.setdefault('pitch_counts',[]).append(name)
-        elif info[0]=='rank':out.setdefault('rank_columns',[]).append(name)
+        elif info[0]=='rank':
+            out.setdefault('rank_columns',[]).append(name)
+            if info[1] and meta.get(info[1]['column']) is info[2]:
+                out.setdefault('rank_order',{})[name]=info[1]
         elif info[0]=='derived':out['aggregate_columns'].append(name)
         elif info[0]=='measurement':
             out['aggregate_columns'].append(name)

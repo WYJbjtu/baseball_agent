@@ -53,16 +53,22 @@ def _value(metric, values):
             p.require((total is None if not item['n'] else type(total) in (float,int) and math.isfinite(total)
                        and math.isclose(value,total/item['n'],rel_tol=1e-10,abs_tol=1e-12)),
                       'inconsistent mean operands')
+    if metric.get('quantity')=='fraction of rows' and value is not None:
+        p.require(0<=value<=1,'invalid fraction')
+        if 'n' in item:
+            p.require(abs(value*item['n']-round(value*item['n']))<=1e-7,'inconsistent indicator sample')
     if pair:=metric.get('counts'):
         num,den=pair['numerator'],pair['denominator']
-        if metric.get('quantity','').startswith('share:'):
-            p.require(p.integer(values[num])<=p.integer(values[den]),'invalid subset count')
         if values[num] is not None and values[den] is not None:
             a,b=p.integer(values[num]),p.integer(values[den])
+            if metric.get('unit') in ('fraction','%'):
+                p.require(a<=b,'invalid subset count')
             p.require((value is None if not b else value is not None and math.isclose(value,pair['multiplier']*a/b)),
                       'inconsistent ratio operands')
             item['counts']=dict(numerator=a,denominator=b,columns=[num,den])
             if pair['multiplier']!=1:item['counts']['multiplier']=pair['multiplier']
+        else:
+            p.require(value is None,'missing ratio operands')
     return item
 
 
@@ -115,6 +121,12 @@ def _metrics(binding):
         if a not in original or b not in original:continue
         num,den=(_count_terms(original[c]['definition']) for c in (a,b))
         if not num or den is None:continue
+        # A conjunctive restriction of a known count base establishes a
+        # fraction even for thresholds and other non-categorical conditions.
+        # No category, baseball merit, or official metric name is implied.
+        unit='fraction' if pair['multiplier']==1 else '%'
+        if all(term in num for term in den):
+            result[col]=dict(m,unit=unit)
         for i,term in enumerate(num):
             split=condition_fields(term,allowed)
             if not split or len(split)!=1:continue
@@ -124,7 +136,6 @@ def _metrics(binding):
             if any(c.name==key for t in rest for c in t.find_all(exp.Column)):continue
             base=[t for t in den if nonnull_column(t)!=term.this]
             if sorted(t.sql() for t in base)!=sorted(t.sql() for t in rest):continue
-            unit='fraction' if pair['multiplier']==1 else '%'
             result[col]=dict(m,label='Share of counted rows',unit=unit,split=split,quantity=f'share:{key}:{b}')
             break
     return result
@@ -134,7 +145,7 @@ def _comparable(metrics):
     # A shared unit or an alias cannot make unlike measures comparable.
     # Only permit wide comparisons of one statistic under different splits.
     return (all(m.get('quantity') and m.get('split') for m in metrics)
-            and len({(m['quantity'],m.get('unit')) for m in metrics})==1
+            and len({(m['quantity'],m.get('unit'),m.get('credit_role'),frozenset(m['split'])) for m in metrics})==1
             and len({_series(m) for m in metrics})==len(metrics))
 
 
@@ -224,8 +235,19 @@ def player_record(run,view,ref,index,tab,values,role,selected):
     if year is None:result['pooledYears']=sorted(tab['years'])
     if rank:
         p.require(rank in ranks,'unverified rank column')
-        result['rank']=p.integer(values[rank],1)
+        if rank_matches(tab['version'],rank,columns):
+            result['rank']=p.integer(values[rank],1)
     return result
+
+
+def rank_matches(version,key,columns):
+    """Only display a bare rank badge with its single underlying measure.
+
+    Partitioned standings, secondary sort keys and other methods remain in
+    the original result with their SQL. They have no unqualified badge.
+    """
+    order=version.get('rank_order',{}).get(key)
+    return order and [order['column']]==list(columns)
 
 
 def preferred(metrics,role=None):
@@ -288,7 +310,8 @@ def chart(view, run):
             p.require(len(label)<=220 and position not in positions,'ambiguous chart grouping')
             positions.add(position)
             row=dict(group=label,year=scope['year'],values=[_value(m,values) for m in metrics])
-            if len(ranks)==1:row['rank']=p.integer(values[ranks[0]],1)
+            if len(ranks)==1 and rank_matches(v,ranks[0],view.metrics):
+                row['rank']=p.integer(values[ranks[0]],1)
             records[f'{ref}:{i}']=row
     p.require(len(records)*len(metrics)<=MAX_POINTS or view.display=='scatter','select fewer chart points')
     observed=defaultdict(set)
@@ -323,6 +346,16 @@ def _member(tab, row, metric):
     if len(ids)==1:
         role,pid=ids[0]
         if role!='player_id':scope['role']=role
+        elif metric.get('credit_role'):
+            # Participant IDs alone do not bind a batting or pitching role.
+            # A zero on the other side of a two-way line proves no appearance.
+            credit=metric['credit_role']
+            if (credit=='pitcher' and scope.get('pitcher_order') is not None
+                    or credit=='batter' and scope.get('lineup_slot') in range(1,10)
+                    or any(m.get('credit_role')==credit and not m.get('counts') and
+                           values[k] is not None and p.integer(values[k])>0
+                           for k,m in tab['version']['statistical']['metrics'].items())):
+                scope['role']=credit
         scope['subjects']=[str(pid),tab.get('labels',{}).get(str(pid)),*p.player_aliases(pid)]
         for group in tab.get('entities',{}).values():
             scope['subjects'].extend(v['name'] for v in group if v['mlbam']==pid)

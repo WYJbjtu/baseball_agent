@@ -312,6 +312,10 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
 
 def inspect_task(run,ref,caller,*,visual=False,offset=0):
     """Resolve a request artifact, never an arbitrary corpus read at composition."""
+    if caller in ('orchestrator','planner','judge') and not visual and re.fullmatch(r'h[0-9]{1,3}',ref):
+        from .continuity import retrieve
+        ref=retrieve(run,ref,caller)
+        if not ref:return None
     if caller not in ('orchestrator','planner','analytics','web_research','judge','composer') or not re.fullmatch(r'[ptr]\d{1,3}',ref):return None
     if caller=='composer' and (not run.assessment or ref not in run.assessment.refs and ref not in run.assessment.unreviewed):return None
     if visual:
@@ -350,7 +354,7 @@ def inspect_task(run,ref,caller,*,visual=False,offset=0):
 
 
 def planner_context(request, work, initial):
-    """Independent, request-local reads. Never register evidence or execute an analysis."""
+    """Request-local reads. Rebind historical operands for current assessment only."""
     from . import lab, sql_tools
     run=work.run;ctx=run.context;reply={}
     run.acquisition_time()
@@ -418,7 +422,7 @@ def inspection(run,caller,requests):
         page=inspect_task(run,ref,caller,offset=offset)
         if not page or page.get('access'):continue
         pages.append(page)
-        if page.get('figure'):visuals.append(ref)
+        if page.get('figure'):visuals.append(page['ref'])
     return {'requested_pages':pages,'visual_refs':visuals,'inspection_complete':True}
 
 

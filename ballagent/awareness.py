@@ -171,7 +171,8 @@ def catalog(run,root,*,accounting=None,operator_pg=None):
         from . import role_settings
         roles=role_settings.catalog();models={r['model'] for r in roles.values()}
         view['llm']={'model':next(iter(models)) if len(models)==1 else 'per-role','roles':roles,
-                     'configured':product.configured(), 'last_send':state['last_send'],'access_paused':state['provider_pause']}
+                     'configured':product.configured(), 'last_send':state['last_send'],'access_paused':any(
+                         state.get(v['provider']+'_paused',state['provider_pause']) for v in roles.values())}
         routes=web.available(run);index=web.search.index()
         hosts=list(web.publishers())+([web.search.ENDPOINTS[index]] if index else [])
         blocked={h:why for h in hosts if (why:=web.host_limitation(h,run))}

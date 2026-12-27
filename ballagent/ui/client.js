@@ -283,6 +283,11 @@ function showActivity(card, activity) {
   }
   const box=document.createElement('details'),label=document.createElement('summary');
   label.textContent='Execution and resources';box.append(label,line);
+  if(m?.artifacts){
+    const refs=document.createElement('details'), head=document.createElement('summary'), log=document.createElement('pre');
+    head.textContent='Evidence references';log.textContent=JSON.stringify(m.artifacts,null,2);
+    refs.append(head,log);box.append(refs);
+  }
   if(card.visualReceipt)box.append(card.visualReceipt);
   if(activity.research_inspector)box.append(researchInspector(activity.research_inspector));
   for(const item of activity.source_http || []){
@@ -292,6 +297,10 @@ function showActivity(card, activity) {
     log.textContent=activity.trace.map(step=>`${step.ms} ms · ${step.event} · `+Object.entries(step).filter(([k])=>k!=='ms' && k!=='event').map(([k,v])=>`${k}: ${v}`).join(' · ')).join('\n');box.append(log);}
   card.append(box);return box;
 }
+function roleSummary(roles){
+  return Object.entries(roles).map(([role,opt])=>role+' · '+opt.model+' ('+
+    (opt.adaptive?'adaptive, ':'')+(opt.effort || opt.thinking)+')').join(' · ');
+}
 function accounting(a) {
   if (!a?.today_utc) return; // Cloud demo: only this turn's usage is shared.
   const last=a.last_send, state=!last ? 'No product send yet; connectivity untested' :
@@ -299,7 +308,19 @@ function accounting(a) {
   const pause=a.model_pause_until ? `Model cooldown until ${new Date(a.model_pause_until*1000).toISOString()}; refresh status then. ` : 'Access paused; operator/provider review required. ';
   node('connection').textContent=(node('status')?.dataset?.processor || 'Model')+' · '+(a.provider_pause?pause:'')+state;
   const u=a.today_utc, l=a.limits;
-  productUnavailable=a.provider_pause;
+  productUnavailable=!globalThis.deskUI?.choices && a.provider_pause;
+  if(a.interactive){
+    globalThis.deskUI?.updateLimits?.(a);
+    productUnavailable=false;
+    const money=n=>n==null?'no cap':'$'+(n/1e9).toFixed(4);
+    node('connection').textContent=state+' · Interactive estimates in USD. '+Object.entries(a.interactive).map(([p,b])=>
+      (p==='deepseek'?'DeepSeek':'OpenAI')+((a[p+'_paused'] ?? (p==='deepseek' && a.provider_pause))?' (paused)':'')+
+      ' · '+money(b.estimated_nano)+' priced · '+money(b.held_nano)+' held including earlier reservations · limit '+money(b.limit_nano)+
+      (b.remaining_nano==null?'':' · available '+money(Math.max(0,b.remaining_nano)))+
+      (b.legacy_unpriced?' · includes '+b.legacy_unpriced+' unpriced earlier sends at conservative rates':'')+
+      (b.account_remaining_nano==null?'':' · cumulative account limit also applies')
+    ).join('. ')+'. Configure locally with ./start-local --setup. Account credit is unknown.';
+  }
   node('send').disabled=modelUnavailable || productUnavailable || !!controller;
   const bounds=a.model_bounds_today;
   const pending=u.unsettled && bounds ? ` Includes full bounds for ${bounds.reserved} pending and ${bounds.closed_unknown} closed with unknown usage.` : '';
@@ -314,13 +335,8 @@ async function checkStatus() {
     const c=s.capabilities, kb=c.shared_knowledge, w=c.web;
     const indexHost={exa:'mcp.exa.ai',mwmbl:'api.mwmbl.org',brave:'api.search.brave.com',deepseek:'api.deepseek.com'}[w?.index], http=w?.last_http?.[indexHost]?.last_http_status;
     node('capabilities').textContent=`Archive: ${c.archive.listed_partition_years?.join(', ') || c.archive.state}. PostgreSQL: ${c.postgres.state}${Array.isArray(c.postgres.date_coverage)?' (observed '+c.postgres.date_coverage.join(' to ')+')':''}. Knowledge: ${kb?.processor_records ?? 0} model-eligible of ${kb?.records ?? 0} stored records. Web: ${s.web_routes.join(', ') || 'no available route'}${s.web_routes.includes('web') ? ` (${w.index}, ${w.channels?.originals?'public articles checked per selection':w.publisher_origins.length+' configured HTML origins'}; ${http?'last HTTP '+http:'not verified'})`:''}. Analytics: scoped measurements, generated SQL and artifact analysis. Python: ${c.workbench?.python?.state || 'not checked'}.`;
-    if(s.accounting?.campaign){
-      const budget=s.accounting.campaign.openai;
-      node('capabilities').textContent+=' Common evidence only. Web acquisition and Statcast processing are disabled. OpenAI '+(s.accounting.openai_paused?'paused. ':'')+'Campaign headroom $'+(budget.remaining_nano/1e9).toFixed(3)+' including holds of $'+(budget.held_nano/1e9).toFixed(3)+'.';
-      for(const [role,opt] of Object.entries(c.llm?.roles || {})){
-        node('capabilities').textContent+=' '+role+': '+opt.model+' ('+(opt.adaptive?'adaptive':opt.effort || opt.thinking)+', '+opt.context_bytes+' B, '+opt.output+' out).';
-      }
-    }
+    if(c.serving?.processing)node('capabilities').textContent+=' Processing · '+c.serving.processing+'. '+c.serving.transfer;
+    if(!s.selectable && c.llm?.roles)node('capabilities').textContent+=' Server settings · '+roleSummary(c.llm.roles);
     if(w?.index==='deepseek')node('capabilities').textContent+=` General discovery, separately billed Search/Fetch; ${w.channels?.fetch || (Object.keys(w.channels?.provider_fetch_only || w.channels?.provider_content_only || {}).length+' configured Fetch hosts.')} ${w.channels?.interactive_search || ''}`;
     if(w?.channels?.retrosheet)node('capabilities').textContent+=` Packaged Retrosheet game records: ${w.channels.retrosheet.seasons.join(', ')} (not active rosters).`;
     const data=c.serving;
@@ -433,19 +449,27 @@ node('ask').addEventListener('submit', async event => {
   if(globalThis.deskUI && new TextEncoder().encode(question).length>2400){
     node('status').textContent='Shorten the question to 2,400 UTF-8 bytes or fewer.';return;
   }
+  const choices=globalThis.deskUI?.choices?.();
   busy(true);node('editor').hidden=true;
   entry('You', question).scrollIntoView?.({block:'nearest'});node('status').textContent = 'Waiting for the research worker…';
   try {
-    const data=await post('/api/ask',{question,thread});
+    const data=await post('/api/ask',{question,thread,...choices});
     if (typeof data.answer!=='string' || typeof data.thread!=='string') throw new Error('Unexpected server response.');
     thread=data.thread;
     const card=entry('Baseball Agent',data.answer);
     const resources=present(card,data);node('question').value='';
     accounting(data.usage);
+    if(data.configuration){
+      const opt=data.configuration, detail=document.createElement('small');
+      detail.textContent=(opt.profile?opt.profile+' · '+opt.effort:'Server settings')+
+        ' · '+opt.processing+' processing · '+roleSummary(opt.roles);
+      resources.append(detail);
+    }
     if(data.usage?.turn) {const u=data.usage.turn; const line=document.createElement('small');line.textContent=`Charged: ${u.sends} sends · ${u.input_tokens} input / ${u.output_tokens} output tokens · ${u.unsettled} unsettled · ${data.usage.tool_calls} acquisition(s) · ${data.stop_reason || 'finished'}`;resources.append(line);
       for(const tool of data.usage.research_tools || []){const info=document.createElement('small');
         info.textContent=`DeepSeek ${tool.operation}: ${tool.state} · ${tool.latency_ms ?? '?'} ms · ${tool.estimated_micro_usd==null?'cost unknown':'estimated $'+(tool.estimated_micro_usd/1e6).toFixed(5)}`;resources.append(info);}}
-    node('status').textContent=(data.stop_reason==='finish_now'?'Finished early. ':'')+'Ask a follow-up or start a new conversation.';
+    node('status').textContent=data.budget_notice || (data.usage?.unavailable?
+      'Usage summary unavailable. Check local accounting before continuing.':'') || (data.stop_reason==='finish_now'?'Finished early. ':'')+'Ask a follow-up or start a new conversation.';
     if(data.disposition || data.stop_reason){
       const note=document.createElement('small');card.disposition=note;
       note.textContent=card.visualFailure && ['supported','explained','measured'].includes(data.disposition)?

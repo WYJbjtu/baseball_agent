@@ -19,6 +19,7 @@ class CampaignMeter(Protocol):
 
 
 class ProductMeter(CampaignMeter, Protocol):
+    def reserve(self, input_bound: int, output_bound: int, *, run: 'Run | None' = None) -> None: ...
     pending: int | None
     limits: 'Limits'
     def failed(self, reason: str, *, pause: bool = False) -> None: ...
@@ -345,7 +346,7 @@ class Run:
         # Conservative byte-based reservation, incl. chat framing. No refunds/retries.
         cost = size + 512 + max_output
         if self.product_meter is not None:
-            self.product_meter.reserve(size + 512, max_output)
+            self.product_meter.reserve(size + 512, max_output, run=self)
             return
         if self.sends_left < 1 or cost > self.tokens_left:
             raise Stop('model_budget')

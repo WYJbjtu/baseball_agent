@@ -90,6 +90,7 @@ def candidates(question,previous,run):
     if shared() and previous.get('conversation_context',{}).get('processing')!=processing():
         run.event('prior_scope_excluded')
         return {'question':question},{},False
+    run.context.history=previous.get('research_archive',[])
     memo=MemoryService.retrieve(previous)
     context={'question':question};ids={}
     if prior:=previous.get('conversation_context'):
@@ -141,6 +142,10 @@ def focus(run, initial, *, selected=False):
     if visuals:=prior.get('visuals'):
         conversation['previous_graphics']={f'v{i}':dict(kind=v['kind'],quote=v['quote'],unfinished=i in prior.get('missing_visuals',[]))
                                            for i,v in enumerate(visuals)}
+    if run.context.history and prior:
+        from .continuity import decision_hint
+        if choice:=decision_hint(run):
+            conversation['prior_editorial_choice_not_evidence']=choice
     if run.context.prior_lineup and prior:
         conversation['prior_editorial_order']='One hypothetical batting order available for an edit. No factual roster information.'
     if tables:=earlier.get('analytical_focus',{}).get('tables'):

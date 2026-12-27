@@ -1,5 +1,7 @@
 """Operator policy for fresh product invocations, never a client-selected endpoint."""
 from dataclasses import asdict, dataclass
+from contextvars import ContextVar
+import json
 import math
 import os
 import re
@@ -41,7 +43,60 @@ class RoleSettings:
         return params
 
 
+PROFILES = ('Light', 'Standard', 'Expert')
+EFFORTS = ('Low', 'Medium', 'High')
+
+
+def operator_pinned():
+    # Never claim an ordinary allocation for a custom experiment.
+    keys = ('MODEL', 'PROVIDER', 'THINKING', 'EFFORT', 'TEMPERATURE', 'TOP_P')
+    return any('BASEBALL_PRODUCT_'+key+suffix in os.environ for key in keys
+               for suffix in ('', *('_'+role.upper() for role in DEFAULTS)))
+
+
+@dataclass(frozen=True)
+class Selection:
+    profile: str | None
+    effort: str | None
+    processing: str
+    # Immutable, picklable, contains no secrets. Decode only inside the worker.
+    roles: str
+
+    def view(self):
+        return dict(profile=self.profile, effort=self.effort, processing=self.processing,
+                    roles=json.loads(self.roles))
+
+
+_active = ContextVar('active_roles', default=None)
+
+
+def snapshot(profile='Standard', effort='Medium'):
+    if profile not in PROFILES or effort not in EFFORTS:
+        raise Stop('Unknown research profile or thinking effort.')
+    if operator_pinned():
+        profile = effort = None
+    if profile == 'Expert' and not providers.shared():
+        raise Stop('Expert needs local research permission. Run ./start-local --setup and restart.')
+    roles = {role: asdict(resolve(role, profile, effort)) for role in DEFAULTS}
+    return Selection(profile, effort, providers.processing(), json.dumps(roles))
+
+
+def activate(selection):
+    """Called once in the single-turn spawn worker. No changes to the serving process."""
+    if providers.processing() != selection.processing:
+        raise Stop('Processing permission changed before launch.')
+    _active.set((selection, {role: RoleSettings(**raw) for role, raw in json.loads(selection.roles).items()}))
+
+
 def settings(role):
+    if current := _active.get():
+        if role not in current[1]:
+            raise Stop('unauthorized model role')
+        return current[1][role]
+    return resolve(role)
+
+
+def resolve(role, profile=None, preference=None):
     if role not in DEFAULTS:
         raise Stop('unauthorized model role')
     effort, output, context, images = DEFAULTS[role]
@@ -61,6 +116,10 @@ def settings(role):
     # Local research experiment. A shared operator pin still overrides the
     # profile; a role-specific pin wins over both. Pro is text only.
     default_model = 'deepseek-v4-pro' if local and role in ('semantic_interpreter','planner','web_research') else 'deepseek-flash'
+    if profile == 'Light':
+        default_model = 'deepseek-flash'
+    elif profile == 'Expert':
+        default_model = 'gpt-6.2-sol'
     name = option('MODEL', os.getenv('BASEBALL_PRODUCT_MODEL', default_model))
     selected = providers.provider(name)
     if option('PROVIDER', os.getenv('BASEBALL_PRODUCT_PROVIDER', selected)) != selected:
@@ -68,7 +127,8 @@ def settings(role):
     if selected == 'openai':
         if not local or not providers.shared():
             raise Stop('OpenAI requires local processing permission (research or common)')
-        effort = option('EFFORT', 'low')
+        adaptive = preference is not None and role in ('analytics', 'judge', 'composer')
+        effort = option('EFFORT', preference.lower() if adaptive else 'low')
         supported = {'low','medium','high','xhigh','max'}
         if name in ('gpt-6.1-terra','gpt-6-luna'):
             supported.add('none')
@@ -80,8 +140,12 @@ def settings(role):
         vision = number('VISION', int(bool(images)), 0, int(bool(images)))
         return RoleSettings(name, 'native', effort, number('OUTPUT',output,128,32768),
                             number('CONTEXT',context,8192,256000), slots if vision else 0,
-                            {}, recovery, False, selected)
+                            {}, recovery, adaptive, selected)
     thinking = option('THINKING', 'disabled' if role in ('semantic_interpreter','orchestrator','planner','web_research') else 'enabled')
+    if preference == 'Low':
+        effort = 'low'
+    elif preference == 'High' and role in ('analytics', 'judge', 'composer'):
+        effort = 'high'
     effort = option('EFFORT', effort)
     if name not in ('deepseek-flash','deepseek-v4-pro') or thinking not in ('enabled','disabled') or effort not in ('low','high','max'):
         raise Stop(f'invalid {role} model or thinking configuration')
@@ -120,7 +184,17 @@ def invocation(config, role, run, data):
             return {'thinking':{'type':'disabled'}}
         return params
     if not config.adaptive or run.limits.profile!='local':return params
+    preference = _active.get()[0].effort if _active.get() else None
+    if config.provider == 'openai':
+        if (run.finishing() or run.acquisition_stop or run.finalizing_for_capacity
+                or any(data.get(k) for k in ('format_errors','failed_selections','article_only',
+                                              'editorial_retry','selecting_order','counts_to_trace'))
+                or role == 'analytics' and run.analytical_feedback):
+            return {'reasoning': {'effort': 'low'}}
+        return params
     if role=='analytics':
+        if preference == 'Low' and not (run.analytical_feedback or data.get('format_errors')):
+            return {'thinking': {'type':'disabled'}}
         if data.get('format_errors'):return {'thinking':{'type':'disabled'}}
         if run.analytical_feedback:
             # A recovery call was itself direct; resume normal thinking for
@@ -150,6 +224,8 @@ def invocation(config, role, run, data):
         if data.get('selected_order') or data.get('editorial_retry') or data.get('selecting_order'):
             return direct
         if data.get('conflicts_not_findings') or len(data.get('visual_refs',[]))>1:return params
+        if preference == 'High' and (data.get('analysis_tables') or data.get('visual_refs')):
+            return params
         if data.get('reading_not_evidence',{}).get('deliverables'):
             return {**params,'reasoning_effort':'low'}
         # Mapping several scopes into an article or a requested diagram needs

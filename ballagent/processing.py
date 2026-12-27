@@ -58,6 +58,8 @@ def authorize(run,data):
             or run.pg_inventory or common() and (run.results or run.prior_originals or run.discoveries)):
         deny()
     if run.context.prior and run.context.prior.get('processing')!=processing():deny()
+    from .continuity import authorized
+    if not authorized(run,data):deny()
     if common() and (data.get('results') or data.get('native_rows') or data.get('passage_representations')):deny()
     if research():
         from .foundation_reader import analytical_sources
@@ -149,16 +151,23 @@ def verify_wire(run,role,body,openai,instructions,content,images):
             if tab.get('local_only') or url!='data:image/png;base64,'+tab['png']:deny()
     data=json.loads(actual[0]['text'] if images else actual,object_pairs_hook=unique_object)
     if data.get('attached_images_in_order',[])!=images:deny()
-    if run.diagnostics:
-        def visible(value):
-            if isinstance(value,dict):
-                ref=value.get('ref')
-                if isinstance(ref,str) and ref in run.tables and ('rows' in value or 'location_summary' in value):
-                    yield ref
-                for v in value.values():yield from visible(v)
-            elif isinstance(value,list):
-                for v in value:yield from visible(v)
-        refs=sorted(set(visible(data)))
-        run.event('verified_wire',role=role,processing=processing(),tables=refs,
-                  history=[k for k in refs if run.tables[k]['version'].get('retained_from')],
-                  feedback=len(data.get('recent_tools',[])),images=[m['ref'] for m in images])
+    tables=set();methods=set()
+    def collect(value):
+        if isinstance(value,dict):
+            ref=value.get('ref')
+            if isinstance(ref,str) and ref in run.tables:
+                if any(isinstance(value.get(k),(list,dict)) and value[k] for k in
+                       ('rows','location_summary','structured_sample','extrema_rows','full_table_summary')):
+                    tables.add(ref)
+                if value.get('method') or value.get('code'):methods.add(ref)
+            for v in value.values():collect(v)
+        elif isinstance(value,list):
+            for v in value:collect(v)
+    collect(data)
+    methods.update(k for k,v in data.get('prior_methods_by_ref',{}).items() if v.get('method'))
+    refs=sorted(tables)
+    run.event('verified_wire',role=role,processing=processing(),tables=refs,methods=sorted(methods),
+              history=[k for k in refs if run.tables[k]['version'].get('retained_from')],
+              discoverable=list(data.get('history_index',{})),
+              choices=[v['prior_entry'] for v in data.get('prior_choices_not_evidence',())],
+              feedback=len(data.get('recent_tools',[])),images=[m['ref'] for m in images])

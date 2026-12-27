@@ -172,7 +172,7 @@ def bindings(version):
     keys=('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns',
           'filters','role_columns','identity_columns','club_columns','season_column','subjects','display_ids','variants',
           'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','projected_arithmetic','groupings_sql','relations',
-          'population_metrics','population_scales','source_spans_not_census','statistical','projection_of','designated_side')
+          'population_metrics','population_scales','source_spans_not_census','statistical','projection_of','designated_side','rank_order')
     result={k:version[k] for k in keys if version.get(k)}
     if grains:={k:GRAINS[k] for k in version.get('relations',()) if k in GRAINS}:result['source_grains']=grains
     return result
@@ -345,8 +345,17 @@ def comparisons(tables):
     aids=[]
     def numeric(tab):
         version=tab.get('version',{})
+        # Standing columns order competitors but are not measurements.
+        # Neither row number nor a descending rank has a "higher" winner.
+        ignored=set(version.get('rank_columns',()))|set(version.get('circular_columns',()))
+        binding=version.get('statistical',{})
+        roles=[k for k,v in binding.get('groups',{}).items() if v=='role']
+        if roles and any(len({r[tab['columns'].index(k)] for r in tab['rows']})>1 for k in roles):
+            # Keep the scoped series in comparison.checked. A flat ranking
+            # would pool offensive and defensive credits.
+            return
         for i,key in sorted(enumerate(tab['columns']),key=lambda kv:kv[1] not in version.get('samples',{})):
-            if key in ('pitcher','batter','player_id','year','season','game_pk',version.get('season_column'),
+            if key in ignored or key in ('pitcher','batter','player_id','year','season','game_pk',version.get('season_column'),
                        *version.get('identity_columns',{}),*version.get('club_columns',{}),
                        *version.get('role_columns',{}).values(),*version.get('dimensions',()),*version.get('dimension_columns',{}).values()):continue
             values=[(n,r[i]) for n,r in enumerate(tab['rows']) if r[i] is not None]
@@ -358,6 +367,9 @@ def comparisons(tables):
     for ref,t in visible.items():
         if not 2<=len(t['rows'])<=40:continue
         clubs=t.get('version',{}).get('club_columns',{})
+        from .statistical import _metrics
+        binding=t.get('version',{}).get('statistical')
+        metrics=_metrics(binding) if binding and 'metrics' in binding else {}
         # Only name ranks for one row per bound club. A split or repeated
         # season is not a club ranking. Keep order positions for all tables.
         club_keys=[]
@@ -371,6 +383,10 @@ def comparisons(tables):
             groups={}
             for i,value in sorted(pairs,key=lambda p:-p[1]):groups.setdefault(value,[]).append(i)
             item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
+            if unit:=metrics.get(name,{}).get('unit'):
+                item['value_unit']=unit
+                if len(t['rows'])==2:
+                    item['row1_minus_row0_unit']='percentage points' if unit=='%' else unit
             if 3<=len(t['rows'])<=12 and t.get('labels') and len(pairs)==len(t['rows']):
                 ids=id_columns(t)&set(t['columns'])
                 if len(ids)==1:
@@ -411,7 +427,10 @@ def comparisons(tables):
         (ra,a),(rb,b)=visible.items();left=dict(numeric(a))
         changes={}
         av,bv=a.get('version',{}),b.get('version',{})
-        same_method=a.get('code') and a['code']==b.get('code') and a.get('inputs')==b.get('inputs')
+        same_method=(a.get('code') and a['code']==b.get('code') and a.get('inputs')==b.get('inputs')
+                     and a.get('source')==b.get('source') and
+                     all(av.get(key)==bv.get(key) for key in
+                         ('statistical','filters','measure_filters','relations','role_bindings','projection_of')))
         for k,p in numeric(b):
             if k not in left:continue
             # A shared alias is not a shared statistic. For derived measures
@@ -419,7 +438,7 @@ def comparisons(tables):
             label=av.get('measure_labels',{}).get(k)
             if label or k in bv.get('measure_labels',{}):
                 if label!=bv.get('measure_labels',{}).get(k) or av.get('units',{}).get(k)!=bv.get('units',{}).get(k):continue
-            elif not same_method:
+            if not same_method:
                 # For typed tables without SQL, the checked ratio itself may
                 # be the only native operation. Its operand positions must agree.
                 if (a.get('code') or b.get('code') or k in a['columns'] or a['columns']!=b['columns']
@@ -618,11 +637,21 @@ def display(ref, tab, budget):
             (f", inputs {', '.join(tab['inputs'])}" if tab['inputs'] else '') +
             (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]
     version=tab.get('version',{})
+    if binding:=version.get('statistical'):
+        # Use only verified field names and scalar bindings in the appendix.
+        # Full methods can contain untrusted text and are not published.
+        scope=binding.get('scope',{})
+        fixed=', '.join(f'{k}={value}' for k,value in sorted(scope.items())
+                        if type(value) is int or isinstance(value,str) and value.isalnum() and len(value)<=16)
+        data.append('Observation grain: '+binding['grain']+('. Fixed scope: '+fixed if fixed else '')+'.')
     if side:=version.get('designated_side'):
         data.append(f'Population restricted to the designated {side} side.')
     if labels:=version.get('measure_labels'):data.append('Measurements: '+', '.join(f'{k} = {v} ({version["units"][k]})' for k,v in labels.items()))
     if pairs:=version.get('ratio_components'):
         data.append('Count ratios: '+', '.join(f"{k} = {p['multiplier']} × {p['numerator']} / {p['denominator']}" for k,p in pairs.items()))
+    for key,order in version.get('rank_order',{}).items():
+        direction='high' if order['descending'] else 'low'
+        data.append(f"{key} is {order['mode']} rank on {order['column']} ({direction} first).")
     if warning:=version.get('binding_warning'):data.append(warning)
     for branch in version.get('variants',()):
         labels=branch.get('measure_labels',{})

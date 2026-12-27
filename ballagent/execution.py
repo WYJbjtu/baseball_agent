@@ -33,6 +33,7 @@ class Execution:
         self.jobs={};self.handles={};self.scanned={};self.pick=None;self.source_jobs=set();self.ranked=set();self.followups=set()
         self.research=None;self.research_spec=None;self.groups={}
         self.metadata={}  # scoped to this request's guarded catalog, never conversation evidence
+        self.independent_measurement=None  # exact user outcome for one scoped assignment
         self.fact_dependency=None  # a selected current prerequisite for this assignment only
 
     def ready(self, jobs):

@@ -99,6 +99,80 @@ def role_checks(tree):
                    'HAVING or another aggregate tests role. Split all role-specific credits and denominators by outing.')
 
 
+def grain_checks(tree):
+    """Local review cues where a query reduces credits at different grains."""
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+    from .foundation_catalog import TOTALS
+    from .sql_lineage import BATTER_CREDITS, LOG_TOTALS
+    for scope in traverse_scope(tree):
+        query=scope.expression
+        if not isinstance(query,exp.Select):continue
+        tables={alias:obj.name for alias,(_,obj) in scope.selected_sources.items() if isinstance(obj,exp.Table)}
+        relations=set(tables.values())
+        sums=[node for node in scope.walk() if isinstance(node,exp.Sum)]
+        dual={'appearances','player_seasons','team_seasons'}
+        if (len(tables)==1 and not query.args.get('joins') and relations & dual
+                and any(fields(agg) & set(TOTALS.split()) for agg in sums)
+                and not any(isinstance(n,exp.Column) and n.name.lower()=='role' for n in scope.walk())):
+            yield ('This total combines batter and pitcher rows. For a single perspective filter or group by role '
+                   'before adding credits. Check for duplicate contributions before using this total.')
+        if 'logs' in relations:
+            if any(isinstance(agg.this,exp.Column) and agg.this.name.lower() in ('runs','against')
+                   and tables.get(agg.this.table,'logs')=='logs' for agg in sums):
+                yield ('Team runs repeat on participant rows. Verify one contribution per gid and team before '
+                       'summing runs or runs allowed. SUM(DISTINCT runs) loses equal scores from different games.')
+            for ratio in (n for n in scope.walk() if isinstance(n,exp.Div)):
+                left,right=fields(ratio.this),fields(ratio.expression)
+                pitching=LOG_TOTALS.keys()-BATTER_CREDITS
+                if left & pitching and right & BATTER_CREDITS or right & pitching and left & BATTER_CREDITS:
+                    yield ('This ratio crosses pitching and batting credits. Check batting_strikeouts and pa '
+                           'against strikeouts and batters_faced. Keep intentional cross-role measures labeled.')
+                    break
+        if len(relations)<2 or not query.args.get('joins'):continue
+        grains={'pitches':1,'plate_appearances':2,'appearances':3,'logs':3,'games':4,
+                'player_seasons':5,'team_seasons':6}
+        finer=min((grains[t] for t in relations if t in grains),default=0)
+        for agg in sums:
+            if not isinstance(agg.this,exp.Column):continue
+            parent=tables.get(agg.this.table)
+            if (grains.get(parent,0)>finer and agg.this.name.lower() in (set(TOTALS.split()) | LOG_TOTALS.keys())):
+                yield (f'SUM of {parent} credits after joining finer rows may multiply contributions. '
+                       'Check counts before and after the join. Reduce each side to the shared key, '
+                       'or use EXISTS for eligibility only.')
+                break
+
+
+def interpretation_checks(tree):
+    """Explain the arithmetic without vetoing a novel method or introducing an extra pass."""
+    from sqlglot import exp
+    used=fields(tree)
+    if 'delta_run_exp' in used:
+        yield ('delta_run_exp is a batting-side change in runs. A positive offensive gain is adverse '
+               'for the pitcher. Follow any sign reversal in the formula and name the opportunity unit.')
+    if 'delta_home_win_exp' in used:
+        yield ('Home-side win expectancy change belongs to a PA. Check repetition across pitch rows '
+               'and batting side before attributing the sign or accumulating changes.')
+    if 'delta_pitcher_run_exp' in used:
+        yield 'Verify the sign and availability of delta_pitcher_run_exp separately before comparing perspectives.'
+    if any(agg.this.find(exp.Div) for agg in tree.find_all(exp.Avg)):
+        yield ('AVG of ratios gives each defined row one vote. For a pooled opportunity rate use sums '
+               'of matching components and compare eligibility, including zero and missing denominators.')
+    for window in tree.find_all(exp.Window):
+        rank=window.this
+        if not isinstance(rank,(exp.DenseRank,exp.Rank,exp.RowNumber)):continue
+        if isinstance(rank,exp.RowNumber):
+            yield 'ROW_NUMBER gives unique positions even for equal measurements. Verify ties before claiming a sole leader.'
+        elif isinstance(rank,exp.DenseRank):
+            yield 'DENSE_RANK counts distinct ordering keys. Competition rank skips positions after ties.'
+        if order:=window.args.get('order'):
+            if order.find(exp.Round):
+                yield 'Ranking uses rounded values. Compare unrounded measurements first unless rounded ties were intended.'
+            if len(order.expressions)>1 and not isinstance(rank,exp.RowNumber):
+                yield 'Ranks tie only on the full ordering key. Additional ID keys can split equal measurements.'
+        break
+
+
 def expression_checks(tree):
     from sqlglot import exp
     from .sql_lineage import LOG_TOTALS
@@ -135,6 +209,7 @@ def expression_checks(tree):
         if div.this.unnest()==base:
             yield 'Identical numerator and denominator. Check the population and any shadowed aliases.'
             break
+    yield from grain_checks(tree)
     yield from batting_checks(tree)
     yield from role_checks(tree)
 
@@ -189,6 +264,7 @@ def inspect(tree,out,version):
                       'over the intended population before ranking. A tie or missing coverage can be real.')
     if checks:
         version['review_calculation']=True
+    checks.extend(interpretation_checks(tree))
     used=fields(tree)
     if 'woba_value' in used:
         checks.append('If reporting a weighted rate, describe it as a source-weighted estimate and identify '

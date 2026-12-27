@@ -127,12 +127,14 @@ def _row(run, view, i, *, player_columns=None, table_ref=None):
         # offered proposal. An explicit [] requests no measures.
         columns=stats.preferred(b['metrics'],'batter' if b['grain']=='logs' else None)[:3]
     p.require(len(columns) == len(set(columns)), 'duplicate measure')
-    result = dict(source=source, years=tab['years'], year=scope['year'], grain=b['grain'], metrics={},
+    result = dict(source=source, sourceRow=f'{table_ref or view.ref}:{i}',
+                  years=tab['years'], year=scope['year'], grain=b['grain'], metrics={},
                   group=stats._labels(tab,scope), clauses=b['clauses'])
     text = ' '.join(b['clauses'])
     splits=[]
+    checked=stats._metrics(b)
     for j, name in enumerate(columns):
-        meta = b['metrics'][name]
+        meta = checked[name]
         if isinstance(view,Lineup):
             p.require(meta.get('credit_role','batter')=='batter', 'pitching credits are not batting measures')
         split=meta.get('split',{})

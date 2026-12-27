@@ -38,7 +38,11 @@ def save_once(path, value):
         os.fsync(stream.fileno())
     os.link(pending, path)  # atomic, never replaces a prior receipt
     pending.unlink()
-    directory = os.open(path.parent, os.O_DIRECTORY)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
+    directory = os.open(path, os.O_DIRECTORY)
     try:
         os.fsync(directory)
     finally:
@@ -162,8 +166,12 @@ def figures(run):
 
 
 def paused(state):
-    return state['provider_pause'] or (state.get('openai_paused') and any(
-        cfg['provider'] == 'openai' for cfg in role_settings.catalog().values()))
+    # The legacy provider_pause flag describes DeepSeek. Older shared
+    # snapshots have no scoped flag, so treat them conservatively.
+    if state['provider_pause'] and 'deepseek_paused' not in state:
+        return True
+    return any(state.get(cfg['provider']+'_paused', False)
+               for cfg in role_settings.catalog().values())
 
 
 def preflight(frozen, cases):
@@ -186,12 +194,15 @@ def preflight(frozen, cases):
         raise ValueError('empty manifest')
     limits = product.Limits.configured()
     state = product.status(limits)
+    available = False
     for job in frozen['jobs']:
         validate_job(job, cases[job['case']])
         with policy(job):
             product.credentials()
-            if paused(state):
-                raise SystemExit('provider paused')
+            if not paused(state):
+                available = True
+    if not available:
+        raise SystemExit('provider paused')
     product.configure_sources()
     if frozen.get('sources', sources()) != sources():
         raise ValueError('source policy changed')
@@ -248,6 +259,49 @@ def stop_on_exception(target):
         raise
 
 
+class InvestigationStopped(Exception):
+    """A claimed conversation cannot continue. Never resume or replay its sends."""
+
+
+@contextmanager
+def isolate(dest, interruptions):
+    try:
+        yield
+    except (InvestigationStopped, model.Stop) as exc:
+        if isinstance(exc, model.Stop) and str(exc) != 'product accounting unavailable':
+            raise  # Unclassified configuration or accounting failure.
+        save_once(dest / 'INTERRUPTED.json', dump(dict(reason=str(exc))))
+        interruptions.append(dest.name)
+        print('interrupted', dest.name, str(exc), flush=True)
+
+
+def save_turn(dest, i, result, run, limits):
+    metrics = telemetry.summary(run)
+    packet = dict(result=result, metrics=metrics, events=run.events)
+    try:
+        state = product.status(limits, run.id)
+    except model.Stop:
+        # Preserve the terminal answer under a distinct name. It cannot
+        # masquerade as a reconciled receipt. Every next job must pass
+        # its own ledger preflight and each dispatch still reserves first.
+        save_once(dest / f'{i}.terminal.json', dump(packet))
+        raise InvestigationStopped('accounting unavailable') from None
+    tools = state['research_tools']
+    usage = state['turn']
+    save_once(dest / f'{i}.json', dump(dict(**packet, usage=usage, tools=tools)))
+    sends = len(metrics['model_sends'])
+    print('end', dest.name, i, metrics['latency_ms'], sends, metrics['stop'], flush=True)
+    if usage['sends'] < sends:
+        raise SystemExit('missing mandatory ledger receipts')
+    if (usage['unsettled'] or metrics['model_errors'] or usage['sends'] != sends
+            or any(t['state']=='unknown' or t['estimated_micro_usd'] is None for t in tools)):
+        raise InvestigationStopped('check unsettled usage')
+    if metrics['stop'] in ('worker_unavailable', 'worker_error', 'deadline', 'cancelled'):
+        raise InvestigationStopped('worker interrupted')
+    if paused(state):
+        raise InvestigationStopped('provider paused')
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -269,32 +323,40 @@ def main():
 
     def guard():
         check_storage(target)
-        if cancelled.is_set() or (target / 'STOP').exists() or paused(product.status(limits)):
+        if cancelled.is_set() or (target / 'STOP').exists():
             raise SystemExit('study paused')
+        return not paused(product.status(limits))
 
     # Component trials have no delivery worker. Allow an in-flight request to
     # settle after cancellation, but suppress any subsequent model call.
     send = model.complete
 
     async def controlled(*args, **kwargs):
-        guard()
+        if not guard():
+            raise model.Stop('provider paused')
         return await send(*args, **kwargs)
 
+    interruptions = []
     for job in frozen['jobs']:
-        with policy(job):
-            guard()
         name = job['name']
+        with policy(job):
+            if not guard():
+                print('unclaimed', name, 'provider paused', flush=True)
+                interruptions.append(name)
+                continue
         dest = target / name
         dest.mkdir(mode=0o700)  # claim before first send, including crash and interrupted paths
         case = cases[job['case']]
         print('start', name, flush=True)
         history = stores.ConversationStore()
-        with stop_on_exception(target), policy(job):
+        with stop_on_exception(target), isolate(dest, interruptions), policy(job):
+            sync_directory(target)  # persist the claim before any request
             product.credentials()  # load a scoped local file again after restoring the preflight environment
             save_once(dest / 'job.json', dump(dict(job=job, roles=role_settings.catalog(), sources=sources(),
                 manifest=sha256(args.manifest.read_bytes()).hexdigest(), refused=sorted(delivery._refused_sources))))
             for i, question in enumerate(case.get('questions', [None])):
-                guard()
+                if not guard():
+                    raise InvestigationStopped('provider paused')
                 run = limits.run()
                 run.diagnostics = True
                 save_once(dest / f'{i}.id', run.id)
@@ -302,7 +364,6 @@ def main():
                     with patch.object(delivery, '_worker', partial(worker, treatment=job['variant'], stop=target / 'STOP')):
                         answer = delivery.deliver(question, run, previous=history.get(name),
                                                   progress=lambda _: None, cancel=cancelled)
-                    history.commit(name, question, run)
                     result = dict(answer=answer, presentation=run.presentation, figures=figures(run),
                                   visuals=visual_delivery.report(run))
                 else:
@@ -317,16 +378,15 @@ def main():
                                 result = asyncio.run(execute(case, job['variant'], run))
                     except model.Stop as exc:
                         result = dict(error=str(exc))
-                    product.record_turn(run)
-                metrics = telemetry.summary(run)
-                state = product.status(limits, run.id)
-                tools = state['research_tools']
-                save_once(dest / f'{i}.json', dump(dict(result=result, metrics=metrics, events=run.events,
-                                                        usage=state['turn'], tools=tools)))
-                print('end', name, i, metrics['latency_ms'], len(metrics['model_sends']), metrics['stop'], flush=True)
-                if (state['turn']['unsettled'] or metrics['model_errors'] or paused(state)
-                        or any(t['state'] == 'unknown' or t['estimated_micro_usd'] is None for t in tools)):
-                    raise SystemExit('check settlement before any further work')
+                    try:
+                        product.record_turn(run)
+                    except model.Stop:
+                        run.event('turn_metrics_unavailable')
+                save_turn(dest, i, result, run, limits)
+                if job['experiment']=='A':
+                    history.commit(name, question, run)
+    if interruptions:
+        raise SystemExit(f'{len(interruptions)} interrupted or unclaimed jobs; inspect before continuing')
 
 
 if __name__ == '__main__':

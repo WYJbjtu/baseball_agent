@@ -309,10 +309,21 @@ async def _post(run,operation,payload):
     if endpoint in run.web_closed:raise ToolFailure('tool stopped for this request')
     if product.blocked_input(key):raise QueryError('previously rejected input; choose a different request')
     ua=source_http.identity(DEEPSEEK)
+    receipt=None
+    def reserve():
+        nonlocal receipt
+        from .interactive import InteractiveLimit
+        try:
+            receipt=product.reserve_tool(run.id,operation,key,run=run,
+                interactive_turn=getattr(run.product_meter,'selection',None) is not None)
+        except InteractiveLimit as exc:
+            run.web_closed.add(endpoint)
+            run.event('tool_budget_stop',operation=operation)
+            raise ToolFailure('Standalone tool limit reached. Use other eligible evidence.') from exc
     try:
-        async with access.allocation(DEEPSEEK,run,operation=operation) as observe:
+        async with access.allocation(DEEPSEEK,run,operation=operation,reserve=reserve) as observe:
             start=monotonic();status=None;cost=None;state='unknown';info={};headers={};body=None
-            receipt=product.reserve_tool(run.id,operation,key)
+            if receipt is None:raise Stop('missing tool reservation')
             def record(http,response_headers,*,code=None,kind=None):
                 nonlocal status,info,headers
                 status=http;headers=response_headers
