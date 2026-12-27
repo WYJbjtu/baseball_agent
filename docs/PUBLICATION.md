@@ -46,6 +46,10 @@ This update starts from public `4cc01b8dfcb61e5ce1cfdb6a6450a18232d87f3f`. The o
 
 This review starts from public `6ab92bcc7ec44fd24155bab6fbb62ce0c1b8a0ed`. New shareable files: `ballagent/sql_release.py`, `ballagent/statistical.py`, `tests/test_{aggregate_release,research_yield,statistical_visuals,subject_discovery}.py` and the [engineering report](engineering/RESEARCH_YIELD.md). Other edits are to existing public runtime, browser, tests and documentation files. The report describes aggregate observations and costs, not actual conversations, model output, private scripts, screenshots, traces, databases, usage records or configuration. Publish only the reviewed paths from the committed revision on the separate public history, identified by the `Development-Revision:` trailer.
 
+## Architecture, model and context study
+
+This sync begins at public `a03491171a46d8fa3bdf4feaf1030e531b1dccb2`. Export the [engineering study](engineering/ARCHITECTURE_MODEL_CONTEXT_ABLATION.md), this note, `tools/ablation.py`, `tools/ablation_{single,decision,composition,scores}.py` and the four corresponding synthetic `tests/test_ablation_*.py` files. Keep private schedules, evaluation questions, keys, local configuration, source data, generated answers, images, traces, ledgers and development history out of the export. Record the source revision through the `Development-Revision:` trailer on the separate public parent. This publication leaves runtime and startup behavior unchanged. Independent product acceptance remains open.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
