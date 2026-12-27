@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from ballagent import product
+from ballagent import product, providers
 from tools.ablation import load
 from tools.ablation_scores import continuation_pins
 
@@ -78,6 +78,9 @@ def reconcile(manifest, directory, subsets=()):
                     if not row['send'] or row['model']!=config['roles'][row['role']]['model']:
                         raise ValueError('unmatched allocation')
                     settled = row['state']=='settled'
+                    if (settled and frozen['processing']=='research' and
+                            not providers.matches_response(row['model'],row['returned'])):
+                        raise ValueError('unverified response identity')
                     if send is not None:
                         keys = check if settled else ('provider','model','role','pricing_version')
                         if (bool(send.get('settled')) != settled or

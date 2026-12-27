@@ -8,6 +8,12 @@ from .providers import common, research, shared, processing
 from .runtime import Stop
 
 
+def archive_measurement(row):
+    """Recognize only the native observation produced by the season reader."""
+    from .domain import Observation
+    return isinstance(row,Observation) and row.source==f'mlb_statcast_{row.scope.year}.parquet'
+
+
 def allowed_table(run,table):
     from .foundation_reader import logs_allowed
     version=table.get('version',{})
@@ -56,7 +62,8 @@ def authorize(run,data):
     if research():
         from .foundation_reader import analytical_sources
         if run.results and 'pitches' not in analytical_sources(run):deny()
-        if any(getattr(row,'source','')=='postgres' for row in run.results):deny()
+        from .domain import Missing
+        if any(not isinstance(row,Missing) and not archive_measurement(row) for row in run.results):deny()
     for doc in run.documents.values():
         if doc.records and doc.fetched_from==retrosheet.SOURCE and retrosheet.available(run):continue
         if common():deny()

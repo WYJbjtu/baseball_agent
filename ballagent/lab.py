@@ -548,7 +548,12 @@ def tool(a,work,entities,defer=False):
     for ref in dict.fromkeys([*a.input_artifacts, *sorted(names & run.tables.keys())]):
         if ref in run.tables:inputs[ref]=run.tables[ref]
         elif ref.startswith('r') and int(ref[1:])<len(run.results) and hasattr(r:=run.results[int(ref[1:])],'value'):
-            inputs[ref]={'columns':['player_id','value','samples','year','metric'],'rows':[[r.player_id,r.value,r.samples,r.scope.year,r.scope.metric]],'source':r.source,'years':[r.scope.year],'inputs':[],'code':'typed measurement'}
+            from .processing import archive_measurement
+            inputs[ref]={'columns':['player_id','value','samples','year','metric'],
+                         'rows':[[r.player_id,r.value,r.samples,r.scope.year,r.scope.metric]],
+                         'source':r.source,'years':[r.scope.year],'inputs':[],'code':'typed measurement','version':{}}
+            if research() and archive_measurement(r):
+                inputs[ref].update(source='parquet',version=dict(processing=processing(),source_relations=['pitches']))
         else:raise ToolError('unknown request artifact '+ref)
     for table in inputs.values():
         if reason:=input_restriction(run,table):raise ToolError(reason)

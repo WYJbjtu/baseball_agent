@@ -10,6 +10,7 @@ from pydantic import Field
 from . import archive
 from .domain import Lookup, Scope, Observation, SeasonFilters, filters, normal
 from .execution import record
+from .providers import research
 
 DIMENSIONS = {'pitch':'pitch_type','month':'game_date','batter_side':'stand','pitcher_hand':'p_throws'}
 MEANS = {'mph':'release_speed','rpm':'release_spin_rate','plate_x_ft':'plate_x','plate_z_ft':'plate_z',
@@ -74,6 +75,7 @@ def execute(spec,work,bindings):
     except (OSError,ValueError,KeyError,OverflowError,pa.ArrowException):return 'partition could not be grouped safely'
     # Publish each independently grounded subject as ONE native artifact. Null group keys
     # remain in the row count and percentage denominator, not a made-up pitch category.
+    protect=research();withheld=set()
     for key,(name,expected,origin,parent) in bindings.items():
         if len(ids[key])!=1 or expected is not None and ids[key]!={expected}:
             limitations.append(name+': no unique matching season identity');continue
@@ -83,7 +85,13 @@ def execute(spec,work,bindings):
         if not total:limitations.append(name+': no matching pitch rows');continue
         detail=[]
         for keys,(n,sums,counts) in sorted(rows,key=lambda item:-item[1][0]):
-            values={m:round(sums[m]/counts[m],2) if counts[m] and math.isfinite(sums[m]) else None for m in means}
+            values={}
+            for m in means:
+                if protect and counts[m]==1:
+                    withheld.add(m)
+                    values[m]=None
+                else:
+                    values[m]=round(sums[m]/counts[m],2) if counts[m] and math.isfinite(sums[m]) else None
             detail.append({**dict(zip(groups,keys)), 'rows':n,'usage_pct':round(n*100/total,2),
                            **{m:[v,counts[m]] for m,v in values.items()}})
         scope=Scope(**spec.selection(),player=name,metric='pitch_rows')
@@ -93,4 +101,7 @@ def execute(spec,work,bindings):
         if origin=='picked observation':
             run.selection['lookups'].append(i)
             if parent in run.origins:run.origins[i]=run.origins[parent]
+    if withheld:
+        limitations.append('Single-observation means stay local. A null mean with measured count 1 '
+                           'indicates a withheld value for '+', '.join(sorted(withheld)))
     return '; '.join(limitations) or None

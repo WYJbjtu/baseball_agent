@@ -550,6 +550,24 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             else:
                 if reads==used and not release_blocker(parsed,{},pitch_columns=cols):
                     compiled,pivot_check=checked,hint
+    from .providers import research
+    witness=False
+    if research() and source=='parquet' and 'pitches' in native and not (local or spatial_meta):
+        from . import sql_observation
+        probe,reason=sql_observation.probe(tree,cols)
+        if probe is not None:
+            try:
+                checked,reads,parsed=compile_query(probe.sql(dialect='duckdb',identify=True),'parquet',allowed)
+            except ToolError:
+                reason=sql_observation.UNVERIFIED
+            else:
+                if pivot_check or reads!=used or release_blocker(parsed,inputs,pitch_columns=cols):
+                    reason=sql_observation.UNVERIFIED
+                else:
+                    compiled,witness=checked,True
+        if reason:
+            local=True
+            scope_info['release_feedback']=reason
     command=f'SELECT * FROM ({compiled}) AS measured_result LIMIT {MAX_ROWS+1}'
     if source=='postgres':
         if any(inputs[k].get('local_only') for k in used & inputs.keys()):raise ToolError('local-only inputs cannot be forwarded to another source')
@@ -586,6 +604,13 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     out,stamps,spans=run_query(run,source,command=command,root=str(work.root) if source=='parquet' else None,
         years=years,relations=sorted(native),columns=list(cols),spatial=spatial_meta,disclose=not local and not private_input,
         inputs={ref:{k:inputs[ref][k] for k in ('columns','rows')} for ref in used & inputs.keys()})
+    if witness:
+        if out['columns'].pop()!=sql_observation.MARK or any(type(row[-1]) is not bool for row in out['rows']):
+            raise ToolError(sql_observation.UNVERIFIED)
+        flags=[row.pop() for row in out['rows']]
+        if any(flags):
+            local=True
+            scope_info['release_feedback']=sql_observation.HINT
     if pivot_check:
         if out['columns'].pop()!=sql_pivot.MARK or any(type(row[-1]) is not bool for row in out['rows']):
             raise ToolError('Unverified pivot shape. Use explicit grouped columns and distinct aliases.')

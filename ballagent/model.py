@@ -294,7 +294,8 @@ async def complete(role, instructions, data, schema, run: Run):
                             result=await responses.stream_response(resp,run,output)
                         else:
                             from .model_stream import article
-                            result=await article(resp,run,{str(n) for n in data.get('basis_lines',[])},output)
+                            result=await article(resp,run,{str(n) for n in data.get('basis_lines',[])},output,
+                                                 expected=model_name if shared and providers.research() else None)
                     else:
                         raw = bytearray()
                         async for chunk in resp.aiter_raw(8192):
@@ -307,6 +308,8 @@ async def complete(role, instructions, data, schema, run: Run):
                 result = responses.envelope(result,model_name)
             if not isinstance(result,dict) or result.get('error') is not None:
                 raise Stop('invalid_model_envelope')
+            if shared and providers.research() and not openai and not providers.matches_response(model_name,result.get('model')):
+                raise Stop('unexpected_response_model')
             if meter is not None and len(result['choices']) != 1:
                 raise Stop('invalid_model_output')
             choice = result['choices'][0]

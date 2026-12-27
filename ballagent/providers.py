@@ -1,5 +1,6 @@
 """Closed model catalog. No URL, tools or credential choice in cognitive payloads."""
 import os
+import re
 from .runtime import Stop
 
 # Standard service, short context. Nano-USD per token, including the 30-minute
@@ -20,6 +21,13 @@ def provider(model):
     if model in DEEPSEEK:
         return 'deepseek'
     raise Stop('unsupported model selection')
+
+
+def matches_response(requested, returned):
+    """DeepSeek must echo the pin. Responses may identify its dated snapshot."""
+    if not isinstance(returned,str):return False
+    if requested in DEEPSEEK:return returned==requested
+    return requested in OPENAI and bool(re.fullmatch(re.escape(requested)+r'(?:-\d{4}-\d{2}-\d{2})?',returned))
 
 
 def processing():

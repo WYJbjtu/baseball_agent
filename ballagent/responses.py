@@ -1,9 +1,8 @@
 """Foreground Responses protocol. The caller owns dispatch, cancellation and settlement."""
 import json
-import re
 
 from .runtime import Stop
-from .providers import cost
+from .providers import cost, matches_response
 
 URL = 'https://api.openai.com/v1/responses'
 
@@ -121,7 +120,7 @@ async def stream_response(response, run, output):
 
 def envelope(result, model):
     """Normalize final assistant text only. No tool output or reasoning crosses this boundary."""
-    if not re.fullmatch(re.escape(model)+r'(?:-\d{4}-\d{2}-\d{2})?', result['model']):
+    if not matches_response(model, result.get('model')):
         raise Stop('unexpected_response_model')
     if result.get('service_tier','default') != 'default':
         raise Stop('unexpected_service_tier')

@@ -25,7 +25,7 @@ async def events(response, limit):
     if pending.strip() or not done:raise Stop('incomplete_model_stream')
 
 
-async def article(response, run, allowed, output):
+async def article(response, run, allowed, output, *, expected=None):
     from .model import unique_object
     from .product_composer import publishable, render
     from .presentation import stream_text
@@ -36,6 +36,9 @@ async def article(response, run, allowed, output):
     async for payload in events(response, max(1_000_000,output*1024)):
         chunk=json.loads(payload,object_pairs_hook=unique_object)
         if not isinstance(chunk,dict) or chunk.get('error') is not None:raise Stop('invalid_model_envelope')
+        # Bind the stream before showing any preview. A later chunk may omit
+        # the name, but cannot change or retract the original identity.
+        if expected and chunk.get('model',name)!=expected:raise Stop('unexpected_response_model')
         if chunk.get('model'):name=chunk['model']
         if chunk.get('usage') is not None:
             if usage is not None or not isinstance(chunk['usage'],dict):raise Stop('invalid_model_usage')
