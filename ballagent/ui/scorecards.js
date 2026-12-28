@@ -1,7 +1,7 @@
 'use strict';
 // View records are already resolved by their caller. No source reads, joins by
 // name, or guesses about clubs, game state, slot order or statistical scope.
-globalThis.ScorecardViews=({el,catalog,club,clubHeader,monogram,affiliation,photoCredits,
+globalThis.ScorecardViews=({el,catalog,club,clubHeader,clubMark,affiliation,photoCredits,
   identityPhoto,resolvePortrait,measures,requireValue,render})=>{
   const join=(...fields)=>fields.filter(x=>x!=null && x!=='').join(' · ');
   function dated(code,year){
@@ -51,7 +51,7 @@ globalThis.ScorecardViews=({el,catalog,club,clubHeader,monogram,affiliation,phot
           const t=club(code);
           if(clubs.length===1)card.style.setProperty('--club',t.color);
           const tag=el('span','file-team');
-          tag.append(monogram(t,team.abbreviation),el('strong','',team.name));
+          tag.append(clubMark(t,team.abbreviation,d.year),el('strong','',team.name));
           strip.append(tag);
         }
         card.append(strip);
@@ -136,7 +136,11 @@ globalThis.ScorecardViews=({el,catalog,club,clubHeader,monogram,affiliation,phot
       const line=el('div','game-side'),info=d[side],team=dated(info.team,d.year);
       requireValue(info.team);
       line.append(el('span','kicker',side));
-      if(team)line.append(monogram(club(team.team),team.abbreviation));
+      if(team){
+        const t=club(team.team);
+        line.style.setProperty('--club',t.color);
+        line.append(clubMark(t,team.abbreviation,d.year));
+      }
       const identity=el('div','game-team');
       identity.append(el('strong','',team?.name || info.team));
       if(info.starter)identity.append(el('div','scope','Starter · '+info.starter));
@@ -193,8 +197,11 @@ globalThis.ScorecardViews=({el,catalog,club,clubHeader,monogram,affiliation,phot
       box.append(table);
     }
     if(gone.length || added.length){
+      const single=gone.length===1 && added.length===1;
+      if(single)box.append(el('div','change-role',added[0].name+' replaces '+gone[0].name));
+      else if(gone.length && added.length)box.append(el('div','scope','Group changes · no individual pairing established'));
       const pair=el('div','change-groups');
-      for(const [label,people] of [['Out',gone],['In',added]]){
+      for(const [label,people] of [['Outgoing',gone],['Incoming',added]]){
         if(!people.length)continue;
         const column=el('div','change-column');
         column.append(el('div','kicker',label));
@@ -202,7 +209,7 @@ globalThis.ScorecardViews=({el,catalog,club,clubHeader,monogram,affiliation,phot
           column.append(el('strong','',p.name),el('div','scope',assign(p)));
           if(p.metrics && Object.keys(p.metrics).length)column.append(measures(p,{}));
         }
-        if(pair.children.length)pair.append(el('span','switch-arrow','→'));
+        if(pair.children.length)pair.append(el('span','switch-arrow',single?'→':''));
         pair.append(column);
       }
       box.append(pair);

@@ -22,7 +22,7 @@ globalThis.Scorebook=(()=>{
   }
   let pending;
   function load(){
-    const files=['players','identities','affiliations','season-clubs','parks','templates'];
+    const files=['players','identities','affiliations','season-clubs','parks','templates','marks'];
     if(globalThis.ScorecardViews)files.push('club-eras');
     return pending??=Promise.all(files.map(async key=>{
       try{catalog[key]=await read(key);}catch{catalog[key]={};}
@@ -178,6 +178,30 @@ globalThis.Scorebook=(()=>{
     mark.title='Editorial monogram · club ID '+t.id;
     return mark;
   }
+  // A dated record can only use a mark licensed for that same club and era.
+  // Undated nameplates have their own explicitly supplied asset.
+  function clubMark(t,abbr=t.code,year=null,surface='light'){
+    const marks=Array.isArray(catalog.marks)?catalog.marks:[];
+    const candidates=marks.filter(m=>m?.club_id===t.id && /^[a-f0-9]{64}$/.test(m.sha256) &&
+      (year===null?m.first===null && m.last===null:positive(year) && m.first<=year && year<=m.last));
+    for(const variant of ['cap','uniform','primary']){
+      for(const background of [surface,'either',surface==='light'?'dark':'light']){
+        const asset=candidates.find(m=>m.variant===variant && m.surface===background);
+        if(!asset)continue;
+        const image=el('img','club-mark '+(background==='either'?surface:background));
+        image.alt=abbr;
+        image.title=[abbr,year,variant,asset.credit].filter(Boolean).join(' · ');
+        image.addEventListener('error',()=>image.replaceWith(monogram(t,abbr)),{once:true});
+        image.src='/assets/marks/'+asset.sha256+'.png';
+        return image;
+      }
+    }
+    return monogram(t,abbr);
+  }
+  function seasonMark(team,year){
+    const span=catalog['club-eras']?.[team.code]?.find(([start,end])=>start<=year && year<=end);
+    return span?clubMark(team,span[2],year):null;
+  }
   function identities(data,refs,selectedPhotos){
     const group=el('div','identities'),credits=photoCredits();
     for(const [i,d] of data.entries()){
@@ -186,7 +210,7 @@ globalThis.Scorebook=(()=>{
       if(d.team){
         const t=club(d.team);
         requireValue(t && refs[i]==='team:'+t.code && !d.player && t.name===d.name);
-        const code=monogram(t);
+        const code=clubMark(t);
         card.style.setProperty('--club',color(t.color));card.append(code);
         bio.append(el('div','kicker','Club'),el('h3','',d.name));
       }else{
@@ -261,7 +285,9 @@ globalThis.Scorebook=(()=>{
     side.append(credits.portrait(player,name));
     const meta=el('div','kicker',series?'Player profile':data.role);
     if(codes.length===1 && !series){
-      const teamLink=link(codes[0],clubYear.url);
+      const mark=team && !pooled && seasonMark(team,data.year);
+      const teamLink=link(mark?'':codes[0],clubYear.url);
+      if(mark)teamLink.append(mark);
       meta.append(clubYear.scoped?'  /  Sample club · ':'  /  Season affiliation · ',teamLink);
     }
     const title=el('h3','',name);
@@ -277,9 +303,11 @@ globalThis.Scorebook=(()=>{
       for(const row of series){
         requireValue(row.player===data.player && positive(row.year) && ['pitcher','batter'].includes(row.role));
         const line=el('div','profile-line'), heading=el('div');
-        heading.append(el('div','kicker',[row.year,row.role,row.team,positive(row.rank) && `#${row.rank}`].filter(Boolean).join(' · ')),
+        const team=club(row.team), mark=team && seasonMark(team,row.year);
+        heading.append(el('div','kicker',[row.year,row.role,!mark && row.team,positive(row.rank) && `#${row.rank}`].filter(Boolean).join(' · ')),
           el('div','scope',[row.period,scopeLabel(row.filters)].filter(Boolean).join(' · ')),
           row.measurement?method({...row.measurement,metrics:row.metrics}):el('div','attribution',row.source));
+        if(mark)heading.firstChild.prepend(mark);
         line.append(heading,measures(row,spec));card.append(line);
       }
     }else card.append(measures(data,spec));
@@ -375,7 +403,8 @@ globalThis.Scorebook=(()=>{
     if(spec.subject?.name){
       const who=el('div','chart-subject',spec.subject.name);
       const team=spec.subject.year && club(spec.subject.team);
-      if(team && team.season===spec.subject.year)who.prepend(monogram(team));
+      const mark=team && seasonMark(team,spec.subject.year);
+      if(mark)who.prepend(mark);
       caption.prepend(who);
     }
     fig.append(caption);
@@ -394,6 +423,12 @@ globalThis.Scorebook=(()=>{
         mark.style.marginLeft=(Math.min(v.value??0,0)-lo)/span*100+'%';track.append(mark);
         row.append(el('span','',[scope(d),tags(metrics[i].split)].filter(Boolean).join(' · ')),track,el('b','',value(v)),el('span','sample',sample(v)));
         list.append(row);
+      }
+      if(Array.isArray(spec.gameday_zones) && spec.gameday_zones.length===data.length){
+        const cells=data.map((row,i)=>({zone:spec.gameday_zones[i],n:row.values[0].value}));
+        const map=render({v:1,kind:'zones',refs:['map'],compact:true},{map:{
+          cells,mode:'aggregate',scope:'Returned groups only',unclassified:cells.find(c=>c.zone==null)?.n}});
+        if(!map.classList.contains('unavailable'))fig.append(map);
       }
       fig.append(list);
     }else{
@@ -564,7 +599,7 @@ globalThis.Scorebook=(()=>{
     const p=venue(spec.venue),team=club(p.team);
     requireValue(team && spec.team===team.id && team.venue===p.id && (spec.season==null || spec.season===p.season));
     const box=el('section','park-profile'),panel=el('div','park-text');
-    const clubLine=el('div','team'),code=monogram(team);
+    const clubLine=el('div','team'),code=clubMark(team,team.code,p.season);
     const bio=el('div');bio.append(el('div','kicker',p.period),el('h3','',team.name));clubLine.append(code,bio);
     panel.append(clubLine,el('h2','',p.name),el('div','city',p.city),el('p','',p.feature));
     const dims=el('dl','dimensions');
@@ -582,7 +617,7 @@ globalThis.Scorebook=(()=>{
     requireValue(t && d.teamId===t.id && short(d.name,90) && /^[A-Z]{2,3}$/.test(d.abbreviation) &&
       (d.year==null?t.name===d.name:positive(d.year)));
     const header=el('div',badge?'club-heading badge':'club-heading');
-    header.append(monogram(t,d.abbreviation));
+    header.append(clubMark(t,d.abbreviation,d.year));
     const who=el('div','bio');
     if(!badge)who.append(el('div','kicker',[d.year,'Club '+d.teamId].filter(Boolean).join(' · ')));
     who.append(el(badge?'strong':'h3','',[d.name,badge && d.year].filter(Boolean).join(' · ')));
@@ -704,11 +739,11 @@ globalThis.Scorebook=(()=>{
     for(const [id,photo] of photos)rememberPhoto(selectedPhotos,id,photo);
     return box;
   }
-  // Optional browser implementations. Only the gallery loads these modules.
+  // Optional browser implementations. The desk and examples share these modules.
   // Server selectors, reviewed records and request-bound placement stay independent.
   let extensions;
   function library(){
-    const helpers={el,catalog,number,color,pitchNames,render,club,clubHeader,monogram,affiliation,
+    const helpers={el,catalog,number,color,pitchNames,render,club,clubHeader,clubMark,affiliation,
       photoCredits,identityPhoto,resolvePortrait,measures,requireValue};
     return extensions??=Object.assign(Object.create(null),...[globalThis.ScorecardViews,
       globalThis.FieldViews,globalThis.PitchViews].filter(Boolean).map(create=>create(helpers)));
@@ -720,7 +755,31 @@ globalThis.Scorebook=(()=>{
       if(spec.kind==='park')return profile(spec);
       requireValue(Array.isArray(spec.refs) && spec.refs.length>0 && spec.refs.length<=(spec.kind==='chart'?120:10));
       const data=spec.refs.map(ref=>{requireValue(typeof ref==='string' && Object.hasOwn(artifacts,ref));return artifacts[ref];});
-      if(spec.kind==='lineup')return battingOrder(data,spec,selectedPhotos);
+      if(spec.kind==='lineup'){
+        // Validate the entire order before deriving any shorter view. Preserve
+        // individual method details and qualifications when they differ.
+        const order=battingOrder(data,spec,selectedPhotos);
+        try{
+          if(spec.display==='compact' && data.every(d=>!d.role && !d.observedSide) &&
+              (sameMethod(data) || data.every(d=>!d.measurement))){
+            const rows=data.map(d=>({...d,unresolved:d.nameOnly,metrics:d.measurement?.metrics}));
+            const card=library().orders({compact:true},[{
+              mode:spec.mode,title:spec.mode==='recorded'?'Starting order':'Batting order',
+              side:spec.vs && 'vs '+spec.vs+'HP',team:spec.team?.team,year:spec.year,
+              order:rows,scope:order.querySelector('.order-status')?.textContent
+            }]);
+            if(sameMethod(data))card.firstChild.append(method(data[0].measurement,data));
+            return card;
+          }
+          if(spec.display==='alignment' && spec.mode!=='recorded' &&
+              data.every(d=>d.position && !d.nameOnly)){
+            const assignments=data.filter(d=>d.position!=='DH').map(({position,player,name})=>({position,player,name}));
+            const scope=assignments.length===8?'DH bats only · pitcher outside the batting nine':'';
+            order.append(library().alignment({},[{mode:'proposed',scope,assignments}]));
+          }
+        }catch{ /* An optional layout failure leaves the checked order intact. */ }
+        return order;
+      }
       if(spec.kind==='team')return teamCard(data,spec);
       if(spec.kind==='identity')return identities(data,spec.refs,selectedPhotos);
       if(spec.kind==='locations')return locations(data,spec);
@@ -731,6 +790,18 @@ globalThis.Scorebook=(()=>{
         const view=library()[spec.kind];
         requireValue(typeof view==='function');
         return view(spec,data);
+      }
+      if(spec.display==='profile' && data.every(d=>positive(d.year) && positive(d.player))){
+        try{
+          const files=library().profile(spec,data);
+          data.forEach((d,i)=>{
+            const card=files.children[i];
+            if(d.rank)card.querySelector('.bio').prepend(el('span','kicker','Rank '+d.rank));
+            if(d.measurement)card.append(method({...d.measurement,metrics:d.metrics}));
+            rememberPhoto(selectedPhotos,d.player,cardPhoto(d));
+          });
+          return files;
+        }catch{ /* Fall through to the ordinary statistical card. */ }
       }
       const group=el('div',spec.compact && !spec.profile?'lineup compact':'lineup');
       const credits=photoCredits(),photos=new Map();

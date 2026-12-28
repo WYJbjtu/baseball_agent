@@ -189,12 +189,27 @@ def credit_controls(browser):
     print('Shared source notices, copy, links, credited PNG, print and reset passed at 1280/390/320')
 
 
+def open_section(page, key):
+    section=page.locator(f'#sections a[href="#{key}"]')
+    category=section.locator('..').get_attribute('data-category')
+    if not section.is_visible():
+        if page.is_visible('#category'):
+            page.select_option('#category',label=category)
+        else:
+            page.locator('#categories').get_by_text(category,exact=True).click()
+        section.wait_for()
+    section.click()
+    page.wait_for_selector(f'#sections a[href="#{key}"][aria-current=page]')
+    assert page.locator('#categories a[aria-current=true]').text_content()==category
+    assert page.locator('#category option:checked').text_content()==category
+    assert 2<=page.locator('#sections a:visible').count()<=3
+
+
 def gallery_controls(page, capture, width):
     """Exercise the shipped packets, controls and gallery-only registration."""
     for key, count in [('games',3),('clubs',3),('profiles',4),('orders',5),('changes',4),
                        ('defense',2),('events',3),('spray',2),('pitch',5),('sequences',5),('charts',4)]:
-        page.click(f'#sections a[href="#{key}"]')
-        page.wait_for_selector(f'#sections a[href="#{key}"][aria-current=page]')
+        open_section(page,key)
         assert page.locator('.library-example').count()==count,key
         assert page.evaluate('''()=>[...document.querySelectorAll('.library-example svg')].every(
             svg=>!/NaN|Infinity/.test(svg.outerHTML))'''),key
@@ -369,8 +384,16 @@ def smoke(browser, out, cancelled, prior):
         assert page.locator('.player').count()==7 and page.locator('.trend svg').count()==1
         if width in [390,1400]:capture('players'+mobile,False)
         page.fill('.wrap input[type=search]','大谷翔平');assert page.locator('.shelf figure').count()>=2
+        assert page.is_visible('#category')==(width<=840)
+        assert page.locator('#categories a').count()==6
+        assert page.locator('#sections a[aria-current=page]').get_attribute('href')=='#players'
         gallery_controls(page,capture,width)
-        page.click('#sections a[href="#parks"]')
+        page.go_back()
+        page.wait_for_selector('#sections a[href="#spray"][aria-current=page]')
+        page.go_forward()
+        page.wait_for_selector('#sections a[href="#charts"][aria-current=page]')
+        page.click('#atlas')
+        assert page.is_hidden('#library-nav')
         page.wait_for_selector('.park-profile .board')
         if width in [390,1400]:capture('parks'+mobile)
         # Inspect every generated path at every width, not just the first selected park.
@@ -380,17 +403,19 @@ def smoke(browser, out, cancelled, prior):
           return drawing.querySelector('path').getAttribute('d');
         })''')
         assert len(set(plans))==30
-        page.click('#sections a[href="#boards"]');page.wait_for_selector('.diagram .board')
+        page.click('#library')
+        page.wait_for_selector('#exhibit .game-board')
+        open_section(page,'boards');page.wait_for_selector('.diagram .board')
         assert page.locator('.diagram .board').count()==4
         assert page.locator('.diagram:last-child').last.inner_text().count('598')==1
         if width==1400:capture('tactics')
-        page.click('#sections a[href="#report"]');page.wait_for_selector('.analysis .player')
+        open_section(page,'report');page.wait_for_selector('.analysis .player')
         page.wait_for_selector('.analysis .game-board')
         assert page.locator('.analysis .field-card').count()==1
         assert '四缝线' in page.inner_text('.question') and '解读' in page.inner_text('.analysis')
         wait('Array.from(document.querySelectorAll(".portrait img")).every(i=>i.naturalWidth>0)')
         if width in [390,1400]:capture('answer'+mobile)
-        page.click('#sections a[href="#states"]');page.wait_for_selector('#example-live:not([hidden])')
+        open_section(page,'states');page.wait_for_selector('#example-live:not([hidden])')
         assert page.locator('.portrait svg').count()==1 and '—' in page.inner_text('.player')
         if width==390:
             wait('document.querySelector("#example-draft").textContent.endsWith("sizes.")')
@@ -513,6 +538,54 @@ def smoke(browser, out, cancelled, prior):
     print('All 30 venues at 320/390/768/1400, gallery navigation, fallback, CJK, measured & schematic validation passed')
 
 
+def adapter_controls(browser):
+    """A private swatch stands in for operator artwork. No licensed files required."""
+    from hashlib import sha256
+    from ballagent import sql_tools
+    png=io.BytesIO()
+    Image.new('RGB',(27,27),'navy').save(png,format='PNG')
+    digest=sha256(png.getvalue()).hexdigest()
+    marks=[dict(club_id=111,variant='cap',surface='light',first=2025,last=2025,
+                credit='Synthetic swatch',sha256=digest)]
+    sql='SELECT zone AS cell, COUNT(*) AS seen FROM pitches GROUP BY 1'
+    tree=sql_tools.compile_query(sql,'parquet',{'pitches'})[2]
+    run=product.Limits().run()
+    run.assessment=Assessed(['fixture'],[],['t0'],[],basis_lines=(0,),table_lines=(('t0',1),))
+    table=dict(source='parquet',years=[2025],columns=['cell','seen'],rows=[[2,16],[12,15],[None,3]],
+               version=sql_tools.display_bindings(tree))
+    run.memory={'native_tables':{'t0':table},'analytical_focus':{'tables':[dict(ref='t0',citation=1)]}}
+    selector=dict(kind='chart',ref='t0',display='bars',metrics=['seen'])
+    packet=presentation.compile_views(run,json.dumps(selector),'Group pitches')
+    for width in (1280,320):
+        page=browser.new_page(viewport={'width':width,'height':850})
+        page.set_default_timeout(5000)
+        page.route('**/assets/marks.json',lambda r:r.fulfill(json=marks))
+        path=URL+'/assets/marks/'+digest+'.png'
+        page.route(path,lambda r:r.fulfill(body=png.getvalue(),content_type='image/png'))
+        page.goto(URL+'/gallery#games')
+        image=page.locator('.game-board img.club-mark').first
+        image.wait_for()
+        assert image.evaluate('async e=>{await e.decode();return e.naturalWidth}')==27
+        assert image.get_attribute('alt')=='BOS'
+        assert page.locator('.game-board .monogram').count()>=4
+        page.unroute(path)
+        page.route(path,lambda r:r.abort())
+        page.reload()
+        page.wait_for_selector('.game-board .monogram')
+        page.wait_for_function('document.querySelectorAll(".game-board img.club-mark").length===0')
+        page.click('#home')
+        page.evaluate('''async presentation=>{
+          const card=entry('Baseball Agent','Example');
+          await Scorebook.place(card,{request:presentation.request,presentation});
+        }''',packet)
+        page.wait_for_selector('#thread .pv-value')
+        assert page.locator('#thread .pv-value').all_text_contents()[1]=='16'
+        assert page.locator('#thread .group-bar').count()==3
+        assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        page.close()
+    print('Local artwork, missing file fallback and aggregate Gameday map passed')
+
+
 def run(args):
     prior=[];cancelled=Event()
     sample=json.loads(FIXTURES.read_text())['friedMix']
@@ -559,7 +632,7 @@ def run(args):
         host='127.0.0.1:'+str(sock.getsockname()[1])
         URL='http://'+host
         browser=pw.chromium.launch(executable_path=args.chromium)
-        with patch.object(api,'HOST',host), patch.dict(os.environ,{'HOME':home,'BASEBALL_PRODUCT_PROCESSING':'research','OPENAI_API_KEY':'test-double','DEEPSEEK_API_KEY':'local-test-double','BASEBALL_WEB_ENABLED':'0','BASEBALL_PRODUCT_DIAGNOSTICS':'0'}), \
+        with patch.object(api,'HOST',host), patch.dict(os.environ,{'HOME':home,'BASEBALL_PRODUCT_PROCESSING':'research','OPENAI_API_KEY':'test-double','DEEPSEEK_API_KEY':'local-test-double','BASEBALL_WEB_ENABLED':'0','BASEBALL_PRODUCT_DIAGNOSTICS':'0','BASEBALL_CLUB_MARKS':''}), \
              patch.object(delivery,'deliver',worker), patch.object(product,'status',return_value={}), patch.object(awareness,'catalog',return_value=fake):
             policy=product.directory()/'interactive.json'
             policy.touch(mode=0o600)
@@ -571,6 +644,7 @@ def run(args):
                     if server.started:break
                     time.sleep(.02)
                 assert server.started
+                adapter_controls(browser)
                 smoke(browser,args.screenshots,cancelled,prior)
                 print('Chromium',browser.version)
             finally:

@@ -331,9 +331,23 @@ def chart(view, run):
     # The receipt counts a multi-line plot as one comparison unless the
     # user explicitly requested distinct trends. Keep the browser in sync.
     separate=view.display=='lines' and requested(run).get('trend',0)>1
-    return dict(kind='chart',display=view.display,metrics=metrics,refs=list(records),sources=sources,
+    spec=dict(kind='chart',display=view.display,metrics=metrics,refs=list(records),sources=sources,
                 periods=sorted(periods),total=total,grain=binding['grain'],scope=binding['scope'],
-                clauses=binding['clauses'],coverage=coverage,units=len(observed) if separate else 1),records
+                clauses=binding['clauses'],coverage=coverage,units=len(observed) if separate else 1)
+    # The categorical map supplements the bars. No estimates for omitted zones
+    # or implied denominator across limited or filtered results.
+    if (view.display=='bars' and len(keys)==1 and not view.rows and len(metrics)==1
+            and not tab.get('inputs') and binding['grain']=='pitches'
+            and list(binding['groups'].values())==['zone']
+            and metrics[0]['definition']=='COUNT(*)' and view.metrics[0] in v.get('pitch_counts',())):
+        index=tab['columns'].index(next(iter(binding['groups'])))
+        zones=[row[index] for row in tab['rows']]
+        known={1,2,3,4,5,6,7,8,9,11,12,13,14}
+        if (all(z is None or type(z) is int and z in known for z in zones)
+                and all(type(r['values'][0]['value']) is int and r['values'][0]['value']>=0
+                        for r in records.values())):
+            spec['gameday_zones']=zones
+    return spec,records
 
 
 def _member(tab, row, metric):

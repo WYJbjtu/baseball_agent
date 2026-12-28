@@ -43,3 +43,7 @@
  .pv td .pv-type{display:block}
  .pv td .pv-badge{display:block;width:1.4rem;height:1.4rem}
 }
+.pv-strip li:has(.pv-type){background:var(--paper);border-top:2px solid var(--navy)}
+.pv-strip .pv-gap{background:transparent}
+.pv-list button[aria-pressed=true] .pv-badge{outline:2px solid var(--navy);border-radius:50%}
+.pv .pv-split table tbody tr:hover{background:var(--paper)}

@@ -179,7 +179,7 @@
   const sections={players,parks,boards,report:answer,states};
   const pages={
     games:['Scoreboards','A game at Fenway Park, a compact result and a hypothetical matchup. No live score feed.'],
-    clubs:['Club directory','All 30 clubs · original editorial monograms. Colors are approximations. Historical labels follow the season shown.'],
+    clubs:['Club directory','All 30 clubs · installed marks where available, otherwise editorial monograms. Colors are approximations. Historical labels follow the season shown.'],
     profiles:['Player cards','Archive portraits carry their own credits. Club labels describe the stated season or scenario.'],
     orders:['Batting orders','Compare recorded starters with proposals. A batting slot alone says nothing about defensive experience.'],
     changes:['Selection changes','Synthetic examples · compare players, assignments and batting slots independently.'],
@@ -202,15 +202,39 @@
       slot.append(render(spec,records));exhibit.append(slot);
     }
   };
+  // The fragment identifies a section. Derive both category controls from
+  // the same links so bookmarks and history never require a second state.
+  const groups=[...node('sections').children], category=node('category');
+  const links=groups.map(group=>{
+    const link=el('a','',group.dataset.category);
+    link.href=group.firstElementChild.hash;
+    node('categories').append(link);
+    category.add(new Option(link.textContent,link.hash));
+    return link;
+  });
+  category.onchange=()=>{location.hash=category.value;};
   function select(){
     clearInterval(replay);exhibit.replaceChildren();
     const id=location.hash.slice(1),current=Object.hasOwn(sections,id)?id:'games';
-    for(const a of node('sections').children)a.setAttribute('aria-current',a.hash==='#'+current?'page':'false');
-    node('atlas').setAttribute('aria-current',current==='parks'?'page':'false');
-    node('library').setAttribute('aria-current',current==='parks'?'false':'page');
+    const atlas=current==='parks';
+    node('library-nav').hidden=atlas;
+    node('library-heading').textContent=atlas?'Home fields':'Visual Library · No model calls';
+    node('to-sections').textContent=atlas?'↑ Choose a park':'↑ Back to sections';
+    groups.forEach((group,i)=>{
+      group.hidden=true;
+      for(const a of group.children){
+        const selected=a.hash==='#'+current;
+        a.setAttribute('aria-current',selected?'page':'false');
+        if(selected){group.hidden=false;category.selectedIndex=i;}
+      }
+      links[i].setAttribute('aria-current',group.hidden?'false':'true');
+    });
     sections[current]();window.scrollTo(0,0);
   }
-  node('to-sections').onclick=()=>node('sections').querySelector('[aria-current=page]').focus();
+  node('to-sections').onclick=()=>{
+    (node('stadium') || node('sections').querySelector('[aria-current=page]')).focus({preventScroll:true});
+    window.scrollTo(0,0);
+  };
   return {select,stop(){clearInterval(replay);exhibit.replaceChildren();}};
   }
 })();

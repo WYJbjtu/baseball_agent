@@ -7,7 +7,7 @@ globalThis.PitchViews=({el,number,pitchNames})=>{
   const ink=p=>Object.hasOwn(inks,p.pitch_type)?inks[p.pitch_type]:'#425569';
   const type=p=>Object.hasOwn(pitchNames,p.pitch_type)?pitchNames[p.pitch_type]:p.pitch_type||'Unclassified';
   const speed=p=>finite(p.release_speed)?number(p.release_speed,1)+' mph':'';
-  const count=p=>Number.isInteger(p.balls)&&Number.isInteger(p.strikes)?p.balls+'–'+p.strikes:'';
+  const count=p=>Number.isInteger(p.balls)&&p.balls>=0&&p.balls<=3&&Number.isInteger(p.strikes)&&p.strikes>=0&&p.strikes<=2?p.balls+'–'+p.strikes:'';
   const join=items=>items.filter(Boolean).join(' · ');
   const note=text=>el('div','pv-note',text);
   const art=(width,height,label)=>svg('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':label});
@@ -32,7 +32,7 @@ globalThis.PitchViews=({el,number,pitchNames})=>{
     return table;
   }
   function panel(title,d,extra=''){
-    const mode={synthetic:'Synthetic',proposed:'Proposed',recorded:'Recorded'};
+    const mode={synthetic:'Synthetic',proposed:'Proposed',recorded:'Recorded',aggregate:'Aggregate'};
     if(!Object.hasOwn(mode,d.mode))throw new TypeError('Missing display context');
     const box=el('figure','pv '+extra),header=el('figcaption','pv-head');
     const context=join([d.scope,d.year,d.pitcher&&'Pitcher '+d.pitcher,d.batter&&'Batter '+d.batter,d.stand&&'Bats '+d.stand]);
@@ -128,6 +128,7 @@ globalThis.PitchViews=({el,number,pitchNames})=>{
       if(id>previous+1)strip.append(el('li','pv-gap',`Missing #${previous+1}`+(id-previous>2?'–'+(id-1):'')));
       previous=id;
       const item=el('li'),meta=el('div'),title=el('div','pv-type');
+      item.setAttribute('aria-label',join(['Pitch '+id,type(p),speed(p),count(p),p.outcome]));
       title.append(badge(p,id),type(p));meta.append(title);
       if(speed(p)||count(p))meta.append(note(join([speed(p),count(p)])));
       if(hasLocation)item.append(located(p)?crossings([p],0,spec.view,true):note('No location'));
@@ -173,6 +174,8 @@ globalThis.PitchViews=({el,number,pitchNames})=>{
       const option=el('option','',title);option.value=key;select.append(option);
     }
     select.value=spec.metric||'count';
+    select.hidden=select.options.length===1;
+    definitions.setAttribute('aria-live','polite');
     function draw(){
       const metric=select.value,[name,description]=metrics[metric];
       const values=cells.map(c=>measure(metric,c,d)),counts=metric==='count',signed=metric==='change';
@@ -244,6 +247,7 @@ globalThis.PitchViews=({el,number,pitchNames})=>{
         `${row.pitches.filter(complete).length} of ${row.pitches.length} plotted`])),
         metricTable(['Pitch','x','z',...(hasN?['n']:[]),...(hasSpeed?['mph']:[])],rows));
     });
+    if(data.length===2)box.append(note('Circles · first group     /     Diamonds · second group'));
     split.append(s,info);
     box.append(note('Catcher view · paired pfx_x and pfx_z in feet · positive right and up. These measures cannot establish total drop or a flight path.'));
     if(data.some(r=>r.year<2020)&&data.some(r=>r.year>=2020))box.append(note('Tracking changed to Hawk-Eye in 2020. Compare eras with care.'));

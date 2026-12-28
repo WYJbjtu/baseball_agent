@@ -1,9 +1,5 @@
-#sections{flex-wrap:wrap;gap:0 1.12rem;padding:.25rem 0}
-#sections a{font-size:.92rem;padding:.36rem 0}
 .library-example{container-type:inline-size;overflow-wrap:anywhere}
 /* The same reading column, paper, type and rules as the native answer. */
-#sections a:hover{border-color:var(--rule)}
-#sections a[aria-current=page]{font-weight:750}
 .library-example+.library-example{margin-top:.65rem}
 .library-example .attribution{font-size:.83rem}
 .club-grid,.player-files,.order-pair{display:grid;gap:.85rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))}
@@ -98,8 +94,24 @@
 .order-diff th:first-child{white-space:nowrap}
 .analysis .native .game-head strong,.analysis .native .game-head{color:var(--white)}
 .analysis .native .game-board,.analysis .native .field-grid{overflow-wrap:anywhere}
-#sections a[aria-current=page]:hover{border-color:var(--brick)}
 @container(max-width:350px){
  .player-files .player:has(.measure:nth-child(3)) .measures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .player-files .measure:nth-child(odd){border-left:none;padding-left:0}
+}
+/* Pinned local artwork, with space around the original silhouette. */
+.club-mark{display:inline-block;flex:none;width:3.6rem;height:3.6rem;object-fit:contain;padding:.28rem;vertical-align:middle}
+.club-mark.dark{background:var(--navy);border-radius:.4rem}
+.club-mark.light{background:var(--white)}
+.condensed .club-mark,.badge .club-mark{width:2.65rem;height:2.65rem}
+.file-team .club-mark,.chart-subject .club-mark,.player .kicker .club-mark{width:2.15rem;height:2.15rem;padding:.18rem}
+.player .kicker .monogram{display:inline-block;vertical-align:middle;padding:.12rem .3rem;font-size:.95rem;letter-spacing:.04em;border-width:2px}
+.profile-line .kicker :is(.monogram,.club-mark){margin-right:.45rem}
+.player-files .player{background:linear-gradient(110deg,color-mix(in srgb,var(--club) 5%,var(--white)),var(--white) 68%)}
+.game-side .game-runs{color:var(--club,var(--ink));font-variant-numeric:tabular-nums}
+.game-team{min-width:0;overflow-wrap:anywhere}
+.innings .total:first-of-type,.innings :not(.total)+.total{border-left:2px solid var(--navy)}
+.change-groups:has(>.change-column:only-child){grid-template-columns:1fr}
+.change-groups .change-column:first-child:not(:last-child) .kicker{color:var(--brick)}
+@container(max-width:550px){
+ .game-side .club-mark{grid-column:1;grid-row:1/3;width:3rem;height:3rem}
 }

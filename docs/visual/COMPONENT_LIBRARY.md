@@ -1,10 +1,8 @@
 # Baseball desk component library
 
-Open **[the offline gallery](http://127.0.0.1:8765/gallery)** after running `./start-local --gallery` in the [web UI environment](../../README.md#start-with-the-offline-gallery). Use numeric loopback. The launcher owns port 8765. Stop the preview with Ctrl-C before starting the ordinary desk.
+Run `./start-local` and open [Research](http://127.0.0.1:8765/). [Ballpark Atlas](http://127.0.0.1:8765/gallery#parks) and [Visual Library](http://127.0.0.1:8765/gallery) share the tab with the question form. Navigation leaves the active request, conversation, draft and controls mounted. The example article and simulated stream use separate elements. Reloading or opening another tab starts a new browser session. For development only, `./start-local --gallery` serves the library without research APIs or private catalogs on the same port. Stop that preview before starting the normal desk.
 
-The default page compares the visitors and home club at Fenway. Follow the same game into **Plays** for the scoring sequence and **Research answer** for two graphics placed inside an authored explanation. Use the section links, browser history and **Back to sections** for navigation. The preview has no research API, key, ledger, model, private data edition or remote image dependency. Source and credit links open only on request.
-
-**Scope of this review.** New component choices run only in the gallery. The browser receives deterministic display records and uses the same rendering and placement functions as an answer. Existing live selectors and diagnostic rules are unchanged. These examples test what can be displayed. They give no evidence about a model's choice of component or the success of an investigation.
+The library opens on Scoreboards. Games, Players & clubs, Lineups & defense, Pitching, Batting & stats and Examples each expose two or three related sections. The heading follows navigation so variable title lengths leave the controls in place. On narrow screens choose a category from the list. All original fragments work, including the separate Atlas. Back and forward follow the selected section. Opening a section makes no inference request.
 
 ## Inventory at the start and what changed
 
@@ -51,7 +49,14 @@ For multiple components the native envelope is `{request, presentation:{v:1,requ
 
 **Composer today.** [The live contract](PRESENTATION.md) describes the actual suffix. For example, `{"kind":"team","team":"ATH","year":2024,"display":"badge"}` can select a dated badge. Native `identity`, `players`, `lineup`, `trend`, `chart`, `mix`, `locations`, `park` and `board` continue to use their existing checks. `presentation.selectors` supplies offers, `selection` parses choices, `compile_views` binds eligible references and `pages` limits the packet. `visual_delivery` separately tracks requested scope, compilations and terminal coverage. Browser insertion and PNG decoding are local receipts. [Delivery review](DELIVERY.md) explains why a requested missing graphic can still produce a partial disposition in the existing product.
 
-**A possible later integration.** A selector could request a kind below, the appropriate already-authorized reference or references, optional variant and placement. An adapter would map those references to display records and attach the relevant source and scope. For example, a game summary, two orders and an independently supported position table could contribute to one scoreboard. A personnel comparison needs stable selection keys across two snapshots. No requirement follows for how an upstream decision is stored. An editor should not supply scores, measured coordinates, arbitrary URLs, styles, names to impersonate a record, or computed statistics. The server would still own evidence selection, authorization, disclosure, compatibility and citation. Activating choices, adding approved adapters and deciding their delivery diagnostics are future decisions. **The new kind names below are browser interfaces only.** No additional suffix, research tool, schema or endpoint was activated.
+### Additional live layouts
+
+* A checked `players` selection accepts `"display":"profile"` for individual team-themed records. It can include independently supported tables, retaining their respective seasons and methods.
+* A checked `lineup` accepts `"display":"compact"` or `"display":"alignment"`. Compact sheets fall back to the full order when the compressed form would omit context. A fully assigned proposal can add a schematic defense. A DH has no defensive spot. The display does not establish playing experience.
+* `{"kind":"movement","ref":"t0"}` needs one native season grouped by pitch type with paired means of pfx_x and pfx_z and a common verified pitch count. Equal count values from independent samples do not establish pairing.
+* A complete native bars selection of pitch COUNT(*) grouped only by zone also draws the recorded Gameday code counts. Missing groups stay blank. Returned groups can be filtered. No individual locations, plate grid or unconditional share is inferred.
+
+The packet carries only authorized measurements. Browser rendering failures leave the article intact. The lower-level examples below also show capabilities without live selectors, including full scoreboards, historical play sequences, change sets, contact points and individual pitch sequences. The browser never imports these fixtures as evidence.
 
 ### Identity, games and decisions
 
@@ -94,7 +99,26 @@ The separate [checked spatial aggregate](SPATIAL.md) uses its own 3 × 3 coarsen
 
 ## Assets, verification and remaining decisions
 
-The [MLB legal notice](https://www.mlb.com/official-information/legal-notices) and [terms](https://www.mlb.com/official-information/terms-of-use) did not establish permission to redistribute official artwork. All marks are original type treatments with approximate editorial colors. There are no logo downloads, scraped headshots or image hotlinks. A historical badge uses the dated name with the directory palette, without claiming historical uniform accuracy. The [atlas](PARKS.md) supplies stable IDs, colors, geometry and provenance. [Dated names](LINEUPS.md) come from `teams.edition`. Run `python3 -m tools.prepare_clubs` to regenerate the bounded browser projection. The existing [892 licensed portraits](PORTRAITS.md) keep their per-image source and attribution. A picture cannot establish tenure, position or statistical scope.
+The [MLB legal notice](https://www.mlb.com/official-information/legal-notices) and [terms](https://www.mlb.com/official-information/terms-of-use) did not establish permission to redistribute official artwork. Bundled fallback marks use original type with approximate editorial colors. There are no logo downloads, scraped headshots or image hotlinks. A historical badge uses the dated name with the directory palette, without claiming historical uniform accuracy. The [atlas](PARKS.md) supplies stable IDs, colors, geometry and provenance. [Dated names](LINEUPS.md) come from `teams.edition`. Run `python3 -m tools.prepare_clubs` to regenerate the bounded browser projection. The existing [892 licensed portraits](PORTRAITS.md) keep their per-image source and attribution. A picture cannot establish tenure, position or statistical scope.
+
+### Installing licensed club marks
+
+The [MLB legal notice](https://www.mlb.com/official-information/legal-notices) identifies club logos and uniform designs as protected marks. [Pressbox](https://pressbox.mlb.com/login) restricts access to approved users. Its [media download description](https://www.mlb.com/news/mlbpressboxcom-launches-secure-site/c-3799452), the [cap history](https://www.mlb.com/pirates/news/featured/baseball-cap-history-and-timeline) and the Hall of Fame’s [uniform history exhibit](https://baseballhall.org/discover/online-exhibits) provide sourcing leads. None supplied a grant for this installation. A copyright designation alone does not address trademark use. The operator must verify both the artwork license and permission for local display, including any required credits and modifications, with the rights holder before enabling files. No scraping or hotlinking.
+
+**Installed official marks 0/30.** Cap, uniform, primary and historical variants are unavailable for ARI, ATL, BAL, BOS, CHC, CWS, CIN, CLE, COL, DET, HOU, KC, LAA, LAD, MIA, MIL, MIN, NYM, NYY, ATH, PHI, PIT, SD, SF, SEA, STL, TB, TEX, TOR and WSH.
+
+1. Use the visual extra for Pillow. Make an operator-owned directory outside the checkout, absolute path without symlinks, mode 0700. Put a static approved PNG named by its lowercase SHA-256 plus `.png` there, mode 0600. Maximum 1024 pixels on each side and 512,000 bytes, no animation, EXIF, text, profiles or appended data.
+2. Write private `marks.json` in the same directory, mode 0600. Each record requires all the following keys. Replace the placeholders with actual verified information. The example is illustrative only.
+
+```json
+[{"club_id":111,"variant":"cap","surface":"light","first":2025,"last":2025,
+  "source":"Original approved asset reference","permission":"Private license reference",
+  "credit":"Required display credit","scope":"local_display",
+  "expires":"2027-01-01","sha256":"replace with 64 lowercase hex digits"}]
+```
+
+3. Use numeric IDs from `parks.json`. Set variant to cap, uniform or primary in preference order, surface to light, dark or either. Inclusive seasons must stay within one supported club edition. Use two nulls exclusively for undated cards. Split ranges when artwork changes. Avoid overlapping entries for the same variant and surface. An expiry covers that UTC day, or use null only for a grant without an expiry. Keep the manifest within 512,000 bytes, 360 records and 24 MB of unique image bytes.
+4. Run `python3 -m ballagent.marks "$BASEBALL_CLUB_MARKS"` after exporting that directory as `BASEBALL_CLUB_MARKS`. Restart the normal launcher after any change or revocation. Validation checks metadata and image integrity, it cannot authenticate legal permissions. A malformed register disables the overlay. Expired entries are excluded on each request. The browser receives only display fields, credit and digest. Missing files fall back to monograms. Never publish the private register or PNGs.
 
 ```bash
 python3 tools/offline_tests.py
@@ -103,4 +127,4 @@ python3 -m tools.prepare_parks --check
 python3 -m tools.visual_smoke
 ```
 
-The browser suite uses an isolated offline worker with port 8765 free. It checks the gallery at 320, 390, 768 and 1400 CSS pixels, including navigation, insertion in an answer, overflow, all clubs and parks, missing data, image fallback, orientation, zone operands, position changes and filters. It also exercises the original desk and receipts. Browser automation does not prove tactical accuracy, full assistive technology support or live selection quality. Review still needed for new selector activation, source-specific adapters and measurement permissions, additional historical park editions and any licensed artwork. No internal artifact redesign belongs to this library.
+The browser suite uses an isolated offline worker on an ephemeral loopback port. It checks the gallery at 320, 390, 768 and 1400 CSS pixels, including navigation, insertion in an answer, overflow, all clubs and parks, missing data, image fallback, orientation, zone operands, position changes and filters. It also exercises the original desk and receipts. Browser automation does not prove tactical accuracy, full assistive technology support or live selection quality. Additional historical park editions and licensed artwork remain outside the bundled catalog.

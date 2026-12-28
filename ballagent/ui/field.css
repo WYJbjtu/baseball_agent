@@ -39,3 +39,5 @@
  .field-body{grid-template-columns:minmax(0,1fr);gap:.8rem}
  .field-plot .board{max-height:318px}
 }
+.field-sequence{font:600 1.1rem var(--cond);color:var(--muted);font-variant-numeric:tabular-nums}
+.field-defense .field-item:has(.field-state){padding-inline:.25rem;background:var(--paper)}

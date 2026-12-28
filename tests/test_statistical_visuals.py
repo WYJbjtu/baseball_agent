@@ -279,3 +279,16 @@ def test_no_composer_values_unauthorized_references_or_private_chart():
         assert not views(request(t|extra),selector)
     run.assessment.unreviewed=('t0',)
     assert not views(run,selector)
+
+
+def test_zone_supplement_needs_native_pitch_counts():
+    selector=chart('bars','total')
+    def spec(field='zone',metric='COUNT(*)',rows=None,**options):
+        tab=native(f'SELECT {field} AS cell, {metric} AS total FROM pitches GROUP BY 1',
+                   'cell total',rows or [[3,23],[11,19],[None,5]])
+        return views(request(tab),dict(selector,**options))[0]['spec']
+    assert spec()['gameday_zones']==[3,11,None]
+    assert 'gameday_zones' not in spec('inning')
+    assert 'gameday_zones' not in spec(metric='COUNT(release_speed)')
+    assert 'gameday_zones' not in spec(rows=[[3,12],[10,13]])
+    assert "gameday_zones" not in spec(metric="COUNT(*) FILTER (WHERE stand='L')")

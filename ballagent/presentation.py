@@ -128,9 +128,13 @@ def suggestions(run):
             guide+=cards_guide+' Use player_ids:[...] instead of rows on a single table with one unique native row per player.\n'
         if 'locations' in available:guide+=location_guide
         if any(s['kind']=='chart' for s in catalog['compatible_selectors']):
-            guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset, scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Keep the exact metric and scope. If a ranking table includes extra groups to check a cutoff, select only the requested ranked groups using zero-based rows, preserving ties. Exclude reference rows from the graphic and name the subset.\n'''
+            guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset (full native pitch COUNT(*) by zone also shows a Gameday count map), scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Keep the exact metric and scope. If a ranking table includes extra groups to check a cutoff, select only the requested ranked groups using zero-based rows, preserving ties. Exclude reference rows from the graphic and name the subset.\n'''
             if any(s.get('display')=='lines' and len(s['metrics'])>1 for s in catalog['compatible_selectors']):
                 guide += '• For several series in one plot, copy ONE chart with display:"lines" and all corresponding metric columns together. Two separate trends cannot deliver a shared plot.\n'
+    if run.published or any(s['kind']=='players' for s in catalog.get('compatible_selectors',())):
+        guide+='• For team-themed player files add display:"profile" to a players selector. Each measured record keeps its own scope.\n'
+    if any(s['kind']=='movement' for s in catalog.get('compatible_selectors',())):
+        guide+='• Copy a movement selector for paired mean horizontal and vertical movement by pitch type, in catcher-view feet. These are aggregates. Never supply coordinates.\n'
     if run.assessment and run.assessment.private_lines:
         guide += ' Board labels are unavailable for this turn due to source rights. Do not select boards.\n'
     return guide, catalog
@@ -367,6 +371,7 @@ class Selection(Placement):
 
 class Cards(Selection):
     kind: Literal['players', 'trend', 'mix']
+    display: Literal['profile'] | None = None
     metrics: list[Metric] = Field(default_factory=list, max_length=6)
     rank: Column | None = None
     count: Column | None = None
@@ -380,6 +385,11 @@ class Cards(Selection):
         return items
 
 
+class Movement(Placement):
+    kind: Literal['movement']
+    ref: lineups.Table
+
+
 class Locations(Selection):
     kind: Literal['locations']
     display: Literal['heat', 'density', 'scatter'] = 'heat'
@@ -391,7 +401,7 @@ class Chart(Selection):
     metrics: list[Column] = Field(min_length=1,max_length=6)
 
 
-SPEC = TypeAdapter(Annotated[Board | Park | Cards | Locations | Identity | Chart | lineups.Lineup | lineups.Team, Field(discriminator='kind')])
+SPEC = TypeAdapter(Annotated[Board | Park | Cards | Movement | Locations | Identity | Chart | lineups.Lineup | lineups.Team, Field(discriminator='kind')])
 
 
 def _actions(view, point, moved):
@@ -799,6 +809,9 @@ def cards(view, run):
     from . import statistical
     keys = view.handles()
     spec = {'kind':view.kind}
+    if view.display:
+        require(view.kind=='players','profile layout requires player cards')
+        spec['display']=view.display
     records = {}
     if keys[0].startswith('o'):
         require(not (view.metrics or view.rows or view.count or view.rank or view.role))
@@ -936,6 +949,50 @@ def cards(view, run):
     return spec, records
 
 
+def movement(view, run):
+    """Same native count for both axes. Equal sample sizes alone are insufficient."""
+    from . import statistical
+    from .product_composer import publishable
+    t, source = table(run,view.ref)
+    version=t['version']
+    binding=version['statistical']
+    require(t['source'] in ('parquet','postgres') and not t.get('inputs') and len(t['years'])==1
+            and binding['grain']=='pitches' and list(binding['groups'].values())==['pitch_type']
+            and 1<=len(t['rows'])<=18, 'requires one season grouped by pitch type')
+    group=next(iter(binding['groups']))
+    columns={}
+    for col,metric in binding['metrics'].items():
+        axis=metric.get('quantity')
+        if axis in ('avg:pfx_x','avg:pfx_z') and not metric.get('split') and metric.get('unit')=='ft':
+            require(axis not in columns, 'ambiguous movement measurements')
+            columns[axis]=dict(metric,column=col)
+    require(len(columns)==2, 'requires both movement means')
+    count=next((name for name in version.get('pitch_counts',())
+                if all(name in version['samples'][meta['column']] for meta in columns.values())),None)
+    require(count, 'requires paired observations')
+    pitches=[]
+    seen=set()
+    for row in t['rows']:
+        values=dict(zip(t['columns'],row,strict=True))
+        code=values[group]
+        require(code is None or isinstance(code,str) and re.fullmatch('[A-Z0-9]{1,4}',code))
+        require(code not in seen, 'duplicate pitch type')
+        seen.add(code)
+        sample=integer(values[count],1)
+        pair={}
+        for axis,meta in columns.items():
+            measured=statistical._value(meta,values)
+            require(measured['n']==sample,'inconsistent movement counts')
+            pair[axis.removeprefix('avg:')]=measured['value']
+        pitches.append(dict(pitch_type=code,n=sample,**pair))
+    details=' · '.join(binding['clauses'])
+    safe_label(re.sub(r' (?:[<>]=?|<>) ', ' ',details))
+    require(publishable(run,details),'copy protection')
+    record=dict(form='means',mode='aggregate',pitches=pitches,year=t['years'][0],
+                scope=' · '.join(x for x in [source,'Returned groups',details] if x))
+    return dict(kind='movement',refs=[view.ref]),{view.ref:record}
+
+
 def locations(view, run):
     from .spatial import groups
     records = {}
@@ -1055,7 +1112,7 @@ def selectors(run):
     def offer(**selector):
         try:
             view = SPEC.validate_python(selector)
-            bind = {Chart:statistical.chart, Locations:locations, lineups.Team:lineups.team,
+            bind = {Chart:statistical.chart, Locations:locations, Movement:movement, lineups.Team:lineups.team,
                     lineups.Lineup:lineups.batting_order}.get(type(view),cards)
             spec, records = (bind(view, run, offer=True) if isinstance(view,lineups.Lineup)
                              else bind(view, run))
@@ -1089,6 +1146,8 @@ def selectors(run):
             pass  # Do not lose other offers for an unsupported team or game.
         if counts := version.get('pitch_counts'):
             offer(ref=ref, kind='mix', count=counts[0])
+            if 'pitch_type' in version.get('statistical',{}).get('groups',{}).values():
+                offer(ref=ref,kind='movement')
         if version.get('population_metrics'):
             for column in version['population_metrics'][:6]:
                 offer(ref=ref,kind='trend',metrics=[column])
@@ -1201,7 +1260,7 @@ def order_card(run,item):
 
 def selection(raw):
     # Never echo unknown keys, free text, metric aliases or model-provided values.
-    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations','chart','team','lineup'):
+    if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations','chart','team','lineup','movement'):
         return 'unknown'
     kind = raw['kind']
     if kind == 'board' and raw.get('view') in ('field','zone','infield','action','full'):
@@ -1402,6 +1461,8 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0,
                 spec, records = lineups.batting_order(view, run)
             elif isinstance(view, Identity):
                 spec, records = identities(view, run)
+            elif isinstance(view, Movement):
+                spec, records = movement(view, run)
             elif isinstance(view, Locations):
                 spec, records = locations(view, run)
             elif isinstance(view, Chart):

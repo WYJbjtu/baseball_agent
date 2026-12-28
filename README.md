@@ -36,7 +36,7 @@ source .venv/bin/activate
 
 Or use `python3 -m venv .venv`, `source .venv/bin/activate` and `python -m pip install -e '.[webui]'` before the same launcher. Open **[127.0.0.1:8765/gallery](http://127.0.0.1:8765/gallery)**. No key, live browser API, external imagery, network requests to providers or database required. Stop with Ctrl-C before changing mode. No npm build; the UI is packaged HTML, CSS, JavaScript, JSON, SVG, WOFF2 and WebP. For CJK text install a suitable OS font such as Noto CJK or WenQuanYi.
 
-The [component guide](docs/visual/COMPONENT_LIBRARY.md) maps the 16 sections, sample records, permissions and limitations. The new choices are gallery-only. The ordinary desk retains its existing selectors.
+The [component guide](docs/visual/COMPONENT_LIBRARY.md) maps the 16 sections, sample records, permissions and limitations. The normal desk also supports selected evidence-backed layouts described there.
 
 - Start with [Scoreboards](http://127.0.0.1:8765/gallery#games), [Clubs](http://127.0.0.1:8765/gallery#clubs), [Player cards](http://127.0.0.1:8765/gallery#profiles), [Lineups](http://127.0.0.1:8765/gallery#orders) and [Changes](http://127.0.0.1:8765/gallery#changes).
 - Compare [Defense](http://127.0.0.1:8765/gallery#defense), [Plays](http://127.0.0.1:8765/gallery#events) and [Spray charts](http://127.0.0.1:8765/gallery#spray).

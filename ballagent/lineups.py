@@ -62,6 +62,7 @@ class MeasuredPick(Strict):
 
 class Lineup(Selection):
     kind: Literal['lineup']
+    display: Literal['compact','alignment'] | None = None
     mode: Literal['hypothetical','proposed','recorded']
     order: list[Text | Pick | MeasuredPick] | None = Field(default=None,min_length=9,max_length=9)
     positions: list[Position | None] | None = Field(default=None,min_length=9,max_length=9)
@@ -72,7 +73,7 @@ class Lineup(Selection):
 
 CLUB_GUIDE = '''• Club identity: {"kind":"team","team":"CODE","display":"badge","after":1} or larger display:"card", include year for historical references, optional note (short editorial angle, no figures). Use the atlas code even for earlier names. No evidence needed to identify a club. For a measured card include ref plus zero-based row and metrics (one to three exact columns of a measured club group). No claims about current membership.
 '''
-GUIDE = CLUB_GUIDE + '''• Present each resolved order once. Cite and explain it without repeating the nine selections in different formats. For recorded starts use the verified slots in order, identify a DH only with a positive flag and limit commentary to requested facts backed by the cited results. {"kind":"lineup","mode":"hypothetical","order":["Full Name",{"player":"player:ID","position":"DH","role":"Drive in runners"},...]} Replace placeholders with nine distinct players in batting order; every entry is a unique full name or exact identity_options key, or an object as shown. Optional vs:"L" or "R" = opposing pitcher in the scenario. A matchup label cannot establish a measured split. Use compatible groups for every hitter, and never put opposite-hand statistics under that label. Positions are proposed, use only unique P or DH, C, 1B, 2B, 3B, SS, LF, CF, RF. Omit unneeded positions. Preserve cross-team/era freedom. No claims of optimization, announcement, availability or roster status. Different orders get separate selectors.
+GUIDE = CLUB_GUIDE + '''• Present each resolved order once. Cite and explain it without repeating the nine selections in different formats. For recorded starts use the verified slots in order, identify a DH only with a positive flag and limit commentary to requested facts backed by the cited results. {"kind":"lineup","mode":"hypothetical","order":["Full Name",{"player":"player:ID","position":"DH","role":"Drive in runners"},...]} Replace placeholders with nine distinct players in batting order; every entry is a unique full name or exact identity_options key, or an object as shown. Optional vs:"L" or "R" = opposing pitcher in the scenario. A matchup label cannot establish a measured split. Use compatible groups for every hitter, and never put opposite-hand statistics under that label. Positions are proposed, use only unique P or DH, C, 1B, 2B, 3B, SS, LF, CF, RF. Omit unneeded positions. Preserve cross-team/era freedom. No claims of optimization, announcement, availability or roster status. Different orders get separate selectors. Optional display:"compact" for a short list or display:"alignment" to accompany a fully assigned proposal with a schematic of the same defenders. Do not add positions to get a drawing.
 '''
 MEASURED = '''• For measured orders prefer {"kind":"lineup","mode":"proposed","ref":"t0","rows":[0,2,1,3,4,5,6,7,8],"metrics":["pa","avg"]} with 1–3 useful EXACT checked columns. An offer demonstrates source order only. Reorder the nine zero-based row indices into YOUR batting order. Optional positions:["LF","SS","CF","DH","1B","3B","RF","C","2B"] aligned with rows, null for unassigned. No names with rows. Across multiple tables use order of nine {"ref":"t0","row":1,"position":"SS","metrics":["avg"]} objects instead of top-level ref and rows. Add team and year only if verified on all nine. For recorded starts copy a checked mode:"recorded" selector exactly. Never rearrange a recorded order.
 '''
@@ -414,7 +415,7 @@ def batting_order(view, run, *, offer=False):
     refs = sorted(records,key=lambda k:records[k]['slot'])
     require([records[k]['slot'] for k in refs] == list(range(1,10)), 'invalid batting slots')
     return dict(kind='lineup',mode=view.mode,refs=refs,team=team,year=team['year'] if team else view.year,
-                vs=view.vs,game=game),records
+                vs=view.vs,game=game,**({'display':view.display} if view.display else {})),records
 
 
 def proposals(ref, tab, needs):

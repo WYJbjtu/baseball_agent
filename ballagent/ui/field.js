@@ -88,7 +88,9 @@ globalThis.FieldViews=({el,catalog,number})=>{
     for(const person of r.participants || []){
       const {position,name}=person;
       if(positions.includes(position))marks.push(marker(person,illustrative,'navy'));
-      cast.append(item(position || '—',name || 'Unidentified',person.note));
+      const line=item(position || '—',name || 'Unidentified',person.note);
+      if(ordered)line.prepend(el('span','field-sequence',String(cast.children.length+1)));
+      cast.append(line);
     }
     for(const base of r.bases || []){
       if(['1B','2B','3B','H'].includes(base))marks.push({type:'label',ink:'brick',at:catalog.templates?.field?.bases[base],label:base==='H'?'Home':base});
@@ -144,6 +146,10 @@ globalThis.FieldViews=({el,catalog,number})=>{
         first.period+' · '+number(first.outs)+' outs at '+pos:'';
       const line=item(pos,name || 'Unassigned',workload,ink);
       if(state)line.append(el('b','field-state',state));
+      if(changed && !open && !conflict){
+        const from=prior[0].name || 'Player '+prior[0].player;
+        line.querySelector('div').append(note('Previously '+from));
+      }
       list.append(line);
       marks.push(marker({position:pos,at:first?.at},proposed && !conflict && !open,ink));
     }
@@ -151,6 +157,11 @@ globalThis.FieldViews=({el,catalog,number})=>{
       if(!positions.includes(a.position))list.append(item('—',a.name || 'Unidentified','Position unresolved','brick'));
     }
     const detail=el('div');
+    const assigned=positions.filter(pos=>{
+      const group=picks(r,pos);
+      return group.length===1 && !repeated(group[0].player) && (group[0].player!=null || group[0].name);
+    });
+    detail.append(el('strong','field-heading',assigned.length+' of 9 positions shown without a listed conflict'));
     detail.append(list,note(proposed?'Proposed locations are illustrative.':'Positions are schematic. No movement data.'));
     body.append(field(r,marks,status),detail);
     return box;

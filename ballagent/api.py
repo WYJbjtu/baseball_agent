@@ -367,6 +367,23 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         font='assets/fonts/'+name+'.woff2'
         assets['/'+font]=(font,'font/woff2')
 
+    marks=None
+    if not preview and limits.profile=='local' and (directory:=os.getenv('BASEBALL_CLUB_MARKS')):
+        from .marks import Marks
+        try:
+            marks=Marks(directory)
+        except (OSError, ValueError, TypeError, ImportError, RecursionError):
+            print('Club marks unavailable. Check the private register with python -m ballagent.marks.', file=sys.stderr)
+
+    async def mark_asset(req):
+        if not local(req):
+            return response({'error':'loopback only'},403)
+        if 'mark' not in req.path_params:
+            return response(marks.catalog() if marks else [])
+        data=marks.image(req.path_params['mark']) if marks else None
+        if not data:return response({'error':'missing mark'},404)
+        return Response(data,media_type='image/png',headers=SECURITY)
+
     overlay=None
     if not preview and limits.profile=='local' and (cache:=os.getenv('BASEBALL_PORTRAIT_CACHE')):
         from .portraits import Overlay
@@ -435,7 +452,8 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
                 task.cancel()
                 with suppress(asyncio.CancelledError):await task
 
-    routes=[*(Route(path,asset) for path in assets),Route('/assets/portraits/{portrait}',asset)]
+    routes=[*(Route(path,asset) for path in assets),Route('/assets/portraits/{portrait}',asset),
+            Route('/assets/marks.json',mark_asset),Route('/assets/marks/{mark}',mark_asset)]
     if not preview:
         routes.extend([Route('/api/status',product_status),Route('/api/artifact',artifact), Route('/api/ask',command,methods=['POST']),Route('/api/finish',command,methods=['POST']),Route('/api/lookup',command,methods=['POST']),Route('/api/rank',command,methods=['POST'])])
     app = Starlette(lifespan=lifespan,routes=routes)

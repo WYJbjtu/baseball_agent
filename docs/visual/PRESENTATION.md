@@ -22,9 +22,11 @@ For example, a request for 2022 and 2023 cards for the same pitcher may carry tw
 
 ## Selectors and trusted records
 
+See [additional live layouts](COMPONENT_LIBRARY.md#additional-live-layouts) for measured profiles, compact orders, proposed alignments, paired pitch movement and categorical zone maps. Club identity uses the [licensed local catalog](COMPONENT_LIBRARY.md#installing-licensed-club-marks) where available, with a text fallback.
+
 | Choice | Source and constraints |
 |---|---|
-| `identity` | An editorial nameplate, not a measured record. Choose up to ten `refs` from the turn’s `identity_options`. A player gets an attributed local portrait or generic silhouette. A club gets a color monogram, not a scraped logo. Names and asset IDs come from unambiguous catalog matches or established native bindings; they confer no affiliation, availability, statistical history or future memory. This cannot satisfy a `players` request. |
+| `identity` | An editorial nameplate, not a measured record. Choose up to ten `refs` from the turn’s `identity_options`. A player gets an attributed local portrait or generic silhouette. A club gets an eligible undated mark or a color monogram. Names and asset IDs come from unambiguous catalog matches or established native bindings; they confer no affiliation, availability, statistical history or future memory. This cannot satisfy a `players` request. |
 | `team` | A dated or undated editorial badge or card, optional checked group measurements. [Contract and sources](LINEUPS.md). |
 | `lineup` | Exactly nine resolved batters. A proposed order can cross eras. A recorded order requires nine native starting slots for the same game and team. [Scope and validation](LINEUPS.md#batting-orders). |
 | `players` | Select published observations by `refs`, or `ref`/`refs` naming native tables and optional zero-based `rows`. Up to 10 cards per component; compact above two. A single table selection can span up to 60 cards, subject to six total component slots and packet limits. Repeating a player with different years/scopes is valid. Select up to six `metrics` by actual column name; without a list, use the recognized measured columns of that table. `role` disambiguates pitcher and batter. A profile can share one portrait for a single player’s records while each role and year keeps its own metrics, sample and citation. A verified multi-year subtotal is labelled **Pooled** with its source years. It cannot satisfy a dated card request or become a season point. No name joins. |

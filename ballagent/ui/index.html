@@ -80,14 +80,22 @@
  </div>
 </main>
 <main class="wrap" id="gallery" hidden>
- <div class="section-head"><div class="kicker rule">Visual library &nbsp; / &nbsp; no model calls</div>
- <h1 id="section-title" aria-live="polite"></h1><p id="section-caption"></p></div>
- <nav id="sections" aria-label="Gallery sections">
-  <a href="#games">Scoreboards</a><a href="#clubs">Clubs</a><a href="#profiles">Player cards</a><a href="#orders">Lineups</a><a href="#changes">Changes</a>
-  <a href="#defense">Defense</a><a href="#events">Plays</a><a href="#spray">Spray charts</a>
-  <a href="#pitch">Pitch locations</a><a href="#sequences">Sequences &amp; movement</a><a href="#charts">Comparisons</a>
-  <a href="#players">Portraits &amp; stats</a><a href="#parks">Ballparks</a><a href="#boards">Tactics</a><a href="#report">Research answer</a><a href="#states">Live states</a>
- </nav>
+ <div class="kicker rule" id="library-heading">Visual Library · No model calls</div>
+ <div id="library-nav" hidden>
+  <nav id="categories" aria-label="Visual categories"></nav>
+  <select id="category" aria-label="Visual category"></select>
+  <nav id="sections" aria-label="Sections in this category">
+   <div data-category="Games"><a href="#games">Scoreboards</a><a href="#events">Plays</a></div>
+   <div data-category="Players &amp; clubs"><a href="#profiles">Player cards</a><a href="#clubs">Clubs</a><a href="#players">Portraits &amp; stats</a></div>
+   <div data-category="Lineups &amp; defense"><a href="#orders">Lineups</a><a href="#changes">Changes</a><a href="#defense">Defense</a></div>
+   <div data-category="Pitching"><a href="#pitch">Locations &amp; zones</a><a href="#sequences">Sequences &amp; movement</a></div>
+   <div data-category="Batting &amp; stats"><a href="#spray">Spray charts</a><a href="#charts">Comparisons</a></div>
+   <div data-category="Examples"><a href="#report">Research answer</a><a href="#boards">Tactics</a><a href="#states">Live states</a></div>
+  </nav>
+ </div>
+ <div class="section-head">
+  <h1 id="section-title" aria-live="polite"></h1><p id="section-caption"></p>
+ </div>
  <div id="exhibit"></div>
  <button type="button" class="subtle" id="to-sections">↑ Back to sections</button>
 </main>
