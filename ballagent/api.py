@@ -19,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import archive, awareness, delivery, pg, product, serving, telemetry
+from . import archive, awareness, credits, delivery, pg, product, serving, telemetry
 from .domain import Ranking, Scope, Strict
 from . import providers, role_settings, interactive
 from .runtime import Run, Stop
@@ -70,7 +70,8 @@ def activity(run):
                               'model_end','web_end','research_tool','tool_request','assistance_delegated','phase_deadline',
                               'acquisition_stop','assessment','composition'):continue
         item={k:e[k] for k in ('ms','event','role','tool','ref','operation','stage','latency_ms','model','input_tokens','output_tokens',
-                               'reasoning_tokens','cache_hit_tokens','finish_reason','reasoning_only','mode','caller','target') if k in e}
+                               'reasoning_tokens','cache_hit_tokens','ordinary_input_tokens','cache_write_tokens',
+                               'finish_reason','reasoning_only','mode','caller','target') if k in e}
         if e['event']=='model_send':
             params=e.get('parameters',{})
             item.update(provider=e.get('provider'),effort=params.get('reasoning',{}).get('effort')
@@ -176,13 +177,18 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         t=threads.artifact(key,params.get('request'),ref);off=params.get('offset','0')
         if not t or t.get('local_only'):return response({'error':'artifact unavailable'},404)
         if not re.fullmatch(r'[0-9]{1,4}',off):return response({'error':'invalid offset'},422)
+        notices=credits.notices([t])
         if params.get('format')=='png':
             if not t.get('png'):return response({'error':'no figure in artifact'},404)
             import base64
-            return Response(base64.b64decode(t['png']),media_type='image/png',headers=SECURITY)
+            # Preserve the original verified bytes. The browser separately
+            # captions the detached Download PNG version.
+            headers=SECURITY | ({'Data-Credits':' '.join(notices.values())} if notices else {})
+            return Response(base64.b64decode(t['png']),media_type='image/png',headers=headers)
         start=int(off)
         from .artifacts import figure
         return response({k:t[k] for k in ('columns','source','years','inputs','code','version','digest')}|
+                        ({'data_credits':notices} if notices else {})|
                         ({'figure':figure(t)} if t.get('png') else {})|
                         {'ref':ref,'offset':start,'total_rows':len(t['rows']),'rows':t['rows'][start:start+100]}|
                         ({'executed':t['executed']} if limits.profile=='local' else {}))
@@ -299,12 +305,16 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             terminal=visual_delivery.terminal(run)
             focus=(run.memory or {}).get('analytical_focus',{})
             handles=[{k:v[k] for k in ('ref','total_rows','source','figure','citation') if k in v} for v in focus.get('tables',[]) if v['ref'] in run.memory['native_tables']]
+            for handle in handles:
+                if handle.get('figure') and (notices:=credits.notices([run.memory['native_tables'][handle['ref']]])):
+                    handle['data_credits']=notices
             reason=next((e.get('reason') for e in reversed(run.events)
                          if e['event']=='model_capacity_stop' and
                          ('interactive limit' in e.get('reason','') or 'BASEBALL_OPENAI_LIMIT_CENTS' in e.get('reason',''))),None)
             if not reason and any(e['event']=='tool_budget_stop' for e in run.events):
                 reason='Standalone tool limit reached. Review Sources & usage.'
-            result=response({'answer':text,**({'configuration':effective} if effective else {}),
+            notices=credits.delivered(run)
+            result=response({'answer':text,**({'data_credits':notices} if notices else {}),**({'configuration':effective} if effective else {}),
                              **({'budget_notice':reason} if reason else {}),'analysis_tables':handles,'citations':citations(run,text),'observations':run.published,'thread':thread if isinstance(question,str) else None,'request':run.id,
                              **({'presentation':run.presentation} if run.presentation else {}),
                              'activity':activity(run),'usage':client_usage(usage),'disposition':terminal.get('status'),'stop_reason':terminal.get('reason')})

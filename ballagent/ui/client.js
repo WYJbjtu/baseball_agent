@@ -42,19 +42,68 @@ function richAnswer(text) {
   }
   return body;
 }
-function entry(label, text) {
+// The portable answer always carries full notices. Only move an exact
+// server-attached block to the shared, expanded credit area. A stale desk
+// or a future unknown source keeps the full text in the article.
+function creditText(key){
+  const item=node('credit-'+key);
+  if(key==='retrosheet')return item?.textContent;
+  if(key==='register' && item){
+    const copy=item.cloneNode(true);
+    for(const link of copy.querySelectorAll('a'))link.append(' '+link.href);
+    return copy.textContent;
+  }
+}
+function attachCredits(card,main,credits){
+  const names={retrosheet:'Retrosheet',register:'Chadwick'};
+  if(!credits || !node('data-credits'))return main;
+  const keys=Object.keys(credits), suffix='\n\n'+Object.values(credits).join('\n');
+  if(!keys.length || !main.endsWith(suffix) ||
+     !keys.every(k=>Object.hasOwn(names,k) && creditText(k)===credits[k]))return main;
+  card.dataCredits=credits;
+  for(const key of keys)node('credit-'+key).hidden=false;
+  node('data-credits').hidden=false;
+  const link=document.createElement('a');link.className='credit-link';link.href='#data-credits';
+  link.textContent='Data credits · '+keys.map(k=>names[k]).join(' · ');
+  card.creditLink=link;
+  return main.slice(0,-suffix.length);
+}
+// A selected answer can leave the desk without the footer. Copy credited
+// selections as portable text, without embedding photographs or blob URLs.
+document.addEventListener?.('copy',event=>{
+  const selection=window.getSelection();
+  if(!event.clipboardData || !selection || selection.isCollapsed ||
+     event.target.closest?.('input,textarea,[contenteditable]'))return;
+  const notices=new Set();
+  let selected=selection.toString();
+  const register=node('credit-register');
+  if(!register.hidden && selection.containsNode(register,true) && selected.includes(register.textContent)){
+    selected=selected.replace(register.textContent,creditText('register'));
+  }
+  for(const card of node('thread').querySelectorAll('.reply')){
+    if(!card.dataCredits || !selection.containsNode(card,true))continue;
+    for(const notice of Object.values(card.dataCredits))if(!selected.includes(notice))notices.add(notice);
+  }
+  const photo=[...node('thread').querySelectorAll('.portrait img')].some(img=>selection.containsNode(img,true));
+  if(!notices.size && selected===selection.toString() && !photo)return;
+  event.clipboardData.setData('text/plain',[selected,...notices].join('\n\n'));
+  event.preventDefault();
+});
+function entry(label, text, credits) {
   const card = document.createElement('article');
   const heading = document.createElement('h2'); heading.textContent = label;
   card.className=label==='You'?'question':'reply';
   card.dir='auto';
   const split=label==='You' ? -1 : text.indexOf('\n\nEvidence:\n');
-  const main=split<0 ? text : text.slice(0,split);
+  const main=attachCredits(card,split<0 ? text : text.slice(0,split),credits);
   const formatted=split>=0 || (label!=='You' && /\n\n|\*\*|^(?:#{1,5}|[-*]) |\n\|/m.test(main));
   const body=formatted?richAnswer(main):document.createElement('p');
   if(!formatted)body.textContent=main;
   card.answerBody=body; card.append(heading, body);
+  if(card.creditLink)card.append(card.creditLink);
   if(split>=0){const appendix=document.createElement('details'), title=document.createElement('summary'), facts=document.createElement('p');
-    title.textContent='Exact evidence and source attribution'; facts.textContent=text.slice(split+12); appendix.append(title,facts); card.append(appendix);}
+    appendix.className='evidence';
+    title.textContent='Evidence and citations'; facts.textContent=text.slice(split+12); appendix.append(title,facts); card.append(appendix);}
   node('thread').append(card);
   globalThis.deskUI?.track(card,label,text);
   return card;
@@ -102,17 +151,50 @@ function present(card,data){
   if(card.checkVisuals)Promise.resolve(placing).then(()=>card.checkVisuals());
   return showActivity(card,data.activity) || card;
 }
+// Preserve the original PNG and its verified digest for display. A detached
+// download using licensed data gets a separate, visibly credited rendering.
+async function downloadableFigure(blob,credits){
+  if(!credits)return blob;
+  const original=await createImageBitmap(blob);
+  try{
+    const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+    canvas.width=Math.max(original.width,640);
+    ctx.font='16px sans-serif';
+    const lines=[];
+    for(const text of Object.values(credits)){
+      let line='';
+      for(const word of text.split(' ')){
+        if(line && ctx.measureText(line+' '+word).width>canvas.width-32){lines.push(line);line='';}
+        line+=(line?' ':'')+word;
+      }
+      lines.push(line);
+    }
+    canvas.height=original.height+lines.length*23+24;
+    ctx.drawImage(original,Math.floor((canvas.width-original.width)/2),0);
+    ctx.fillStyle='white';ctx.fillRect(0,original.height,canvas.width,canvas.height-original.height);
+    ctx.fillStyle='#142b44';ctx.font='16px sans-serif';
+    lines.forEach((line,i)=>ctx.fillText(line,16,original.height+26+i*23));
+    return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Image export unavailable.'))));
+  }finally{original.close();}
+}
 function analysisTables(card, data) {
   const figures=new Set();
+  let destination=card;
+  if(data.analysis_tables?.length>1){
+    destination=document.createElement('details');
+    const title=document.createElement('summary');
+    title.textContent='Analysis tables and methods ('+data.analysis_tables.length+')';
+    destination.append(title);card.append(destination);
+  }
   for (const t of data.analysis_tables || []) {
     const box=document.createElement('details'), label=document.createElement('summary'), view=document.createElement('pre'), more=document.createElement('button');
-    label.textContent=`${t.citation?'['+t.citation+'] ':''}${t.ref}: ${t.total_rows} rows from ${t.source}`; more.textContent='Inspect method and next rows';
+    label.textContent=`${t.citation?'['+t.citation+'] ':''}${t.total_rows} ${t.total_rows===1?'row':'rows'} from ${t.source}`; more.textContent='Inspect method and next rows';
     let offset=0;
     const get=async extra=>{const params=new URLSearchParams({thread:data.thread, request:data.request, ref:t.ref, ...extra});
       const r=await fetch('/api/artifact?'+params,{credentials:'same-origin',redirect:'error',headers:{'X-Baseball-Desk':'1'}});
       if(!r.ok)throw Error('Artifact unavailable or expired in this conversation.'); return r;};
     more.addEventListener('click',async()=>{try{const v=await (await get({offset:String(offset)})).json();
-      const context={source:v.source,years:v.years,inputs:v.inputs,version:v.version,digest:v.digest,figure:v.figure};
+      const context={ref:t.ref,source:v.source,years:v.years,inputs:v.inputs,version:v.version,digest:v.digest,figure:v.figure};
       const page=`Rows ${offset+1}–${offset+v.rows.length} of ${v.total_rows}`;
       view.textContent=[JSON.stringify(context),v.code,...(v.executed && v.executed!==v.code?['Executed:',v.executed]:[]),page,JSON.stringify(v.columns),...v.rows.map(r=>JSON.stringify(r))].join('\n');
       offset+=v.rows.length;more.disabled=offset>=v.total_rows;
@@ -132,18 +214,20 @@ function analysisTables(card, data) {
         img.onerror=()=>{URL.revokeObjectURL(url);card.onVisual?.('python',0,'PNG decode failed');};img.src=url;
       }).catch(()=>{img.alt='Figure unavailable in this conversation.';card.onVisual?.('python',0,'PNG unavailable or expired');});
       const download=document.createElement('button'); download.textContent='Download PNG';download.addEventListener('click',async()=>{try{
-      const url=URL.createObjectURL(await (await get({format:'png'})).blob()), a=document.createElement('a');a.href=url;a.download=t.ref+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    }catch(e){view.textContent=e.message;}});box.append(download);}card.append(box);
+      const blob=await downloadableFigure(await (await get({format:'png'})).blob(),t.data_credits);
+      const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=t.ref+(t.data_credits?'-credited':'')+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){view.textContent=e.message;}});box.append(download);}destination.append(box);
   }
 }
 // A local per-turn projection, not a server log or a second history API.
 // Even discovery titles and URL strings are untrusted; never make them links.
-function researchInspector(record) {
+function researchInspector(record,credits) {
   const box=document.createElement('details'),label=document.createElement('summary');
   box.className='research';label.textContent=`Research inspector · ${record.searches.length} search proposals · ${record.reads.length} read selections`;
   const button=document.createElement('button');button.type='button';button.textContent='Export research JSON';
   button.addEventListener('click',()=>{
-    const blob=new Blob([JSON.stringify(record)],{type:'application/json'});
+    const output=credits?{...record,data_credits:credits}:record;
+    const blob=new Blob([JSON.stringify(output)],{type:'application/json'});
     const a=document.createElement('a'),url=URL.createObjectURL(blob);
     a.href=url;a.download='baseball-research.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
@@ -289,7 +373,7 @@ function showActivity(card, activity) {
     refs.append(head,log);box.append(refs);
   }
   if(card.visualReceipt)box.append(card.visualReceipt);
-  if(activity.research_inspector)box.append(researchInspector(activity.research_inspector));
+  if(activity.research_inspector)box.append(researchInspector(activity.research_inspector,card.dataCredits));
   for(const item of activity.source_http || []){
     const http=document.createElement('small');http.textContent=`${item.host} · ${item.stage} · HTTP ${item.status}`;box.append(http);
   }
@@ -437,7 +521,7 @@ node('lookup').addEventListener('submit', async e=>{
   busy(true); node('status').textContent='Reading the local archive…';
   try {
     const data=await post('/api/lookup',{player:node('player').value.trim(),year:Number(node('year').value),competition:'regular',role:'pitcher',pitch:node('pitch').value.trim().toUpperCase() || null,metric:node('metric').value});
-    const card=entry('Archive measurement',data.answer);present(card,data);
+    const card=entry('Archive measurement',data.answer,data.data_credits);present(card,data);
     node('status').textContent='Exact lookup finished. This does not change conversation memory.';
   } catch (error) { node('status').textContent=problem(error); }
   finally { busy(false); }
@@ -456,7 +540,7 @@ node('ask').addEventListener('submit', async event => {
     const data=await post('/api/ask',{question,thread,...choices});
     if (typeof data.answer!=='string' || typeof data.thread!=='string') throw new Error('Unexpected server response.');
     thread=data.thread;
-    const card=entry('Baseball Agent',data.answer);
+    const card=entry('Baseball Agent',data.answer,data.data_credits);
     const resources=present(card,data);node('question').value='';
     accounting(data.usage);
     if(data.configuration){
@@ -484,6 +568,7 @@ node('ask').addEventListener('submit', async event => {
   }
 });
 node('new').addEventListener('click', () => {
+  for(const id of ['data-credits','credit-retrosheet','credit-register'])node(id).hidden=true;
   thread=null; node('thread').replaceChildren(); node('question').value='';globalThis.deskUI?.reset();node('question').focus();
   node('status').textContent='New conversation. Earlier context will not be used.';
 });

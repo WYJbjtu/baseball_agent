@@ -127,6 +127,9 @@ test('local research inspector is collapsed, text only, and exports just this re
   assert.match(inspector.textContent,/full block not in abstract · document body required/);
   inspector.children.find(el=>el.name==='button').click();
   assert.equal(filename,'baseball-research.json');assert.deepEqual(JSON.parse(await blob.text()),receipt);
+  const credits={retrosheet:'Portable notice'};
+  ctx.researchInspector(receipt,credits).children.find(el=>el.name==='button').click();
+  assert.deepEqual(JSON.parse(await blob.text()),{...receipt,data_credits:credits});
 });
 
 test('statistical renderer keeps exact groups, units, source and missingness without player assets',()=>{

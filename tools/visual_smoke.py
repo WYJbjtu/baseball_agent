@@ -18,7 +18,7 @@ import uvicorn
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-from ballagent import api, artifacts, awareness, delivery, presentation, product, spatial
+from ballagent import answer, api, artifacts, awareness, credits, delivery, presentation, product, spatial
 from ballagent.answer import Assessed
 
 URL = 'http://' + api.HOST
@@ -94,6 +94,8 @@ def photo_controls(browser):
         }''')
         toggle.press('Space')
         assert order.locator('.photo-credit[open]').count()==0
+        page.emulate_media(media='print')
+        assert order.locator('.photo-entry').first.is_visible()
         page.close()
     print('Measured order, single fallback, keyboard and touch photograph credits passed')
 
@@ -132,8 +134,64 @@ def preferences(browser):
     print('All nine submissions, local preferences and reset passed at 1280/390/320')
 
 
+def credit_controls(browser):
+    for width in (1280,390,320):
+        page=browser.new_page(viewport={'width':width,'height':860},has_touch=width<500)
+        page.goto(URL+'/')
+        for turn in range(2):
+            page.fill('#question','Credit fixture')
+            page.click('#send')
+            page.locator('.credit-link').nth(turn).wait_for(timeout=5000)
+        assert 'copyrighted' not in page.inner_text('#thread')
+        assert page.inner_text('#data-credits').count(credits.RETROSHEET)==1
+        assert page.locator('#data-credits a').evaluate_all('links=>links.map(a=>a.href)')==[
+            'https://www.retrosheet.org/', 'https://github.com/chadwickbureau/register',
+            'https://opendatacommons.org/licenses/by/1-0/']
+        page.locator('.credit-link').first.click()
+        assert page.locator('#data-credits').evaluate('e=>e===document.activeElement')
+        assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        copy_selection='''selector=>{
+          const range=document.createRange(), selection=getSelection();
+          range.selectNodeContents(document.querySelector(selector));selection.removeAllRanges();
+          selection.addRange(range);
+          const event=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),cancelable:true});
+          document.dispatchEvent(event);
+          selection.removeAllRanges();
+          return event.clipboardData.getData('text/plain');
+        }'''
+        for selector in ['.reply .analysis','#thread','#desk .column']:
+            copied=page.evaluate(copy_selection,selector)
+            assert 'Scoring evidence' in copied and all(copied.count(note)==1 for note in credits.NOTICES.values())
+            assert copied.count('Chadwick Baseball Bureau Persons Register')==1
+        page.get_by_text('row from python').first.click()
+        with page.expect_response(lambda r: '/api/artifact?' in r.url and 'offset=0' in r.url) as received:
+            page.get_by_text('Inspect method').first.click()
+        assert received.value.json()['data_credits']==credits.NOTICES
+        with page.expect_download() as dl, page.expect_response(lambda r: 'format=png' in r.url) as image:
+            page.get_by_text('Download PNG').first.click()
+        assert image.value.headers['data-credits']==' '.join(credits.NOTICES.values())
+        assert dl.value.suggested_filename=='t0-credited.png'
+        with Image.open(dl.value.path()) as export:
+            assert export.height>50 and export.crop((0,50,export.width,export.height)).convert('L').getextrema()[0]<100
+        page.emulate_media(media='print')
+        assert page.locator('.evidence p').first.is_visible() and page.is_visible('#credit-register')
+        assert page.is_hidden('#dock')
+        page.emulate_media(media='screen')
+        page.click('#new')
+        assert page.is_hidden('#data-credits')
+        page.evaluate('''notice=>{
+          entry('Baseball Agent','Finding.\\n\\n'+notice,{retrosheet:notice});
+        }''',credits.RETROSHEET)
+        assert page.is_visible('#credit-retrosheet') and page.is_hidden('#credit-register')
+        page.evaluate("entry('Baseball Agent','Finding and another credit.',{retrosheet:'another credit.'})")
+        assert 'another credit.' in page.inner_text('#thread')
+        page.close()
+    print('Shared source notices, copy, links, credited PNG, print and reset passed at 1280/390/320')
+
+
 def smoke(browser, out, cancelled, prior):
     preferences(browser)
+    credit_controls(browser)
     page = browser.new_page(viewport={'width':1400, 'height':1000}, reduced_motion='reduce')
     page.set_default_timeout(6000)
     errors=[]
@@ -180,7 +238,7 @@ def smoke(browser, out, cancelled, prior):
     assert 'Finished early' in page.inner_text('#status') and '94.01' in page.inner_text('.native')
     assert page.locator('.mix .pitch').count()==6 and page.locator('.comparison table').count()==1
     assert page.locator('#thread script').count()==0
-    page.get_by_text('rows from python').click()
+    page.get_by_text('row from python').click()
     page.get_by_text('Inspect method').click()
     wait('document.querySelector("pre").textContent.includes("Rows 1")')
     assert 'Standard · Medium' in page.locator('#thread').text_content()
@@ -352,6 +410,13 @@ def run(args):
         if question=='Profile fixture':
             run.memory={'question':question,'observations':[]}
             return f'Received {choice.profile} {choice.effort}'
+        if question=='Credit fixture':
+            png=io.BytesIO();Image.new('RGB',(180,50),'navy').save(png,format='PNG')
+            table=dict(png=base64.b64encode(png.getvalue()).decode(),columns=['n'],rows=[[10]],code='fixture',
+                       source='python',version={'retrosheet':True},years=[2022],inputs=[],digest='fixture',executed='fixture')
+            handle=dict(ref='t0',source='python',total_rows=1,citation=1,figure=artifacts.figure(table))
+            run.memory={'analytical_focus':{'tables':[handle]},'native_tables':{'t0':table}}
+            return answer.finish(run,'Scoring evidence [1].\n\nEvidence:\n[1] Fixture.', 'assessed', 'composer')
         assert (choice.profile,choice.effort)==(('Expert','High') if previous else ('Standard','Medium'))
         prior.append(bool(previous))
         progress({'type':'progress','message':'Reading a local test fixture…'})

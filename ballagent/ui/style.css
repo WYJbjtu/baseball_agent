@@ -140,6 +140,9 @@ th{background:var(--faint);color:var(--ink);font-weight:650;border-top:1px solid
 .comparison :is(th,td):not(:first-child){text-align:right}
 .sources{border-left:2px solid var(--rule);padding-left:.8rem}
 .sources a{font-weight:600}
+#data-credits{margin:1rem 0;padding:.95rem 1.1rem;border-top:2px solid var(--ink);background:var(--white);font-size:.96rem;overflow-wrap:anywhere;break-inside:avoid}
+#data-credits p{margin-top:.4rem}
+.credit-link{display:inline-block;margin:0 0 .75rem;font-size:.9rem;font-weight:550}
 article details,#live details,.lookup{font-size:.91rem;border-top:1px solid var(--line)}
 summary{color:var(--ink);padding:.48rem 0;font-weight:570}
 article details p,.lookup p{margin:.5rem 0 .8rem}
@@ -223,6 +226,10 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
 .lineup:not(.compact):has(>.photo-credit){row-gap:.65rem}
 .identities .photo-credit{margin-top:-.45rem}
 @media print{
+ #desk.reading{display:block}
+ #desk #notebook,#dock,#live,.reply>details:not(.evidence),.mast nav,.mast button,footer{display:none!important}
+ .evidence::details-content{content-visibility:visible;display:block}
+ #credit-register a::after,.sources a::after{content:" " attr(href)}
  .photo-credit::details-content{content-visibility:visible;display:block}
  .photo-credit a::after{content:" (" attr(href) ")"}
 }
