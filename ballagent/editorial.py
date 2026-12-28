@@ -69,13 +69,27 @@ class Reorder(Strict):
     vs: str | None = Field(default=None,pattern='^[LR]$')
 
 
+class Amendment(Strict):
+    player: lineups.Text | None = None
+    position: lineups.Position | None = None
+
+
+class OrderEdit(Reorder):
+    """Address replacements and position assignments by the ORIGINAL slot."""
+    slots: list[int] = Field(default_factory=lambda:list(range(1,10)),min_length=9,max_length=9)
+    changes: dict[Annotated[str,Field(pattern='^[1-9]$')],Amendment] = Field(default_factory=dict,max_length=9)
+
+
 def permutation(edit,previous):
     """Pure reordering preserves the original assignments and private keys."""
     presentation.require(sorted(edit.slots)==list(range(1,10)),'Use each previous slot exactly once.')
     picks=[]
     for slot in edit.slots:
         key=f'slot:{slot}'
-        picks.append(dict(player=key,position=previous['slots'][key].get('position')))
+        change=getattr(edit,'changes',{}).get(str(slot))
+        values=change.model_dump(exclude_none=True) if change else {}
+        picks.append(dict(player=values.get('player',key),
+                          position=values.get('position',previous['slots'][key].get('position'))))
     return dict(kind='lineup',mode='proposed',order=picks,vs=edit.vs or previous.get('vs'))
 
 
@@ -94,7 +108,7 @@ For each scenario track the starting outs and name each occupied base. Evaluate 
 
 
 LOCKED = """
-Start directly with the baseball reason for the key choice. Avoid prefatory remarks about the list, ordering process or display. The complete selection in selected_order and all its listed metrics accompany your text. Explain that choice using just the telling examples and cited observations. Do not restate the list, make substitutions, assign additional positions, emit a lineup selector or describe the layout. Refer to unnamed entries by slot. A proposed position is not proof of experience. For a hypothetical list use conditional language. Base the choice on the stated source and locked values. When supporting a strategic decision prefer the directly displayed measures. For a specific split check cells_by_column and max_in_returned_rows for the exact column. A narrower base state has a different sample. Avoid extra splits. Focus your reasoning on just the requested slots. Explain how assignments interact without inventing attributes of other hitters. A spot low in the order can reduce opportunities, it cannot ensure fast turnover, sequencing, actual protection or fewer intentional walks. Do not enumerate the other players or repeat their numbers. A subjective choice is never the only one supported by a ranking. For a single-slot question limit the discussion to that slot. Usually one short paragraph suffices. No additional list, table, heading or recap. Give a number alongside the relevant decision and its citation, without enumerating the rest of the rows. Include additional explicitly requested facts not shown on the card. Keep exact game facts separate from proposals.
+Explain the decisive tradeoff behind selected_order. The names and assignments accompany your explanation. No second list, selectors, recap or substitutions. Use slots for unnamed entries. Focus on the requested choices. For proposals, distinguish membership and defensive fit from sequencing. Compare a credible alternative when it affects the choice. Consider who can reach ahead of a power bat versus giving that bat more trips. Individual rate gaps and lineup averages are descriptive. A scoring or win estimate needs an executed model with stated assumptions. Avoid claims of optimality from ranks, guaranteed opportunities or improved protection. Distinguish starts and workload from mere appearances and fielding skill. Cite the relevant values for the actual sample and column. Include requested results outside the card. For recorded starts keep to supported facts.
 """
 
 CHOOSE = """
@@ -155,6 +169,8 @@ def for_writer(item,catalog,prior=None):
         if row.get('measurement'):
             pick['player_id']=row['player']
             pick['name']=row['name']
+        elif pick.get('previous_slot') and (name:=catalog['prior_proposal']['slots'][f"slot:{pick['previous_slot']}"].get('name')):
+            pick['name']=name
         elif key in identity.directory()[0]:
             pick['name']=identity.directory()[0][key][0]
         elif key in catalog.get('identity_options',{}):
@@ -234,6 +250,27 @@ def indexed_choice(raw,index):
     return {**{k:v for k,v in raw.items() if k!='player_ids'},'rows':[by_id[i][0] for i in ids]}
 
 
+def bind_order(run,raw):
+    """Resolve the proposed nine before any layout, paging or rendering.
+
+    An unknown optional metric may be dropped only if exactly the same
+    rows, identity, team, period and matchup independently bind. A failed
+    scope, role or identity check is never repaired by dropping a constraint.
+    """
+    presentation.require(len(json.dumps(raw,allow_nan=False).encode())<=6500,'selector byte limit')
+    view=lineups.Lineup.model_validate(presentation.normalize(dict(raw,after=1)))
+    try:spec,records=lineups.batting_order(view,run)
+    except KeyError:
+        if not view.metrics or not view.ref or view.order or view.mode!='proposed':raise
+        tab,_=presentation.table(run,view.ref)
+        metrics=lineups._order_table(tab,view)['version']['statistical']['metrics']
+        columns=[c for c in view.metrics if c in metrics]
+        if len(columns)==len(view.metrics):raise
+        spec,records=lineups.batting_order(view.model_copy(update=dict(metrics=columns)),run)
+        run.event('order_metric_omitted',count=len(view.metrics)-len(columns))
+    return dict(after=1,spec=dict(v=1,**spec),records=records)
+
+
 async def select_order(run,data,call):
     """Bind a single choice *before* explanatory prose. Leave plural or
     unbound selections to ordinary composition with the original evidence.
@@ -261,9 +298,10 @@ async def select_order(run,data,call):
         run.event('order_selection_unavailable')
         return
     choices=[v for v in choices if (v.get('mode')=='recorded')==recorded]
-    if not run.explanation and (not (choices or positions and not recorded) or run.assessment.unreviewed):return
+    if not run.explanation and (not (choices or (positions or catalog.get('prior_proposal')) and not recorded)
+                                or run.assessment.unreviewed):return
     options={k:catalog[k] for k in ('identity_options','prior_proposal') if k in catalog}
-    prior=[pid for pid,_ in run.context.prior_lineup['picks']] if options.get('prior_proposal') else []
+    prior=[p['player'] for p in lineups.prior_order(run).values()] if options.get('prior_proposal') else []
     keep_prior=prior and not getattr(run.task.understanding,'change_hitters',None)
     options['compatible_selectors']=choices
     if positions:options['position_groups_to_check']=positions
@@ -317,6 +355,8 @@ async def select_order(run,data,call):
         if lookups:options['matching_rows_by_position']=lookups
     packet={**data,'presentation_options_not_evidence':options,'selecting_order':True}
     prompt=CHOOSE+lineups.GUIDE.removeprefix(lineups.CLUB_GUIDE)+lineups.MEASURED
+    if not recorded:
+        prompt+=' Separate who plays, where each can realistically play, and sequencing. Weigh starts and workload more heavily than cameos for typical roles. Consider whether exposing a scarce defender elsewhere costs a better fit. Balance reaching base, damage and likely extra trips near the top with the adjacent hitters and any relevant matchup.'
     fantasy=run.explanation and not (prior or fielding or recorded or 'defense' in scope(run))
     # A matchup belongs to the scenario. It grants no measured split.
     hands={member['vs'] for need in needs for member in need.get('members',())
@@ -342,18 +382,22 @@ On correction keep all resolved slots. When the choice is yours replace an ambig
         prompt="""Edit the supplied prior_proposal by returning the previous slot numbers in their NEW batting order as {"slots":[...]}.
 Use every integer from 1 through 9 exactly once. Entries with no display name still exist and can be moved by number.
 Leadoff is slot 1 and cleanup is slot 4. Preserve every untouched slot. Omit vs unless the opposing hand changes. No names, article, selectors or external information."""
+    editing=prior and run.explanation and not (reordering or recorded)
+    if editing:
+        prompt="""Edit prior_proposal. Return changes keyed by OLD slot e.g. {"changes":{"4":{"player":"Full Name","position":"RF"}},"slots":[1,2,4,3,5,6,7,8,9]}.
+Change only authorized players or positions. Omitted fields stay intact. Optional slots gives all OLD slots in the new batting order, after changes. Preserve untouched choices. When free to reorder after a substitution consider interactions, expected opportunities and tradeoffs. Optional vs changes the opposing hand."""
     correcting=None
     for attempt in range(2):
         if attempt and (not can_edit(run) or run.role_seconds('composer')<45 or not run.can_send(2)):break
         try:
-            schema=NameRepairs if correcting else Reorder if reordering else NameOrder if fantasy else OrderChoice
+            schema=NameRepairs if correcting else Reorder if reordering else OrderEdit if editing else NameOrder if fantasy else OrderChoice
             answer=await call('composer',prompt,packet,schema,run)
             try:
                 if correcting:raw=fantasy_names(run,correcting,answer.replacements)
                 elif fantasy:
                     raw=dict(kind='lineup',mode='hypothetical',order=answer.names)
                     if len(hands)==1:raw['vs']=next(iter(hands))
-                else:raw=permutation(answer,options['prior_proposal']) if reordering else answer.selector
+                else:raw=permutation(answer,options['prior_proposal']) if reordering or editing else answer.selector
             except presentation.Rejected as exc:
                 packet={**packet,'binding_issue':str(exc)}
                 continue
@@ -371,10 +415,10 @@ Leadoff is slot 1 and cleanup is slot 4. Preserve every untouched slot. Omit vs 
                            and all(isinstance(r,dict) and r.get('ref') for r in raw['order']))):
                 problem='Bind the order to a compatible table using ref and rows, or nine ref and row pairs.'
             else:
-                candidate=json.dumps(dict(raw,after=1),ensure_ascii=False,allow_nan=False)
-                batch=presentation.compile_views(run,candidate,data['question'])
-                if batch['items']:
-                    item,=batch['items']
+                try:item=bind_order(run,raw)
+                except (ValueError,KeyError,IndexError,TypeError,AttributeError,OSError,OverflowError) as exc:
+                    problem=presentation.rejection(exc)
+                else:
                     from .product_composer import publishable
                     if keep_prior and {r['player'] for r in item['records'].values()}!=set(prior):
                         problem='The previous nine must stay intact. Reorder their slot:N keys without substitutions.'
@@ -383,8 +427,6 @@ Leadoff is slot 1 and cleanup is slot 4. Preserve every untouched slot. Omit vs 
                         return item,for_writer(item,catalog,prior)
                     else:
                         problem='Missing or conflicting positions. Match every requested position by player ID.'
-                else:
-                    problem=next((e['reason'] for e in reversed(run.events) if e['event']=='visual_skipped'),'Invalid order')
             # Only return a bounded selector for correction, never private
             # register matches or unvalidated source excerpts.
             packet={**packet,'binding_issue':problem,'previous_selector_not_evidence':raw}

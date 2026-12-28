@@ -222,7 +222,7 @@ def portrait_years(run, ref, record):
     return []
 
 
-def options(run):
+def options(run,*,limit=60):
     """Only the active user scope and actual approved identity edges, not a roster."""
     from .presentation import table
     from .sql_lineage import id_columns, row_version
@@ -306,6 +306,6 @@ def options(run):
                     for role in ('pitcher','batter'):
                         for subject in row_version(native,values,role).get('subjects', []):
                             offer(f"player:{subject['mlbam']}", subject['name'])
-                if len(result) >= 60:
+                if limit and len(result) >= limit:
                     break
-    return dict(list(result.items())[:60])
+    return dict(list(result.items())[:limit])

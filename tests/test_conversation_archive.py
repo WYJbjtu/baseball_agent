@@ -327,3 +327,67 @@ def test_equal_counts_different_populations_are_independent_progress(desk):
     assert first['rows']==second['rows']==[[6]] and first['digest']==second['digest']
     assert first['code']!=second['code']
     assert [e['stalled'] for e in w.run.events if e['event']=='analytics_tool']==[0,0]
+
+
+def test_ready_assignment_hands_two_historical_inputs_directly_to_analytics(desk):
+    from ballagent import telemetry
+    store=ConversationStore()
+    retain(store,desk,question='All')
+    for condition in ("pitch_type='CU'","pitch_type IS NULL","pitch_type='FF'","game_type='R'"):
+        retain(store,desk,'WHERE '+condition,question=condition)
+    run=product.Limits().run()
+    q='How many observations did the last restriction remove?'
+    calls=[]
+    async def roles(role,prompt,d,s,r):
+        calls.append(role)
+        if role=='semantic_interpreter':return s(intent=q,outcome='Difference',depth='Small')
+        if role=='orchestrator':
+            if d['phase']=='initialize':return s()
+            return s(action='finalize',reason='sufficient_evidence')
+        if role=='planner':
+            assert set(d['history_index'])=={f'h{i}' for i in range(5)}
+            return s(analysis=True,use_history=['h4','h0'])
+        if role=='analytics':
+            assert [v['rows'] for v in d['artifacts']]==[[[7]],[[6]]]
+            assert 'game_type' in next(m['code'] for m in d['input_methods'] if m['ref']=='t1')
+            return s(tool='execute_sql',source='artifacts',input_artifacts=['t0','t1'],
+                     sql='SELECT t0.n - t1.n AS removed FROM t0 CROSS JOIN t1',complete_on_success=True)
+        if role=='judge':
+            assert d['prior_methods_by_ref']['t0']['scope']=='All'
+            assert d['prior_methods_by_ref']['t1']['method_ref']=='t1'
+            return s(findings={'o0':['t0','t1','t2']})
+        assert role=='composer' and next(v['rows'] for v in d['analysis_tables'] if v['ref']=='t2')==[[1]]
+        return s(answer='One observation was removed [3].')
+    text=asyncio.run(agent.ask(q,root=desk,run=run,previous=store.get('thread'),call=roles))
+    store.commit('thread',q,run)
+    assert 'One observation' in text
+    assert calls.count('planner')==calls.count('analytics')==1
+    trace=telemetry.artifact_usage(run.events)
+    assert trace['inputs']=={'t2':['t0','t1']} and trace['citations']==['t2']
+    assert [e['mapping'] for e in trace['retrieved']]==[['h4','t0'],['h0','t1']]
+
+
+def test_selected_native_id_can_be_measured_without_authorizing_other_candidates(desk,monkeypatch):
+    from ballagent.sql_tools import ToolError
+    monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','1')
+    monkeypatch.setattr(lab,'local_names',lambda w:{101:'Case A',102:'Case B'})
+    store=ConversationStore()
+    w=workbench(desk)
+    sql(w,'SELECT pitcher, COUNT(*) AS n FROM pitches GROUP BY pitcher ORDER BY pitcher')
+    answer.assess(w.question,[],ProductVerdict(findings={'o0':['t0']}),w.run)
+    w.run.delivered_summary='Choose Case B.'
+    w.run.editorial_quote=('selection',w.run.delivered_summary)
+    w.run.event('composition',inline_citations=[1])
+    store.commit('thread',w.question,w.run)
+    next_work=workbench(desk)
+    r=next_work.run
+    semantic.candidates('Check that pitcher.',store.get('thread'),r)
+    assert not continuity.selected_ids(r)
+    continuity.retrieve(r,'h0','analytics')
+    assert continuity.selected_ids(r)=={102:'t0'}
+    count='SELECT COUNT(*) AS n FROM pitches WHERE pitcher='
+    with pytest.raises(ToolError,match='unbound'):sql(next_work,count+'101')
+    assert sql(next_work,count+'102')['rows']==[[2]]
+    assert r.tables['t1']['version']['register_identity']
+    monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','0')
+    with pytest.raises(ToolError,match='unbound'):sql(next_work,count+'102')

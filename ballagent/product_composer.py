@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit
 from pydantic import Field
 
-from . import artifacts, comparison, editorial, knowledge_runtime, lineups, presentation
+from . import artifacts, comparison, decisions, editorial, knowledge_runtime, lineups, presentation
 from .answer import finish
 from .domain import Inspection, Strict
 from .role_settings import settings
@@ -129,6 +129,8 @@ def _plain_math(match):
 
 def render(text, allowed):
     """Remove fabricated pointers/links, not the surrounding analysis. No HTML renderer."""
+    from .credits import without_echoes
+    text=without_echoes(text)
     def citation(match):
         refs=[]
         for part in re.split('[,，]',match[0][1:-1]):
@@ -360,6 +362,14 @@ def measured_components(items):
 def editorial_packet(text,data,items,*,focus=False,run=None):
     """Flag counts for checking, never equate a missing literal with an error."""
     if (not focus and not data.get('analysis_tables')) or len(text)>12000:return
+    # A plain conceptual contrast has no proposed order, numerical claims,
+    # source evidence or selected components to reconcile. Preserve the edit
+    # after any recovery, even when the shorter replacement looks simple.
+    if (run and run.explanation and editorial.scope(run)=={'comparison'}
+            and not items and not data.get('analysis_tables') and not re.search(r'\d',text)
+            and not getattr(run.task.understanding,'delegated',None)
+            and not any(e['event']=='generation_recovery' for e in run.events)):
+        return
     gaps=point_gap_checks(text,data,run)
     focus=focus or bool(gaps)
     cards=lineup_comparisons(items)
@@ -541,6 +551,8 @@ If the latest question asks what slang means, give the likely referent (name the
         prompt+=' Use the language of the latest question unless the reader has requested another language. Older context and the language of the data need not match.'
     prompt+=' Use readable plain arithmetic and Unicode symbols. Conclude when the requested interpretation is clear. Do not add extra rankings or uncomputed uncertainty claims. For a selected example cross-check each value with that exact row. A descriptive residual alone cannot establish a cause.'
     prompt+=editorial.STYLE+editorial.RATES
+    if editorial.scope(run) & {'recommendation','rotation','bullpen','roster','batting_order','defense'}:
+        prompt+=' Judge fit to the actual objective, including the most consequential opportunity cost. Contrast a plausible alternative and say what evidence or assumption could reverse the choice. Distinguish usage, ability and availability. Individual rates and aggregate descriptions cannot establish a scoring or win gain without an executed model.'
     if 'play_analysis' in editorial.scope(run):prompt+=editorial.PLAY
     article_prompt=prompt
     if not run.finishing():
@@ -563,10 +575,8 @@ If the latest question asks what slang means, give the likely referent (name the
         prompt+=guide
         if any(t.get('recorded_starts') for t in data.get('analysis_tables',())):
             prompt+=' For recorded orders use the cited recorded_starts in exact slot order. Give the requested game facts concisely. No extra history or speculative strategy. Venue, handedness, defensive positions, usual lineups and intent each need specific support.'
-        if guide and catalog.get('identity_options'):
-            prompt+=''' For substantive discussions of one to four central players or teams, including follow-up comparisons and cases you selected, ordinarily show them together near the lead. Use exactly compatible measured player selectors if possible, otherwise kind identity with their actual identity_options keys, or a team badge. Do not guess player metrics, label a pooled period with one year, or attach cards for peripheral mentions. Skip identity decoration for a quick fact.'''
         if guide:
-            prompt+=''' Edit prose and visuals together. Even without a graphics request, use a focused visual where it clarifies the story: orient readers with a compact identity group for important named subjects, show a measured contrast or trend next to its interpretation, or illustrate difficult movement. Prefer a coherent profile over repeated portraits. Use actual compatible_selectors for measurements and identity_options only for identification. For a player comparison prefer kind players with exact ref and rows. Omit metrics to include the checked measures automatically. Never copy metric names from prose. Choose ONE representation for a two-player contrast. Avoid adding scatterplots for just two players. Use a table only when needed for values outside those cards. Do not repeat the same data in prose, a table and a chart. Omit decorations, redundant cards and clutter on a simple answer. For a brief rules explanation without a visual request, prefer plain prose. Use a field board only when the positions, paths or action sequence actually clarify a play. The explicit requests come first. Finish ALL paragraphs, steps, contingencies and citations before :::visuals. Never put JSON inline between paragraphs: after controls placement. There is NO way to resume the article after this delimiter. Never imply a component was rendered in the prose.'''
+            prompt+=' For a central comparison use a compatible measurement selector near the finding, even when optional. Prefer players with exact ref and rows, omitting metrics for checked defaults. Use identity only for identification. Avoid repeated portraits, redundant tables and decorative views. Use boards for meaningful spatial decisions. Never imply a component successfully rendered.'
         if data.get('analysis_tables'):
             prompt+=' For AVG and other measurements with verified_counts_by_measure, n must be one of its listed count columns; empty means omit measured n. Overall row counts can exceed measured n.'
         if any('location_summary' in v for v in data.get('analysis_tables',[])):
@@ -599,7 +609,7 @@ If the latest question asks what slang means, give the likely referent (name the
         return render(expanded,allowed)
     def compile_article_views(controls):
         failures=[]
-        run.presentation={'v':1,'request':run.id,'items':[locked] if locked else []}
+        run.presentation={'v':1,'request':run.id,'items':order_cards.copy()}
         if controls and not run.finishing() and not data.get('article_only'):
             try:
                 extra=presentation.compile_views(run,controls,question,offset=int(provisional)+int(bool(locked)),
@@ -614,8 +624,10 @@ If the latest question asks what slang means, give the likely referent (name the
     preserved=[]
     try:
         locked=None
+        order_cards=[]
         if choice:=await editorial.select_order(run,data,call):
             locked,order=choice
+            order_cards=presentation.order_card(run,locked)
             data['selected_order']=order
             # Name each cell in compact supporting tables. Adjacent columns
             # can refer to very different populations. Never relabel a cell
@@ -624,7 +636,11 @@ If the latest question asks what slang means, give the likely referent (name the
                 if (view.get('complete') and view.get('directory_labels') and len(view.get('rows',()))<=12
                         and 5<=len(view.get('columns',()))<=16):
                     view['cells_by_column']=[dict(zip(view['columns'],row,strict=True)) for row in view['rows']]
-            article_prompt+=editorial.LOCKED
+            brief=editorial.LOCKED
+            if not order_cards:
+                run.event('order_text_fallback')
+                brief+=' Only the names and assignments will display. Include any requested values and citations in your explanation.'
+            article_prompt+=brief
             if all(v['kind']=='lineup' for v in run.task.visuals):
                 data.pop('presentation_options_not_evidence',None)
                 data.pop('requested_graphics',None)
@@ -634,14 +650,14 @@ If the latest question asks what slang means, give the likely referent (name the
                     # The order is the answer to the selection part. Remove
                     # competing instructions to generate another answer,
                     # retaining the user's original question and constraints.
-                    prompt=editorial.LOCKED+editorial.STYLE+'''
+                    prompt=brief+editorial.STYLE+'''
 Your task is limited to the tactical explanation that accompanies a completed hypothetical batting order.
-The user receives the full named card separately. Some names are private to the display. If unnamed, refer
+The user receives the full named order separately. Some names are private to the display. If unnamed, refer
 to the batting slot only. A proposed tactic can be explained without importing career facts. Give the specific
 reason or tradeoff requested in the user's language. Never add a sequence of names, selector, statistics,
 historical claims or additional choices. Stop when the explanation is complete.'''
             else:
-                prompt+=editorial.LOCKED
+                prompt+=brief
         elif 'recorded_order' in editorial.scope(run) and not any(
                 s.get('mode')=='recorded' for s in catalog.get('compatible_selectors',())):
             prompt+=' No recorded card is bound. Give the supported names in verified batting order directly in prose with citations. State a specific gap for any unverified slots. Never refer to an unseen graphic or output a lineup selector.'
@@ -791,10 +807,29 @@ historical claims or additional choices. Stop when the explanation is complete.'
                                                for n in re.findall(r'[0-9]+',group) if len(n)<=3 and int(n) in data['basis_lines']}))
             if (quote:=getattr(run,'editorial_quote',None)) and text.count(quote[1])!=1:
                 run.editorial_quote=None
-            summary=text if len(text)<=1200 else text[:780]+' … '+text[-410:]
+            if not locked and (anchor:=decisions.anchor(text,suffix)):
+                checked=getattr(run,'editorial_quote',None)
+                if not checked or checked[1] in anchor[1]:
+                    run.editorial_quote=anchor
+                else:
+                    run.editorial_quote=None
+            decisions.remember_order(run,locked,text)
+            # Select from the complete final copy, then retain only a bounded
+            # excerpt alongside the exact choices. Never store the draft.
+            run.delivered_summary=text if len(text)<=1200 else text[:780]+' … '+text[-410:]
             if appendix:text+='\n\nEvidence:\n'+appendix
             if failures and not run.finishing():
-                if run.terminal_snapshot:run.terminal_snapshot(text)
+                if run.terminal_snapshot:
+                    # The delivered article is already fixed. Save its choice
+                    # with the same checkpoint before optional visual repair.
+                    from .continuity import capture
+                    try:capture(run)
+                    except (ValueError,KeyError,TypeError,AttributeError,IndexError,OSError):
+                        run.event('decision_capture_unavailable')
+                    run.terminal_snapshot(text)
+                    # The snapshot owns its serialized choice. Capture the
+                    # final display bindings again once repair has settled.
+                    run.context.editorial_decision=None
                 await repair_views(run,question,text.removeprefix(prefix).split('\n\nEvidence:\n',1)[0],
                                    failures,data,call,int(provisional)+int(bool(locked)))
             if suffix and not provisional and not run.finishing() and not data.get('article_only'):
@@ -802,10 +837,11 @@ historical claims or additional choices. Stop when the explanation is complete.'
                     presentation.retain_identities(run,run.presentation,suffix,offset=int(bool(locked)))
                 except (ValueError,KeyError,TypeError,AttributeError,OSError,RecursionError):
                     run.event('visual_skipped',reason='identity fallback unavailable')
+            if not (locked or provisional):
+                decisions.measured_choice(run,question)
             presentation.consolidate_identities(run,run.presentation['items'])
             reason='explanation' if run.explanation else 'native' if material.unreviewed else 'assessed'
             answer=finish(run,text,reason,'composer' if grounded else 'composer guidance')
-            run.delivered_summary=summary
             return answer
         run.event('composition_limited',reason='empty composer response')
     except Stop as exc:
@@ -819,8 +855,10 @@ historical claims or additional choices. Stop when the explanation is complete.'
                 and str(exc) in ('model_transport_failure','generation_exhausted','model_output_incomplete','duplicate order')):
             # Keep the previously validated order in its original mode.
             # The incomplete composition remains a partial delivery.
-            run.presentation={'v':1,'request':run.id,'items':[locked,*preserved]}
-            text=finish(run,editorial.order_text(locked)+'\n','explanation' if run.explanation else 'assessed','native fallback')
+            run.presentation={'v':1,'request':run.id,'items':[*order_cards,*preserved]}
+            run.delivered_summary=editorial.order_text(locked)
+            decisions.remember_order(run,locked,run.delivered_summary)
+            text=finish(run,run.delivered_summary+'\n','explanation' if run.explanation else 'assessed','native fallback')
             appendix='\n'.join(f'[{i+1}] {line}' for i,line in enumerate(material.lines)
                                 if i in material.basis_lines or i in material.conflict_lines)
             return text+('\n\nEvidence:\n'+appendix if appendix else '')

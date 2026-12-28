@@ -456,6 +456,9 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             if field not in t['columns']:continue
             pos=t['columns'].index(field)
             known_ids.update(row[pos] for row in t['rows'] if type(row[pos]) is int and row[pos]>0)
+    from .continuity import selected_ids
+    identities=selected_ids(run)
+    known_ids.update(identities)
     def bind(select):
         scope_info=display_bindings(select)
         def add_subject(info,role,pid):
@@ -503,6 +506,11 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             vals=[n.expression] if isinstance(n,exp.EQ) else n.expressions
             if any(isinstance(v,exp.Literal) and v.this.isdecimal() and int(v.this) not in known_ids for v in vals):
                 raise ToolError('unbound MLBAM literal: resolve_entity with the exact ID in query, or JOIN the actual selected tN keys and filter that input. A directory label does not establish eligibility.')
+            for ref in {identities[int(v.this)] for v in vals if isinstance(v,exp.Literal)
+                        and v.this.isdecimal() and int(v.this) in identities}:
+                run.event('decision_identity_binding',ref=ref)
+                if run.tables[ref]['version'].get('register_identity'):
+                    scope_info['register_identity']=True
     native=used & ({'pitches'} | set(RELATIONS))
     if not native<=foundation_reader.analytical_sources(run):
         raise ToolError('relation outside the requested source scope')

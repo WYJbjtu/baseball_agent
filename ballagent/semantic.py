@@ -147,7 +147,10 @@ def focus(run, initial, *, selected=False):
         if choice:=decision_hint(run):
             conversation['prior_editorial_choice_not_evidence']=choice
     if run.context.prior_lineup and prior:
-        conversation['prior_editorial_order']='One hypothetical batting order available for an edit. No factual roster information.'
+        from .continuity import admitted_decisions
+        request=run.context.prior_lineup.get('entry_request')
+        if not request or any(p['analytical_focus']['request']==request for p in admitted_decisions(run)):
+            conversation['prior_editorial_order']='One proposed batting order available for editing. Preserve unaffected choices. Verify factual claims separately.'
     if tables:=earlier.get('analytical_focus',{}).get('tables'):
         # The previous subject may be a league-wide population, with no ID
         # candidates. Never expose source rows or method code to interpretation.

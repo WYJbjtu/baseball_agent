@@ -66,18 +66,12 @@ def finish(run, answer, reason, method):
             notice='The written analysis could not be completed. Only the saved evidence is available.'
         if notice and not (method in ('composer','composer guidance') and limit=='assessed'):
             answer += '\n'+notice
-    credits=[]
-    if (any(e['event']=='structured_read' for e in run.events) or 'retrosheet.org/' in answer
-            or any(t['source']=='Retrosheet' or t.get('version',{}).get('retrosheet') or t.get('version',{}).get('packaged_retrosheet') for t in (run.tables or (run.memory or {}).get('native_tables',{})).values())):
-        from .retrosheet import CREDIT
-        credits.append(CREDIT)
-    if (any(e['event']=='register_identity' for e in run.events) or
-            any(t.get('version',{}).get('retrosheet') or t.get('version',{}).get('register_identity') for t in (run.tables or (run.memory or {}).get('native_tables',{})).values())):
-        credits.append('Player IDs: Chadwick Baseball Bureau Persons Register (ODC-By 1.0).')
+    from .credits import for_answer
+    credits=for_answer(run,answer)
     if credits:
         body,marker,appendix=answer.partition('\n\nEvidence:\n')
-        answer=body+'\n\n'+' '.join(credits)+marker+appendix
-    run.event('final', reason=reason, method=method)
+        answer=body+'\n\n'+'\n'.join(credits.values())+marker+appendix
+    run.event('final', reason=reason, method=method, data_credits=list(credits))
     return answer
 
 

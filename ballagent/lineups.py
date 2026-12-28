@@ -512,13 +512,19 @@ def annotate_starts(run, selectors, tables):
 
 def proposal_context(run):
     """Retain at most one delivered editorial choice, with no display text."""
+    if run.context.delivered_proposal:
+        return run.context.delivered_proposal
     packet = run.presentation or {}
     if packet.get('v')!=1 or packet.get('request')!=run.id:
         return None
     orders = [item for item in packet['items'] if item['spec']['kind']=='lineup']
     if len(orders)!=1:
         return None  # "the order" would be ambiguous
-    item = orders[0]
+    return proposal_ids(orders[0])
+
+
+def proposal_ids(item):
+    """A private or fantasy order can travel as slot keys only."""
     spec = item['spec']
     if spec['mode'] not in ('proposed','hypothetical') or spec.get('team') or spec.get('year'):
         return None
@@ -533,8 +539,18 @@ def proposal_context(run):
 def prior_order(run, historical=None):
     """Rebind a thread-local editorial order. Never give private names to the model."""
     ctx = run.context
-    if (not ctx.prior_lineup or not ctx.focus_question or ctx.local_material_excluded or ctx.verify_prior
+    if (not ctx.prior_lineup or not ctx.focus_question or ctx.local_material_excluded or ctx.verify_prior or ctx.publisher_only
             or ctx.required_collection or ctx.publisher_scope is not None or run.required_publishers):
+        return {}
+    if request:=ctx.prior_lineup.get('entry_request'):
+        # Measured selections never become unscoped fantasy orders. Revoked
+        # or evicted operands also withdraw this route back to their IDs.
+        from .continuity import admitted_decisions
+        for packet in admitted_decisions(run):
+            if packet['analytical_focus']['request']!=request:continue
+            order=packet['decision']['ordered_selection']
+            return {f"slot:{s['slot']}":dict(player=s['player'],name=s['name'],
+                    position=s.get('position'),public=True) for s in order['slots']}
         return {}
     public = identity.directory()[0]
     picks = ctx.prior_lineup['picks']

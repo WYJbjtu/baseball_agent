@@ -30,6 +30,7 @@ class WorkingContext:
     prior: dict | None = None
     history: list[dict] = field(default_factory=list,repr=False)  # local archive, never serialized into role data
     editorial_decision: dict | None = field(default=None,repr=False)
+    delivered_proposal: dict | None = field(default=None,repr=False)
     prior_lineup: dict | None = field(default=None,repr=False)  # private IDs only, never facts or labels
     focus_question: str | None = None  # user scope only; not evidence or prior prose
     focus_goal: str | None = None  # a later user refinement, not a generated summary
@@ -320,12 +321,17 @@ class ConversationStore:
             self.archives[k]=continuity.archive(self.archives.get(k,[]),run,q,prior if continuing else {})
             ctx=self.context[k]
             ctx['subject_request']=prior.get('subject_request',run.id) if continuing else run.id
-            if (term.get('status')=='explained' or
+            order=(run.context.editorial_decision or {}).get('ordered_selection')
+            if order:
+                ctx['editorial_order']={'entry_request':run.id,'vs':order.get('vs')}
+                if not (run.memory or {}).get('native_tables'):
+                    ctx['editorial_order']['picks']=[(s['player'],s.get('position')) for s in order['slots']]
+            elif (term.get('status')=='explained' or
                     run.explanation and term.get('reason')=='presentation_incomplete'):
                 from .lineups import proposal_context
                 # An unmet display detail such as a matchup label does not
                 # erase a resolved nine. Keep the missing receipt below.
-                if proposal:=proposal_context(run):
+                if not prior.get('editorial_order',{}).get('entry_request') and (proposal:=proposal_context(run)):
                     ctx['editorial_order']=proposal
             # A tactical explanation between the proposal and a later edit
             # need not render the nine again. Do not revive an old order

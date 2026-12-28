@@ -36,7 +36,7 @@ def _worker(pipe, request, run, previous):
         from .retrosheet import SOURCE
         links=[{'url':p.url,'title':p.title,'local_record':bool(p.knowledge) or p.fetched_from==SOURCE,**({'provider':PROVIDERS[p.fetched_from]} if p.fetched_from in PROVIDERS else {})} for i,p in enumerate(run.passages)
                if material and p.url in text and (f'p{i}' in material.refs or i in material.disputed)]
-        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers,c.named_logs,c.exclude_logs,c.publisher_only,c.local_source,c.editorial_decision),links,run.presentation,run.task.visuals)
+        return (text,run.memory,run.published,(c.local_material_excluded,c.required_collection,c.publisher_scope,run.required_publishers,c.named_logs,c.exclude_logs,c.publisher_only,c.local_source,c.editorial_decision,c.delivered_proposal),links,run.presentation,run.task.visuals)
     def checkpoint(text):
         with run.timing('assessment_checkpoint'):
             # Store the assessed state at the same instant as the native
@@ -87,6 +87,7 @@ def deliver(request: str | Scope | Ranking, run: Run, *, previous=None, cancel=N
         c.publisher_only = len(scope)>6 and scope[6]
         c.local_source = scope[7] if len(scope)>7 else None
         c.editorial_decision = scope[8] if len(scope)>8 else None
+        c.delivered_proposal = scope[9] if len(scope)>9 else None
         return text
     snapshot=None;interrupted=False
     proc = ctx.Process(target=_worker, args=(writer, request, run, previous), daemon=True)

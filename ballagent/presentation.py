@@ -85,16 +85,19 @@ MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],
 
 def suggestions(run):
     """Only public vocabulary and keys here. No private directory or photo data."""
-    try:
-        catalog = {'park_editions': {k: CLUBS[k.split('@')[0]] + ' · ' + p[2] for k, p in atlas().items()}}
-    except (OSError, ValueError, KeyError, TypeError):
-        catalog = {}
     scope=set(getattr(run.task.understanding,'deliverables',None) or ())
     needs=set(requested(run))
-    tactics=not scope or scope & {'play_analysis','defense'} or needs & {'park','board','field','zone'}
-    orders=not scope or scope & {'batting_order','recorded_order'} or 'lineup' in needs
+    open_ended=not scope and not (run.assessment and run.assessment.table_lines)
+    tactics=open_ended or scope & {'play_analysis','defense'} or needs & {'park','board','field','zone'}
+    orders=open_ended or scope & {'batting_order','recorded_order'} or 'lineup' in needs
+    catalog={}
+    if tactics:
+        try:catalog['park_editions']={k: CLUBS[k.split('@')[0]] + ' · ' + p[2] for k,p in atlas().items()}
+        except (OSError,ValueError,KeyError,TypeError):pass
     guide = GUIDE + (TACTICS if tactics else '') + (lineups.GUIDE if orders else lineups.CLUB_GUIDE)
-    if not tactics:catalog.pop('park_editions',None)
+    if scope & {'recommendation','comparison','batting_order','defense','rotation','bullpen','roster'} or getattr(run.task.understanding,'delegated',None):
+        from .decisions import GUIDE as decision_guide
+        guide += decision_guide
     if set(requested(run)) & {'field','board'}:
         guide += '''• For an initial alignment declare phase:"alignment". Fielder starts must be in fair territory (y >= |x| except catcher). For custom depth prefer {"type":"marker","at":"F5","label":"5","depth":0.7}. This places that third baseman 70% of his normal distance from home. Choose any multiplier 0.25–1.5 for F3 through F9. A marker labeled by position at [x,y] also sets that fielder's start. Later named moves and throws follow those starts. Use phase:"play" for a snapshot after action begins, e.g. backing up in foul territory. State outs (0, 1 or 2) at the start when given. In prose, track each branch separately. Increment the out count for each successful tag, force or catch, even when another runner reaches safely. Explain which spatial or timing tradeoff the alignment itself creates. Match the initial formation and actual actions to the diagram.\n'''
     if requested(run).get('lineup'):
@@ -116,8 +119,14 @@ def suggestions(run):
         catalog['published'] = {f'o{i}': row['scope'] for i, row in enumerate(run.published[:24])}
         guide += '• For published observations use kind players, mix (one breakdown) or trend with refs:["o0","o1"], no metrics.\n'
     if run.assessment and run.assessment.table_lines:
-        guide += MEASURES + (lineups.MEASURED if orders else '')
-        catalog['compatible_selectors'] = [s for s in selectors(run) if orders or s['kind']!='lineup']
+        catalog['compatible_selectors'] = selectors(run)
+        available=needs | {s['kind'] for s in catalog['compatible_selectors']}
+        if 'lineup' in available and not orders:guide+=lineups.GUIDE.removeprefix(lineups.CLUB_GUIDE)
+        if orders or 'lineup' in available:guide+=lineups.MEASURED
+        cards_guide,location_guide=MEASURES.split('\n',1)
+        if available & {'players','trend','mix'}:
+            guide+=cards_guide+' Use player_ids:[...] instead of rows on a single table with one unique native row per player.\n'
+        if 'locations' in available:guide+=location_guide
         if any(s['kind']=='chart' for s in catalog['compatible_selectors']):
             guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset, scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Keep the exact metric and scope. If a ranking table includes extra groups to check a cutoff, select only the requested ranked groups using zero-based rows, preserving ties. Exclude reference rows from the graphic and name the subset.\n'''
             if any(s.get('display')=='lines' and len(s['metrics'])>1 for s in catalog['compatible_selectors']):
@@ -235,6 +244,23 @@ def identities(view, run):
         if kind=='player' and (years:=identity.portrait_years(run,ref,records[ref])):
             records[ref]['portraitYears']=years
     return {'kind':'identity', 'refs':view.refs}, records
+
+
+def player_rows(run,ref,ids):
+    """Bind exact subjects on one native identity edge. A split needs a row."""
+    from .sql_lineage import id_columns
+    require(isinstance(ref,str) and isinstance(ids,list) and 1<=len(ids)<=MAX_VIEWS*10
+            and all(type(pid) is int and pid>0 for pid in ids) and len(set(ids))==len(ids),
+            'use distinct native player IDs')
+    tab,_=table(run,ref)
+    keys=id_columns(tab)&set(tab['columns'])
+    require(len(keys)==1,'ambiguous identity column')
+    col=tab['columns'].index(next(iter(keys)))
+    index={pid:[] for pid in ids}
+    for i,row in enumerate(tab['rows']):
+        if type(row[col]) is int and row[col] in index:index[row[col]].append(i)
+    require(all(len(rows)==1 for rows in index.values()),'missing or ambiguous player IDs. Select exact rows.')
+    return [index[pid][0] for pid in ids]
 
 
 def _selected_keys(run, raw):
@@ -1032,13 +1058,19 @@ def selectors(run):
             bind = {Chart:statistical.chart, Locations:locations, lineups.Team:lineups.team,
                     lineups.Lineup:lineups.batting_order}.get(type(view),cards)
             spec, records = bind(view, run)
-            batch = pages(spec, records, None)
-            require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch))
+            # A proposed nine is also an editorial choice with a plain-text
+            # representation. Defer the optional card's layout to delivery.
+            if not isinstance(view,lineups.Lineup):
+                batch = pages(spec, records, None)
+                require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
             return {}
         result.append(selector)
         return records
 
+    needs=set(requested(run))
+    if set(getattr(run.task.understanding,'deliverables',None) or ()) & {'batting_order','recorded_order'}:
+        needs.add('lineup')
     for ref, _ in run.assessment.table_lines:
         try:
             t, _ = table(run, ref)
@@ -1050,7 +1082,7 @@ def selectors(run):
             continue
         tables[ref] = t
         try:
-            for option in lineups.proposals(ref,t,requested(run)):
+            for option in lineups.proposals(ref,t,needs):
                 offer(**option)
         except (KeyError,TypeError,ValueError,IndexError,OSError):
             pass  # Do not lose other offers for an unsupported team or game.
@@ -1151,6 +1183,19 @@ def pages(spec, records, after):
                        'records':{k:records[k] for k in refs}})
         start += step
     return result
+
+
+def order_card(run,item):
+    """Optional display after the actual order and its fallback are known."""
+    try:
+        batch=pages(item['spec'],item['records'],1)
+        require(len(batch)==1 and len(json.dumps(batch[0],allow_nan=False).encode())<=48000,
+                'component byte limit')
+    except (ValueError,KeyError,TypeError,AttributeError,OSError,OverflowError,RuntimeError) as exc:
+        run.event('visual_skipped',reason='lineup: '+rejection(exc))
+        return []
+    run.event('visual_compiled',component='lineup')
+    return batch
 
 
 def selection(raw):
@@ -1304,7 +1349,7 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
     items = []
     rest = suffix.strip()
     parser = json.JSONDecoder(object_pairs_hook=unique)
-    for _ in range(MAX_VIEWS):
+    for _ in range(MAX_VIEWS+1):
         while rest and rest.split('\n',1)[0].strip() in ('```','```json',':::',':::visuals'):
             fence, _, rest = rest.partition('\n')
             rest = rest.lstrip()
@@ -1320,11 +1365,19 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
             run.event('visual_skipped', reason=str(exc) if isinstance(exc, Rejected) else 'malformed visual JSON')
             rest = rest.partition('\n')[2].lstrip()
             continue
+        if isinstance(raw,dict) and raw.get('kind')=='decision':
+            continue  # an editorial pointer is never a component
         name = selection(raw)
         run.event('visual_selection', selection=name)
         try:
             require(0 < len(line.encode()) <= 6500, 'selector byte limit')
             normalized=normalize(raw)
+            selected_ids=None
+            if (isinstance(normalized,dict) and normalized.get('kind') in ('players','lineup')
+                    and 'player_ids' in normalized and not normalized.keys() & {'order','rows','refs'}
+                    and (normalized['kind']=='players' or normalized.get('mode')=='proposed')):
+                selected_ids=normalized.pop('player_ids')
+                normalized['rows']=player_rows(run,normalized.get('ref'),selected_ids)
             if normalized!=raw:run.event('visual_normalized',selection=selection(normalized))
             raw=normalized
             view = SPEC.validate_python(raw)
@@ -1355,6 +1408,8 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
                 spec, records = chart(view, run)
             else:
                 spec, records = cards(view, run)
+            if selected_ids is not None:
+                require([records[k]['player'] for k in spec['refs']]==selected_ids,'selected player mismatch')
             batch = pages(spec, records, view.after + offset if view.after else None)
             require(existing+len(items)+len(batch) <= MAX_VIEWS, 'not enough remaining component slots')
             require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch), 'component byte limit')
