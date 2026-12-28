@@ -117,6 +117,9 @@ def grain_checks(tree):
                 and not any(isinstance(n,exp.Column) and n.name.lower()=='role' for n in scope.walk())):
             yield ('This total combines batter and pitcher rows. For a single perspective filter or group by role '
                    'before adding credits. Check for duplicate contributions before using this total.')
+        if 'fielding' in relations and query.args.get('joins'):
+            yield ('Multiple fielding positions can duplicate batting or pitching credits. Aggregate each side '
+                   'first at shared grain, including club, competition and period. Check unmatched IDs.')
         if 'logs' in relations:
             if any(isinstance(agg.this,exp.Column) and agg.this.name.lower() in ('runs','against')
                    and tables.get(agg.this.table,'logs')=='logs' for agg in sums):
@@ -176,8 +179,8 @@ def interpretation_checks(tree):
 def expression_checks(tree):
     from sqlglot import exp
     from .sql_lineage import LOG_TOTALS
-    from .foundation_catalog import TOTALS
-    counts=set(LOG_TOTALS) | set(TOTALS.split()) | {'is_starter','completed','is_dh'}
+    from .foundation_catalog import FIELDING_TOTALS, TOTALS
+    counts=set(LOG_TOTALS) | set(FIELDING_TOTALS) | {'started','reported_start'} | set(TOTALS.split()) | {'is_starter','completed','is_dh'}
     for aggregate in tree.find_all(exp.Max,exp.Min):
         if (isinstance(aggregate.this,exp.Column)
                 and aggregate.this.name.casefold() in ('player_id','batter','pitcher','retro_id')):

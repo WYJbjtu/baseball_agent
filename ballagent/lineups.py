@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
-from . import identity, teams, lineup_names
+from . import assignments, identity, teams, lineup_names
 from .domain import Strict, normal
 
 
@@ -298,7 +298,7 @@ def _one_complete_game(tab, year):
     return False
 
 
-def batting_order(view, run):
+def batting_order(view, run, *, offer=False):
     from .presentation import names, integer, require, Rejected
     recorded = view.mode == 'recorded'
     mixed = any(isinstance(p,MeasuredPick) for p in view.order or ())
@@ -311,7 +311,6 @@ def batting_order(view, run):
             'recorded order needs native slots')
     require(view.order or view.rows or recorded, 'supply a batting order')
     rows = view.rows or list(range(9))
-    require(len(set(rows)) == 9, 'repeated batter row')
     if view.ref and not view.rows:
         from .presentation import table
         require(len(table(run,view.ref)[0]['rows']) == 9, 'choose nine specific rows')
@@ -319,9 +318,8 @@ def batting_order(view, run):
     options = identity.options(run) if resolve else {}
     historical = lineup_names.lookup(run) if resolve else {}
     previous = prior_order(run,historical) if resolve else {}
-    records = {}
+    picks = []
     aliases = {}
-    positions = set()
     game = None
     counted=False
     team = club(view.team,view.year) if view.team else None
@@ -391,22 +389,28 @@ def batting_order(view, run):
         else:
             pid,name = chosen
         key = literal[0] if literal else f'player:{pid}'
-        require(key not in records, 'duplicate batter')
         base=re.sub(r' (jr|sr|ii|iii|iv)$','',lineup_names.key(name))
         require(base not in aliases or pid and aliases[base], 'ambiguous duplicate batter')
         aliases[base]=pid
         require(not resolve or pick.slot in (None,slot), 'batting slot disagrees with list order')
         if position:
-            require(position not in positions and not ({'P','DH'} <= positions | {position}), 'conflicting positions')
-            positions.add(position)
             entry['position'] = position
         if literal:
             entry['nameOnly']=True
         elif pick and (note := _editorial(run,pick.role)):
             entry['role'] = note
-        records[key] = dict(slot=slot,player=pid,name=name,**entry)
-        if not binding.ref and pid and (years:=identity.portrait_years(run,key,records[key])):
-            records[key]['portraitYears']=years
+        record = dict(slot=slot,player=pid,name=name,**entry)
+        if not binding.ref and pid and (years:=identity.portrait_years(run,key,record)):
+            record['portraitYears']=years
+        picks.append((key,record))
+    # The selector menu shows a batting population before positions have
+    # been chosen. Every actual decision and native card takes the full check.
+    complete = not (recorded or offer) and assignments.playable(run)
+    experience = complete and run.task.understanding.fielding == 'experience'
+    assignments.validate([row for _,row in picks], complete=complete,
+                         rule=assignments.ninth(run) if complete else None,
+                         experience=assignments.admitted_groups(run) if experience else None)
+    records = dict(picks)
     refs = sorted(records,key=lambda k:records[k]['slot'])
     require([records[k]['slot'] for k in refs] == list(range(1,10)), 'invalid batting slots')
     return dict(kind='lineup',mode=view.mode,refs=refs,team=team,year=team['year'] if team else view.year,

@@ -35,6 +35,12 @@ def compatible(schema,name):
     if name=='logs':
         from .foundation_logs import LOG_SCHEMA
         return schema.equals(LOG_SCHEMA,check_metadata=False)
+    if name=='fielding':
+        from .foundation_fielding import SCHEMA
+        return schema.equals(SCHEMA,check_metadata=False)
+    if name=='savant_defense':
+        from .savant_defense import SAVANT_SCHEMA
+        return schema.equals(SAVANT_SCHEMA,check_metadata=False)
     fields=NATIVE+PITCH_FLAGS if name=='pitches' else RELATIONS[name]
     if schema.names!=fields:return False
     def expected(k):
@@ -46,6 +52,9 @@ def compatible(schema,name):
         if name=='plate_appearances' and k in ('hits','strikeouts','walks','at_bats'):return pa.int32()
         return pa.int64()
     return all(f.type==expected(f.name) for f in schema)
+
+
+DEFENSE_PINS={'fielding':b'fielding_input','savant_defense':b'savant_input'}
 
 
 def validate(directory,table,year,name):
@@ -63,10 +72,12 @@ def validate(directory,table,year,name):
     if index['partitions'].get(str(year))!=stamp:raise ValueError('unsealed partition')
     if name=='logs' and index['log_inputs'].get(str(year))!=meta[b'log_input'].decode():
         raise ValueError('unsealed log partition')
+    if name in DEFENSE_PINS and index['defense'][name].get(str(year))!=meta[DEFENSE_PINS[name]].decode():
+        raise ValueError('unsealed defense partition')
 
 
 def logs_allowed(run):
-    return (os.getenv('BASEBALL_FOUNDATION_LOGS')=='1' and retrosheet.available(run)
+    return (os.getenv('BASEBALL_FOUNDATION_LOGS')=='1' and retrosheet.available(run,fielding=run.context.local_source=='fielding')
             and (not run.context.local_material_excluded or
                  run.context.named_logs and run.context.publisher_scope is None))
 
@@ -79,8 +90,8 @@ def analytical_sources(run):
     ctx=run.context
     if ctx.publisher_only or ctx.required_collection:return set()
     eligible={'logs'} if common() else {'pitches',*RELATIONS}
-    if not logs_allowed(run):eligible.discard('logs')
-    if ctx.local_source=='statcast':eligible.discard('logs')
+    if not logs_allowed(run):eligible.difference_update(('logs','fielding'))
+    if ctx.local_source=='statcast':eligible.difference_update(('logs','fielding','savant_defense'))
     if ctx.local_source in (None,'archive','statcast'):return eligible
     return eligible & {ctx.local_source}
 
@@ -94,6 +105,11 @@ def partition(table, name):
     if name=='logs' and (meta.get(b'credit')!=retrosheet.CREDIT.encode() or table.schema_arrow.names!=LOG_FIELDS
                          or not re.fullmatch(rb'[0-9a-f]{64}',meta.get(b'log_input',b''))):
         return None
+    if name in DEFENSE_PINS and not re.fullmatch(rb'[0-9a-f]{64}',meta.get(DEFENSE_PINS[name],b'')):
+        return None
+    if name=='savant_defense' and (meta.get(b'savant_processors')!=b'existing+research'
+                                   or meta.get(b'savant_version')!=b'1'):return None
+    if name=='fielding' and meta.get(b'credit')!=retrosheet.CREDIT.encode():return None
     return key.decode()
 
 
@@ -146,10 +162,19 @@ def inventory(work, years):
                     try:
                         with archive.relation_file(work.root,year,relation) as (tab,_):
                             if partition(tab,relation)==stamp:
-                                if relation=='logs':
+                                if relation in ('logs','fielding'):
                                     dates=[date.fromisoformat(tab.schema_arrow.metadata[k].decode()) for k in (b'first',b'last')]
                                     if any(d.year!=year for d in dates): continue
                                     summary['logs_span']=list(map(str,dates))
+                                if relation in DEFENSE_PINS:
+                                    summary.setdefault('defensive_coverage',{})[relation]=dict(
+                                        rows=numeric(tab.metadata.num_rows),
+                                        non_null={k:tab.metadata.num_rows-sum(
+                                            tab.metadata.row_group(i).column(j).statistics.null_count
+                                            for i in range(tab.num_row_groups))
+                                            for j,k in enumerate(RELATIONS[relation])
+                                            if all((stats:=tab.metadata.row_group(i).column(j).statistics)
+                                                   and stats.has_null_count for i in range(tab.num_row_groups))})
                                 entries[relation]={k:str(tab.schema_arrow.field(k).type) for k in permitted_fields(relation,common())}
                     except (ValueError,KeyError,OSError,pa.ArrowException): continue
             work.metadata[key]=dict(**summary,relations=entries) if stamp else {}
@@ -179,7 +204,7 @@ def overview(work,years):
                'age':'Dec 31; *_legacy Jun 30. Check missingness by ID and season.'}
     if positions:={k:pos for k,pos in FIELDERS.items() if any(v['non_null'].get(k) for v in index.values())}:
         selection['defense']=dict(pre_pitch_MLBAM=positions,
-            use='Group each ID separately with COUNT(DISTINCT game_pk) for games seen at position on pitching_team. Positions overlap. No fielding grade or lineup slot.')
+            use='pitcher=P. COUNT(DISTINCT game_pk) per ID on pitching_team for games seen at position. Decisions measure exposure only. No verified start or grade.')
     if logs:
         selection['pitching_roles']='logs.pitcher_order=1 starts, >1 relief. Filter outings BEFORE summing credits. Join pitches on game_pk, pitching_team=team and pitcher=player_id for role-specific pitch stats.'
     if any(missing.values()):selection['no_observed_values']={k:v for k,v in missing.items() if v}
@@ -215,7 +240,7 @@ def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
         stamp=partition(tab,'pitches')
         if stamp:
             stamps[y]=stamp
-            if relations-{'logs'} and (r:=coverage(tab,y)['observed'].get('R')):
+            if relations-{'logs','fielding','savant_defense'} and (r:=coverage(tab,y)['observed'].get('R')):
                 spans.setdefault('statcast_R',{})[y]=[r['first'],r['last']]
         for name in sorted(relations):
             if name=='pitches':
@@ -223,9 +248,11 @@ def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
             else:
                 part,handle=stack.enter_context(archive.relation_file(root,y,name))
                 if not stamp or partition(part,name)!=stamp: raise ValueError('unbound derived relation')
-                if name=='logs':
+                if name=='logs' or name in DEFENSE_PINS:
                     meta=part.schema_arrow.metadata
-                    stamps[y]={'partition':stamp,'logs':meta[b'log_input'].decode()}
+                    if not isinstance(stamps[y],dict):stamps[y]={'partition':stamp}
+                    stamps[y][name]=meta[DEFENSE_PINS.get(name,b'log_input')].decode()
+                if name in ('logs','fielding'):
                     dates=[date.fromisoformat(meta[k].decode()) for k in (b'first',b'last')]
                     if any(d.year!=y for d in dates) or dates[0]>dates[1]:raise ValueError('invalid logs interval')
                     spans.setdefault('logs_all',{})[y]=list(map(str,dates))
@@ -246,7 +273,7 @@ def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
             data=ds.FileSystemDataset([fmt.make_fragment(buffer)],schema,fmt)
             token=f'__ba_{name}_{y}'
             db.register(token,data)
-            bound=(f'season = {y}' if name in ('player_seasons','team_seasons') else
+            bound=(f'season = {y}' if name in ('player_seasons','team_seasons','savant_defense') else
                    f"game_date >= DATE '{y}-01-01' AND game_date < DATE '{y+1}-01-01'")
             statements[name].append(f'SELECT * FROM {token} WHERE {bound}')
     for name,arms in statements.items():

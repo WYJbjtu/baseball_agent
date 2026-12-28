@@ -2,7 +2,7 @@
 import json
 import re
 
-from . import identity, lineups
+from . import assignments, identity, lineups
 
 
 GUIDE = '''
@@ -59,7 +59,7 @@ def markdown_order(run,text):
     for ref,name in identity.options(run,limit=None).items():
         if ref.startswith('player:'):labels.setdefault(normal(name),set()).add(int(ref[7:]))
     public,index,_=identity.directory()
-    positions={'DH','C','1B','2B','3B','SS','LF','CF','RF','P'}
+    positions=assignments.ROLES
     picks=[]
     for n,cells in enumerate(rows,1):
         matches=[]
@@ -74,10 +74,14 @@ def markdown_order(run,text):
         if len(matches)!=1 or len(pos)>1:return
         pid,name=matches[0]
         picks.append(dict(slot=n,player=pid,name=name,**({'position':pos[0]} if pos else {})))
-    assigned=[s['position'] for s in picks if 'position' in s]
-    if (len({s['player'] for s in picks})==9 and len(set(assigned))==len(assigned)
-            and not {'P','DH'}<=set(assigned)):
-        return dict(mode='proposed',slots=picks)
+    complete=assignments.playable(run)
+    experience=complete and run.task.understanding.fielding=='experience'
+    try:
+        assignments.validate(picks,complete=complete,rule=assignments.ninth(run) if complete else None,
+                             experience=assignments.admitted_groups(run) if experience else None)
+    except assignments.IncompleteOrder:
+        return
+    return dict(mode='proposed',slots=picks)
 
 
 def ordered_selection(run,item):

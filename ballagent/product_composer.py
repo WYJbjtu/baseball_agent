@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit
 from pydantic import Field
 
-from . import artifacts, comparison, decisions, editorial, knowledge_runtime, lineups, presentation
+from . import artifacts, assignments, comparison, decisions, editorial, knowledge_runtime, lineups, presentation
 from .answer import finish
 from .domain import Inspection, Strict
 from .role_settings import settings
@@ -483,6 +483,42 @@ def misplaced_prose(suffix):
     return False
 
 
+def partial_order(run, recovery, checked=()):
+    """Do not send an unresolved selection through unrestricted prose.
+
+    Keep the separately verified evidence, independent choices and any
+    complete sibling orders. No partial set can become a reusable nine.
+    """
+    material=run.assessment
+    lines=[editorial.order_text(item) for item in checked]
+    problem=recovery.get('problem')
+    if not problem and run.task.understanding.fielding=='experience':
+        groups=assignments.admitted_groups(run)
+        gaps=assignments.coverage(groups,assignments.ninth(run))
+        if missing:=gaps['missing_groups']:
+            problem='No matched position evidence in the reviewed groups for '+', '.join(missing)
+        elif conflicts:=gaps['competing_for_too_few_players']:
+            problem='Too few distinct candidates in the reviewed groups for '+', '.join(conflicts[0])
+    if checked:
+        lines.append('Only checked orders are shown. '+(problem or
+                     'The full set of proposals and commentary could not be reconciled')+'.')
+    else:
+        lines.append('I could not verify a complete playable nine. '+(problem or
+                     'The nine identities and their defensive assignments could not be matched together')+'.')
+    candidates=[]
+    for row in recovery.get('retained',()):
+        ref=row.get('measurement',{}).get('sourceRow','').partition(':')[0]
+        citation=dict(material.table_lines).get(ref)
+        candidates.append(row['name']+' ('+row['position']+')'+(f' [{citation}]' if citation else ''))
+    if candidates and not (checked or run.restricted) and publishable(run,' '.join(candidates)):
+        lines.append('Individual proposals to retain — '+' · '.join(candidates))
+    run.event('lineup_incomplete',useful=bool(checked or len(lines)>1 or material.basis_lines))
+    appendix='\n'.join(f'[{i+1}] {line}' for i,line in enumerate(material.lines)
+                       if i in material.basis_lines or i in material.conflict_lines)
+    if appendix:lines.append('Evidence:\n'+appendix)
+    return finish(run,'\n\n'.join(lines),'assessed','native fallback')
+
+
 async def compose(question,run,call):
     material=run.assessment
     # A rejected selection with no checked independent basis is not safe to
@@ -555,6 +591,7 @@ If the latest question asks what slang means, give the likely referent (name the
         prompt+=' Judge fit to the actual objective, including the most consequential opportunity cost. Contrast a plausible alternative and say what evidence or assumption could reverse the choice. Distinguish usage, ability and availability. Individual rates and aggregate descriptions cannot establish a scoring or win gain without an executed model.'
     if 'play_analysis' in editorial.scope(run):prompt+=editorial.PLAY
     article_prompt=prompt
+    catalog={}
     if not run.finishing():
         try:
             guide,catalog=presentation.suggestions(run)
@@ -613,7 +650,8 @@ If the latest question asks what slang means, give the likely referent (name the
         if controls and not run.finishing() and not data.get('article_only'):
             try:
                 extra=presentation.compile_views(run,controls,question,offset=int(provisional)+int(bool(locked)),
-                                                 failures=failures,existing=int(bool(locked)))
+                                                 failures=failures,existing=int(bool(locked)),
+                                                 order_recovery=recovery if playable and not locked else None)
                 run.presentation['items'].extend(i for i in extra['items'] if not locked or i['spec']['kind']!='lineup')
             except Exception:
                 # No control payload, error text or source excerpts go on the wire.
@@ -625,7 +663,10 @@ If the latest question asks what slang means, give the likely referent (name the
     try:
         locked=None
         order_cards=[]
-        if choice:=await editorial.select_order(run,data,call):
+        recovery={}
+        playable=assignments.playable(run)
+        expected=sum(v.get('count',1) for v in run.task.visuals if v['kind']=='lineup') or 1
+        if choice:=await editorial.select_order(run,data,call,recovery=recovery):
             locked,order=choice
             order_cards=presentation.order_card(run,locked)
             data['selected_order']=order
@@ -658,6 +699,14 @@ reason or tradeoff requested in the user's language. Never add a sequence of nam
 historical claims or additional choices. Stop when the explanation is complete.'''
             else:
                 prompt+=brief
+        elif playable:
+            if (any(e['event']=='order_selection_unavailable' for e in run.events)
+                    or run.finishing() or run.external_prerequisite or material.unreviewed
+                    or not (run.explanation or material.refs)):
+                return partial_order(run,recovery)
+            # Plural orders or a single remaining call. Let the existing
+            # article carry the selectors, never accept a free-text nine.
+            prompt+=' Use a lineup selector under :::visuals for each playable proposal. Include every position exactly once. Write accompanying commentary only. Never list the order in prose.'
         elif 'recorded_order' in editorial.scope(run) and not any(
                 s.get('mode')=='recorded' for s in catalog.get('compatible_selectors',())):
             prompt+=' No recorded card is bound. Give the supported names in verified batting order directly in prose with citations. State a specific gap for any unverified slots. Never refer to an unseen graphic or output a lineup selector.'
@@ -750,7 +799,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
                     packet=editorial_packet(text,data,run.presentation['items'],focus=bool(editorial.defer_preview(run)),run=run)
                 except (KeyError,TypeError,ValueError,AttributeError):
                     packet=None
-                repeated=locked and data.get('article_only') and editorial.repeats_order(text,locked)
+                repeated=locked and (playable or data.get('article_only')) and editorial.repeats_order(text,locked)
                 if packet or repeated:
                     if repeated:
                         run.event('editorial_redraft',reason='duplicate order')
@@ -794,8 +843,17 @@ historical claims or additional choices. Stop when the explanation is complete.'
                             omitted=[i for i in preserved if presentation.component(i['spec']) not in replaced]
                             if len(items)+len(omitted)<=presentation.MAX_VIEWS:items.extend(omitted)
                     text=revised
-            if locked and data.get('article_only') and editorial.repeats_order(text,locked):
+            if locked and (playable or data.get('article_only')) and editorial.repeats_order(text,locked):
                 raise Stop('duplicate order')
+            if playable and not locked:
+                items=run.presentation['items']
+                orders=[v for v in items if v['spec']['kind']=='lineup' and v['spec']['mode']!='recorded']
+                if len(orders)!=expected or any(editorial.repeats_order(text,v) for v in orders):
+                    if len(orders)>expected:orders=[]
+                    run.presentation['items']=orders
+                    return partial_order(run,recovery,orders)
+                if len(orders)==1:locked=orders[0]
+                prefix='\n\n'.join(editorial.order_text(v) for v in orders)+'\n\n'
             text=prefix+text
             if run.live and editorial.defer_preview(run):
                 run.event('answer_preview')
@@ -807,7 +865,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
                                                for n in re.findall(r'[0-9]+',group) if len(n)<=3 and int(n) in data['basis_lines']}))
             if (quote:=getattr(run,'editorial_quote',None)) and text.count(quote[1])!=1:
                 run.editorial_quote=None
-            if not locked and (anchor:=decisions.anchor(text,suffix)):
+            if not locked and not playable and (anchor:=decisions.anchor(text,suffix)):
                 checked=getattr(run,'editorial_quote',None)
                 if not checked or checked[1] in anchor[1]:
                     run.editorial_quote=anchor

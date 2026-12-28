@@ -1,0 +1,133 @@
+[
+  {
+    "id": "rule:lineup",
+    "title": "MLB starting lineup and defensive coverage",
+    "aliases": ["lineup", "lineups", "starting lineup", "starting nine", "starting order", "starting 9", "playable lineup", "defensive assignment", "defensive assignments", "lineup card", "batting order", "先发阵容", "首发阵容", "先發陣容", "先发打线", "先發打線", "打线", "打線", "守位安排", "先発メンバー"],
+    "text": "Nine different hitters take the nine slots. A conventional starting team covers C, 1B, 2B, 3B, SS, LF, CF and RF once each. With a DH, the DH bats for the pitcher. Without a DH, include the pitcher in the order. Check the season and competition. A ranking or sequencing exercise alone need not assign defenders.",
+    "url": "https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf",
+    "attributes": {"kind":"rule and conventional alignment","locator":"MLB Rules 4.03, 5.02, 5.04 and 5.11","parents":["https://www.mlb.com/official-information/basics/field","https://www.mlb.com/glossary/rules/designated-hitter-rule"]}
+  },
+  {
+    "id": "rule:batting-order",
+    "title": "Batting order across innings",
+    "aliases": ["batting order", "batting slot", "batting out of order", "batting sequence", "order of batting", "打序", "打顺", "棒次", "打席顺序"],
+    "text": "The official batting order is fixed at lineup exchange. Cycle through the slots in sequence. After a third out, resume after the last batter who legally completed a turn. If the inning ended during an unfinished trip, that slot is still due. Changing fielding positions alone leaves the order intact.",
+    "url": "https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf",
+    "attributes": {"kind":"rule","locator":"MLB Rules 4.03(d), 5.04(a), 5.10"}
+  },
+  {
+    "id": "rule:dh:1973",
+    "title": "MLB designated hitter rules before 2020",
+    "aliases": ["designated hitter", "DH", "NL DH", "AL DH", "World Series DH", "pitchers batting", "pitcher bats", "lineup", "指定打击", "指定打擊", "指定打者", "投手打击", "打线", "打線"],
+    "years": [1973,1974,1975,1976,1977,1978,1979,1980,1981,1982,1983,1984,1985,1986,1987,1988,1989,1990,1991,1992,1993,1994,1995,1996,1997,1998,1999,2000,2001,2002,2003,2004,2005,2006,2007,2008,2009,2010,2011,2012,2013,2014,2015,2016,2017,2018,2019],
+    "text": "From 1973 through 2019 the AL allowed a DH and pitchers batted under NL rules. Interleague games followed the designated home club's league. The World Series had no DH in 1973–75, used it in even years in 1976–85, then followed the home league from 1986.",
+    "url": "https://www.mlb.com/glossary/rules/designated-hitter-rule",
+    "attributes": {"kind":"historical rule","effective":[1973,2019]}
+  },
+  {
+    "id": "rule:dh:2020",
+    "title": "National League DH exception and reversal",
+    "aliases": ["designated hitter", "DH", "NL DH", "AL DH", "World Series DH", "universal DH", "pitchers batting", "pitcher bats", "lineup", "国联指定打击", "指定打击", "指定打擊", "指定打者", "投手打击", "打线", "打線"],
+    "years": [2020,2021],
+    "text": "Both leagues used the DH in 2020. In 2021 the designated home team's league again determined the rule for interleague games and the World Series. With an NL host the pitcher batted. AL rules allowed a DH.",
+    "url": "https://www.mlb.com/glossary/rules/designated-hitter-rule",
+    "attributes": {"kind":"historical rule","effective":[2020,2021]}
+  },
+  {
+    "id": "rule:dh:2022",
+    "title": "Universal DH and starting pitcher as DH",
+    "aliases": ["universal DH", "DH", "designated hitter", "NL DH", "AL DH", "World Series DH", "Ohtani rule", "pitcher bats", "two-way starter", "lineup", "大谷规则", "大谷條款", "大谷ルール", "指定打击制度", "指定打击", "指定打擊", "指定打者", "二刀流", "打线", "打線"],
+    "years": [2022,2023,2024,2025,2026],
+    "text": "In MLB in 2022–26 either league may use a DH. A starting pitcher can also be listed as DH, batting in just one slot. Replacing him as pitcher can leave him at DH and vice versa. The roster designation for two-way players is a separate issue.",
+    "url": "https://www.mlb.com/glossary/rules/designated-hitter-rule",
+    "attributes": {"kind":"rule","effective":[2022,2026],"locator":"MLB Rule 5.11(b)","parents":["https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf"]}
+  },
+  {
+    "id": "rule:dh-change",
+    "title": "Changing or losing the designated hitter",
+    "aliases": ["DH rule", "designated hitter rule", "lose the DH", "lose their DH", "forfeit the DH", "DH replacement", "DH substitution", "DH to the field", "DH rules", "DH", "指定打击规则", "取消指定打击", "放弃指定打击"],
+    "text": "Elect a DH before the game when allowed. A pinch hitter or pinch runner replacing the DH inherits the DH slot. Moving the DH onto defense normally ends that team's DH for the game and keeps that hitter's slot. Check the pitching change and starting pitcher/DH exceptions.",
+    "url": "https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf",
+    "attributes": {"kind":"rule","locator":"MLB Rule 5.11","parents":["https://www.mlb.com/glossary/rules/designated-hitter-rule"]}
+  },
+  {
+    "id": "rule:substitution",
+    "title": "MLB substitutions and defensive replacements",
+    "aliases": ["substitutions", "substitution", "pinch hitter", "pinch hit", "pinch runner", "pinch running", "pinch hitting", "defensive replacement", "defensive substitution", "position change", "double switch", "re-entry", "代打", "代跑", "换人", "换防", "守备替换", "守備交代"],
+    "text": "Notify the umpire during a dead ball. A substitute can hit, run or field and normally inherits the outgoing player's batting slot. A removed player cannot return. Specify slots for simultaneous defensive substitutions. A position switch between active players differs from removal. Check special pitcher and DH restrictions.",
+    "url": "https://www.mlb.com/glossary/rules/substitutions",
+    "attributes": {"kind":"rule","locator":"MLB Rules 5.10 and 5.11","parents":["https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf"]}
+  },
+  {
+    "id": "term:position-numbers",
+    "title": "Scoring numbers and defensive positions",
+    "aliases": ["defensive positions", "position numbers", "fielding position", "defensive position", "fielder numbers", "position codes", "scorekeeping", "defensive alignment", "fielder_2", "fielder_3", "fielder_4", "fielder_5", "fielder_6", "fielder_7", "fielder_8", "fielder_9", "守位", "守备位置", "守備位置", "防守位置", "守备编号"],
+    "text": "Scoring uses 1 pitcher, 2 catcher, 3 first base, 4 second base, 5 third base, 6 shortstop, 7 left field, 8 center field and 9 right field. These numbers identify jobs independently of batting order. In pitches, pitcher and fielder_2 through fielder_9 hold player IDs in that sequence. Alignment describes positioning.",
+    "url": "https://www.mlb.com/official-information/basics/score",
+    "attributes": {"kind":"scoring convention","parents":["https://baseballsavant.mlb.com/csv-docs","https://www.retrosheet.org/eventfile.htm"]}
+  },
+  {
+    "id": "term:battery",
+    "title": "Pitcher and catcher responsibilities",
+    "aliases": ["battery", "catching", "catcher", "catchers", "starting pitcher", "catcher defense", "pitching roles", "pitching change", "catcher duties", "捕手", "捕手防守", "投捕", "先发投手"],
+    "text": "The starting pitcher opens the game on the mound and may have a short planned stint. A reliever follows. Both pitch and field balls near the mound. The catcher receives pitches, helps choose them, blocks balls in the dirt and throws against steals. These skills require separate evidence.",
+    "url": "https://www.mlb.com/glossary/positions/catcher",
+    "attributes": {"kind":"typical role","parents":["https://www.mlb.com/glossary/positions/starting-pitcher","https://www.mlb.com/glossary/positions/relief-pitcher"]}
+  },
+  {
+    "id": "term:infield",
+    "title": "Infield responsibilities",
+    "aliases": ["infield", "infielder", "infielders", "shortstop", "first baseman", "second baseman", "third baseman", "corner infield", "middle infield", "SS", "内野", "內野", "一垒手", "二垒手", "三垒手", "游击", "遊擊"],
+    "text": "Infielders handle ground balls and cover bases. The first baseman receives throws and scoops low balls. The second baseman and shortstop range to either side and exchange feeds on double plays. Shortstop often requires a longer throw to first. Third base rewards quick reactions, bunt coverage and an accurate throw across the diamond.",
+    "url": "https://www.mlb.com/glossary/positions/shortstop",
+    "attributes": {"kind":"typical role","parents":["https://www.mlb.com/glossary/positions/first-baseman","https://www.mlb.com/glossary/positions/second-baseman","https://www.mlb.com/glossary/positions/third-baseman"]}
+  },
+  {
+    "id": "term:outfield",
+    "title": "Outfield responsibilities",
+    "aliases": ["outfield", "outfielder", "outfielders", "corner outfield", "center field", "centre field", "left field", "right field", "center fielder", "right fielder", "left fielder", "LF", "RF", "CF", "左外野", "右外野", "外野", "中外野"],
+    "text": "Outfielders track fly balls and limit extra bases. Center field usually covers the most ground and coordinates catches in the gaps. Left field protects the left corner. Right field covers the right corner and often needs a long throw to third. Corner experience alone leaves center-field range uncertain.",
+    "url": "https://www.mlb.com/glossary/positions/center-fielder",
+    "attributes": {"kind":"typical role","parents":["https://www.mlb.com/glossary/positions/left-fielder","https://www.mlb.com/glossary/positions/right-fielder"]}
+  },
+  {
+    "id": "method:fielding",
+    "title": "Position experience, starts and workload",
+    "aliases": ["defensive workload", "fielding workload", "defensive experience", "defensive starts", "fielding starts", "position experience", "position eligibility", "games at a position", "defensive innings", "primary position", "secondary position", "position changes", "position order", "fielding", "fielding_outs", "防守", "守备", "守備", "守位经验", "主守", "守备局数", "防守局数"],
+    "text": "Where available, fielding.started follows the team's starters. Individual reported_start can disagree. Substitutes count as appearances. Compare recent distinct games, starts and fielding_outs by position to describe primary and secondary use. A first observed pitch or a batting slot cannot certify a start. Experience alone leaves defensive quality and current suitability open.",
+    "url": "https://www.retrosheet.org/downloads/csvcontents.html",
+    "attributes": {"kind":"measurement guidance","locator":"teamstats.csv start_f1–9 and fielding.csv d_seq, d_pos, d_gs, d_ifouts","parents":["https://baseballsavant.mlb.com/csv-docs","https://www.mlb.com/glossary/standard-stats/innings-played"]}
+  },
+  {
+    "id": "term:fielding-credits",
+    "title": "Putouts, assists, errors and double plays",
+    "aliases": ["putout", "putouts", "assist", "assists", "fielding errors", "errors", "double plays", "double play", "total chances", "defensive opportunities", "刺杀", "助杀", "助殺", "失误", "双杀", "防守机会"],
+    "text": "A putout credits completion of an out. An assist credits a contribution such as a throw leading to another fielder's putout. An error is a scorer's judgment on a misplay, including avoidable advances. Several defenders may get double-play credit on the same two outs. Their counts reflect different opportunities.",
+    "url": "https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf",
+    "attributes": {"kind":"scoring convention","locator":"MLB Rules 9.09–9.12","parents":["https://www.mlb.com/glossary/standard-stats/putout","https://www.mlb.com/glossary/standard-stats/assist","https://www.mlb.com/glossary/standard-stats/error","https://www.mlb.com/glossary/standard-stats/double-play"]}
+  },
+  {
+    "id": "strategy:lineup",
+    "title": "Selecting players and sequencing hitters",
+    "aliases": ["lineup construction", "lineup", "batting order", "batting sequence", "reorder", "leadoff", "cleanup", "batting lineup", "排棒", "排打线", "排打線", "打序", "棒次", "开路先锋"],
+    "text": "Selecting who plays determines which positions can be covered. Sequencing those players affects who bats most often and who may bat with runners on. Consider whether frequent on-base hitters create opportunities for power hitters and how alternatives affect the full order. Historical rates give uncertain forecasts.",
+    "url": "https://www.mlb.com/glossary/standard-stats/on-base-plus-slugging",
+    "attributes": {"kind":"strategy hypothesis","parents":["https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf","https://library.fangraphs.com/principles/split/"]}
+  },
+  {
+    "id": "strategy:role-cost",
+    "title": "Position flexibility and the bench",
+    "aliases": ["position fit", "versatility", "versatile", "utility player", "positional flexibility", "defensive versatility", "opportunity cost", "bench", "pinch hitter", "defensive replacement", "DH slot", "player selection", "替补", "板凳", "工具人", "多面手", "攻守平衡"],
+    "text": "Using the DH for one bat leaves others needing a fielding role. Compare both the offensive gain and the defender displaced at each position. A versatile reserve may protect several late options. Using a specialist to hit or run now may leave a defensive gap later, particularly behind the plate.",
+    "url": "https://www.mlb.com/glossary/rules/substitutions",
+    "attributes": {"kind":"strategy hypothesis","parents":["https://www.mlb.com/glossary/rules/designated-hitter-rule","https://www.mlb.com/glossary/positions/catcher"]}
+  },
+  {
+    "id": "strategy:platoon",
+    "title": "Platoon splits and matchup uncertainty",
+    "aliases": ["platoon", "platoon advantage", "platoon splits", "matchup", "matchups", "batter vs pitcher", "lefty righty", "vs lefties", "vs righties", "左右打", "左右投", "左右病", "对位", "对战"],
+    "text": "Opposite-handed matchups can favor a batter. Check the side actually used against the projected pitcher, alternatives on the bench and likely relief changes. Show plate appearances in each split. Selection, opponent mix and noise can dominate a head-to-head history. More seasons may add stale evidence.",
+    "url": "https://library.fangraphs.com/principles/split/",
+    "attributes": {"kind":"strategy hypothesis"}
+  }
+]

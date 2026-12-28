@@ -236,7 +236,7 @@ def ratio_components(tree, *, arithmetic_only=False):
     coincident values. A decimal multiplier also avoids PG integer division.
     """
     from sqlglot import exp
-    from .foundation_catalog import TOTALS, RELATIONS
+    from .foundation_catalog import FIELDING_TOTALS, TOTALS, RELATIONS
     if not isinstance(tree,exp.Select) or any(e.is_star for e in tree.expressions):return {}
     direct=not tree.find(exp.Subquery,exp.Window,exp.With) and len(list(tree.find_all(exp.Table)))==1
     if not direct and not arithmetic_only:return {}
@@ -251,7 +251,7 @@ def ratio_components(tree, *, arithmetic_only=False):
         relation=tree.find(exp.Table).name if direct else None
         total=(direct and isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column)
                and agg.this.name in RELATIONS.get(relation,())
-               and agg.this.name in (LOG_TOTALS if relation=='logs' else TOTALS.split())
+               and agg.this.name in (LOG_TOTALS if relation=='logs' else FIELDING_TOTALS if relation=='fielding' else TOTALS.split())
                and not any(a.columns for a in tree.find_all(exp.TableAlias)))
         if total or isinstance(agg,(exp.Count,exp.CountIf)) or (isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Case)
                 and agg.this.args.get('default')==exp.Literal.number(0)
@@ -853,7 +853,7 @@ def statistical_binding(tree, out):
     alias. This is only display metadata; it never authorizes SQL or release.
     """
     from sqlglot import exp
-    from .foundation_catalog import DERIVED, TOTALS, RELATIONS
+    from .foundation_catalog import DERIVED, FIELDING_TOTALS, TOTALS, RELATIONS
     from .sql_tools import COLUMNS, DIMENSIONS, GROUP_FIELDS, ID, where_terms
     if (not isinstance(tree,exp.Select) or tree.find(exp.Join,exp.Union)
             or any(a.columns for a in tree.find_all(exp.TableAlias))):return
@@ -1000,6 +1000,9 @@ def statistical_binding(tree, out):
         elif isinstance(agg,exp.CountIf):
             metric=dict(label=value.sql())
         elif isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column) and relation in DERIVED and agg.this.name in TOTALS.split():
+            metric=dict(label='total '+agg.this.name.replace('_',' '),quantity=agg.sql())
+        elif (relation=='fielding' and isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column)
+              and agg.this.name in FIELDING_TOTALS):
             metric=dict(label='total '+agg.this.name.replace('_',' '),quantity=agg.sql())
         elif relation=='logs' and (credit:=log_credit(agg)):
             metric=dict(label='total '+LOG_TOTALS[credit],quantity=agg.sql())

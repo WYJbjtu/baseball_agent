@@ -10,7 +10,7 @@ import sqlite3
 from typing import Literal, Annotated
 from pydantic import BeforeValidator, Field
 from . import awareness, foundation_names, foundation_reader, knowledge, knowledge_runtime, pg, sandbox, sql_tools
-from .foundation_catalog import FIELDERS, GRAINS, LOG_NOTES
+from .foundation_catalog import FIELDERS, GRAINS, RELATION_NOTES
 from .artifacts import inspect_page, preview, size
 from .domain import Strict, normal
 from .providers import common, shared, processing, research
@@ -108,8 +108,9 @@ PROMPT='''You are Analytics. Return ONE flat JSON tool call toward the assigned 
 • Fix failures from feedback. Change method when needed. Once sufficient return {"tool":"finish","input_artifacts":["t0"]} with useful refs. Set complete_on_success:true on definitive SQL or nonvisual Python to finish directly. No repeat confirmation, reformatting or extra statistics for their own sake.'''
 
 
-DEFENSE = """For realistic defense distinguish positional exposure, regular usage and fielding skill. Compare each player's distribution across roles, relevant periods and clubs. fielder_2…9 give pre-pitch IDs on pitching_team. Count distinct game_pk per position, decisions for workload or opening assignments from first observed defense with coverage checks. Missing earlier plays can hide substitutions. Starting in the batting order (logs.lineup_order=1) does not verify a starting position. Don't claim defensive innings, quality or availability from these alone.
-Use separate position groups (e.g. UNION ALL of aggregates), then join a batting aggregate on ID and matching scope. Never join to the opposing hitter on the same pitch. Games overlap across positions. Keep multi-position and DH options, alternatives for scarce positions, and one directly grouped batting result with counts per hitter when useful."""
+DEFENSE = """Compare experience, recent workload and quality separately. A hitter table or prior artifact cannot rule out other local evidence. Keep versatile players and alternatives. Use matching periods and competition. Aggregate before joining to a batting result by ID, never to the opposing hitter on the same pitch. A batting slot does not identify a position."""
+FIELDING = """fielding: group by player_id, position (P C 1B 2B 3B SS LF CF RF). COUNT(DISTINCT gid) games, COUNT_IF(started) team starts, SUM(fielding_outs) workload. Check individual reported_start discrepancies. Use logs for DH. Positions overlap."""
+OBSERVED = """pitches: pitcher=P, fielder_2…9 on pitching_team. Count distinct game_pk by ID at position (e.g. UNION ALL of position groups). Decisions measure exposure. Even first observed defense cannot certify a start, innings or quality."""
 
 
 def order_feedback(run,views):
@@ -121,7 +122,7 @@ def order_feedback(run,views):
     for view in views:
         t=run.tables[view['ref']]
         version=t['version']
-        if (len(t['rows'])<9 or FIELDERS.keys().isdisjoint(version.get('method_fields',()))
+        if (len(t['rows'])<9 or (FIELDERS.keys().isdisjoint(version.get('method_fields',())) and 'fielding' not in version.get('relations',()))
                 or version.get('statistical') or t.get('local_only')):continue
         return ('A position table can contain repeated players, omit DH candidates or lack a measured hitter '
                 'comparison. Check the real task and population. Correct flawed ranking inputs first. If needed, '
@@ -130,7 +131,7 @@ def order_feedback(run,views):
 
 
 def catalog(run):
-    cat=run.source_catalog or {};return {'parquet':cat.get('archive',{}),'postgres':cat.get('postgres',{}),'relations':'pitches (both); players (postgres); tN (artifacts source)', 'limitations':'Observed pitch rows, not official totals or a season census. player_name labels the pitcher.'}
+    cat=run.source_catalog or {};return {'parquet':cat.get('archive',{}),'postgres':cat.get('postgres',{}),'relations':'See scoped schema for available relations. tN uses artifacts source.', 'limitations':'Observed pitch rows, not official totals or a season census. player_name labels the pitcher.'}
 
 
 def local_names(work):
@@ -477,7 +478,7 @@ def tool(a,work,entities,defer=False):
     if a.queries and a.tool!='resolve_entity':raise ToolError('queries is only for player identity searches')
     if a.tool=='list_datasets':
         return {**catalog(run),'possibilities_not_evidence':{
-            source:{**view,'methods':awareness.affordances(view['pitches'])}
+            source:{**view,'methods':awareness.affordances(view['pitches'],view.get('relations',{}))}
             for source,view in schema_views(work).items()}}
     if a.tool=='inspect_schema':
         source=a.source
@@ -494,11 +495,17 @@ def tool(a,work,entities,defer=False):
             if not index or any(name not in index.get(y,{}).get('relations',{}) for y in a.years):
                 raise ToolError('relation unavailable for selected source/years; see list_datasets')
             cols=index[a.years[0]]['relations'][name]
-            notes=sql_tools.DEFINITIONS | (LOG_NOTES if name=='logs' else {})
-            return {name:cols,'grain':'gid, retro_team, retro_id' if common() else GRAINS[name],'fields':{k:notes[k] for k in cols if not a.columns or k in a.columns}}
+            notes=sql_tools.DEFINITIONS | RELATION_NOTES.get(name,{})
+            coverage={}
+            if name in foundation_reader.DEFENSE_PINS:
+                for y in a.years:
+                    measured=index[y]['defensive_coverage'][name]
+                    coverage[y]={'rows':measured['rows'],'non_null':{
+                        k:n for k,n in measured['non_null'].items() if not a.columns or k in a.columns}}
+            return {name:cols,**({'coverage_not_evidence':coverage} if coverage else {}),'grain':'gid, retro_team, retro_id' if common() else GRAINS[name],'fields':{k:notes[k] for k in cols if not a.columns or k in a.columns}}
         result={'pitches':cols,'players':{'player_id':'integer','player_name':'text'} if source=='postgres' else None,
                 'units':{k:v for k,v in sql_tools.DEFINITIONS.items() if k in cols and (not a.columns or k in a.columns)},
-                'possibilities_not_evidence':awareness.affordances(cols)}
+                'possibilities_not_evidence':awareness.affordances(cols,{name for y in index.values() for name in y['relations']})}
         if index:
             result['coverage_not_evidence']={y:{'observed':m['observed'],'days':m['days'],
                 'relations':list(m['relations']), 'all_null':[k for k,n in m['non_null'].items() if not n],
@@ -509,9 +516,14 @@ def tool(a,work,entities,defer=False):
         if '.' in a.query:
             relation,field=a.query.split('.',1)
             fields=sql_tools.COLUMNS if relation=='pitches' else sql_tools.RELATIONS.get(relation,())
-            if field not in fields or relation=='logs' and not foundation_reader.logs_allowed(run):
+            if (field not in fields or relation not in foundation_reader.analytical_sources(run)
+                    or common() and field in ('player_id','game_pk')):
                 return 'unknown or unavailable field; see inspect_schema'
-            if relation=='logs' and field in LOG_NOTES:return LOG_NOTES[field]
+            if relation in foundation_reader.DEFENSE_PINS:
+                years=a.years or ((run.source_catalog or {}).get('archive',{}).get('listed_partition_years') or [])[-12:]
+                if not any(relation in entry['relations'] for entry in foundation_reader.inventory(work,years).values()):
+                    return 'unknown or unavailable field; see inspect_schema'
+            if field in RELATION_NOTES.get(relation,{}):return RELATION_NOTES[relation][field]
             return sql_tools.DEFINITIONS.get(field,'no project field definition')
         return sql_tools.DEFINITIONS.get(a.query,'no project field definition')
     if a.tool=='retrieve_context':
@@ -839,6 +851,8 @@ def feedback_schema(schemas,*,operands=False):
                 view.pop(key,None)
             view['fields_on_request']='list_datasets for all fields and coverage, inspect_schema for a relation.'
             if schema.get('pitches'):view['pitches']='Recorded decisions, including automatic events.'
+            if defense:=schema.get('pitches_selection_keys',{}).get('defense'):
+                view['observed_defense']=defense
         elif schema.get('pitches'):
             # Every all-null field is still named exactly once under its years.
             gaps={field for gap in schema.get('pitches_all_null',()) for field in gap['fields'].split()
@@ -932,6 +946,12 @@ async def analyze(objective,work,call):
     start=len(run.tables);measurements={measurement_identity(t) for t in run.tables.values()}
     schemas=schema_views(work)
     run.context.logical_fields={k:v['pitches'] for k,v in schemas.items()}
+    # A previous hitter-only analysis shouldn't erase available position evidence
+    # from the assessment or the next planning decision.
+    parquet=schemas.get('parquet',{})
+    for name in foundation_reader.DEFENSE_PINS:
+        if cols:=parquet.get('relation_columns',{}).get(name):
+            run.context.logical_fields['parquet.'+name]=cols.split()
     requested=False;considered_method=False
     source_passages=[(j,p) for j,p in enumerate(run.passages) if f'p{j}' not in invalid and knowledge_runtime.source_allowed(run,p)]
     if getattr(work,'independent_measurement',None):
@@ -1008,8 +1028,10 @@ async def analyze(objective,work,call):
         run.event('timing',stage='analytics_context',elapsed_us=round((monotonic()-build)*1_000_000))
         reader=run.task.understanding
         positions=schemas.get('parquet',{}).get('pitches_selection_keys',{}).get('defense')
-        if (positions and reader and set(reader.deliverables or ()) & {'batting_order','defense','roster'}):
-            data['if_defensive_coverage_needed_not_evidence']=DEFENSE
+        recorded='fielding' in parquet.get('relations',{})
+        if (positions or recorded) and reader and set(reader.deliverables or ()) & {'batting_order','defense','roster'}:
+            data['if_defensive_coverage_needed_not_evidence']=' '.join(filter(None,(
+                DEFENSE,FIELDING if recorded else None,OBSERVED if positions else None)))
         action=await call('analytics',PROMPT,data,Action,run)
         if action.tool=='finish':
             nominated=tuple(dict.fromkeys(k for k in action.input_artifacts if k in run.tables and k not in invalid

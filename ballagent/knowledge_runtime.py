@@ -5,6 +5,7 @@ uses the same authorized search but registers native passages before assessment.
 """
 from functools import lru_cache
 from hashlib import sha256
+from itertools import zip_longest
 import json
 import os
 import re
@@ -44,7 +45,7 @@ def constrain_request(run,question):
     mentions_logs=any(kb.local_target(label)=='logs' for label,_ in targets)
     other_source=kb.blocked(re.sub(r'\bRetrosheet\b','',question,flags=re.I))
     named=bool(not run.context.exclude_logs and (
-               local=='logs' or (mentions_logs or re.search(r'\bRetrosheet\b',question,re.I))
+               local in ('logs','fielding') or (mentions_logs or re.search(r'\bRetrosheet\b',question,re.I))
                and not other_source
                and not re.search(r'\b(?:website|online|exclusively|solely|only source|original (?:web|site|report|article|document|source))\b|网站|網頁|原文',question,re.I)))
     run.context.publisher_only |= kb.exclusive_publisher(question)
@@ -234,20 +235,86 @@ def method_allowed(run):
                 or ctx.verify_prior or run.required_publishers or os.getenv('BASEBALL_KNOWLEDGE_ENABLED')=='0'))
 
 
+def _concepts(run):
+    """Search expansions from the Interpreter, never a route or a task."""
+    fielding=getattr(run.task.understanding,'fielding',None)
+    if fielding in ('alignment','experience'):
+        return 'defensive assignments' + (' position experience' if fielding=='experience' else '')
+    return ''
+
+
+def baseball_hints(run, caller, *, objective='', visible=()):
+    """Two short instructional sections via the edition's existing alias index.
+
+    Only project-authored reference notes are eligible. No game, player or
+    historical observation can become evidence through this path.
+    """
+    from .knowledge_wiki import BASEBALL_VERSION
+    if (caller not in ('semantic_interpreter','planner','analytics','judge','composer')
+            or not method_allowed(run) or not ready(run)):return []
+    q=' '.join(dict.fromkeys(filter(None,(run.task.question,objective,_concepts(run)))))
+    if not q or len(q.encode())>2400:return []
+    terms=kb.GAME_ID.sub(' ',kb.PLAYER_ID.sub(' ',kb.query_form(q))).strip()
+    if not terms:return []
+    start=monotonic()
+    try:
+        store=kb.Knowledge()
+        st=store.path.stat()
+        key=(baseball_hints,terms,sources(run),st.st_dev,st.st_ino,st.st_mtime_ns)
+        cache=run.context.guidance_refs
+        cached=key in cache
+        if cached:
+            rows=[store.inspect(ref) for ref in cache[key]]
+        elif len(cache)<16:
+            groups=[]
+            for collection in ('domain','metric'):
+                hits,_=_search(store,run,terms,6,source='editorial',collection=collection,mode='structured')
+                group=[r for r in hits if r.get('pack')=='reference' and r['version']==BASEBALL_VERSION]
+                # With no season, favor general concepts and the latest dated
+                # note. Keep its applicability explicit, including on cache hits.
+                if not kb.season_literals(q,None):
+                    group.sort(key=lambda r:-max(r['years'],default=9999))
+                groups.append(group)
+            rows=[r for pair in zip_longest(*groups) for r in pair if r]
+            # Share only the latest query across roles. An automatic lookup
+            # must not consume the request's remaining explicit read capacity.
+            for other in list(cache):
+                if other[0] is baseball_hints:del cache[other]
+            cache[key]=tuple(r['ref'] for r in rows)
+        else:return []
+        result=[]
+        for r in rows:
+            if (not r or r['source']!='editorial' or r.get('pack')!='reference'
+                    or r['version']!=BASEBALL_VERSION or r['ref'] in visible):continue
+            a=r['attributes']
+            note=dict(ref=r['ref'],kind=a['kind'],guidance=r['text'])
+            if 'effective' in a:note['effective']=a['effective']
+            if len(kb.canon([*result,note]).encode())<=1200:result.append(note)
+            if len(result)==2:break
+    except _UNAVAILABLE:return []
+    if result:
+        run.event('baseball_guidance',caller=caller,refs=[v['ref'] for v in result],
+                  cached=cached,ms_local=round((monotonic()-start)*1000))
+    return result
+
+
 def analytical_hints(q,run,caller,*,views=(),detail=False,brief=False):
     """No acquisition, evidence, transcript search or role-selected execution policy."""
     from .knowledge_query import methods
     projection={'planner':'direction','analytics':'method','judge':'check','composer':'meaning'}
     if caller not in projection or not method_allowed(run):return []
     if detail and caller not in ('planner','analytics'):raise ValueError('method detail is for research only')
-    fields=[]
+    fields=[];concepts=[] if detail else [_concepts(run)]
     for view in views:
         tab=run.tables.get(view.get('ref'))
         if tab and not tab.get('local_only') and not view.get('access'):
             fields.append(set(tab.get('version',{}).get('method_fields',())))
+            if not detail:
+                concepts.extend(v for v in tab.get('version',{}).get('source_relations',())
+                                if v in ('fielding','savant_defense'))
     start=monotonic()
     try:
-        edition,rows=methods(q,field_sets=fields,limit=3 if detail else 2)
+        edition,rows=methods(' '.join([*filter(None,concepts),q]),field_sets=fields,limit=3 if detail else 2)
         section='method' if detail else 'direction' if brief else projection[caller]
         result=[{'ref':'playbook:'+r['id']+':'+edition.split(':')[-1],'title':r['title'],
                  'guidance':r[section]} for r in rows]
@@ -269,6 +336,9 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
         store=kb.Knowledge();st=store.path.stat();run.remaining()
         key=(q,caller,collection,tuple(sorted((filters or {}).items())),sources(run),st.st_dev,st.st_ino,st.st_mtime_ns)
         cache=run.context.guidance_refs
+        if key not in cache and len(cache)>=16:
+            for other in list(cache):
+                if other[0] is baseball_hints:del cache[other]
         if key in cache:
             cached=True;rows=[store.inspect(ref) for ref in cache[key]];reads=len(rows)
             if any(r is None or sources(run) is not None and r['source'] not in sources(run) for r in rows):raise ValueError('context revision unavailable')
@@ -381,12 +451,13 @@ def planner_context(request, work, initial):
             try:
                 columns=lab.logical_schema(source,years if source=='parquet' else [],work)
                 from .awareness import affordances
-                reply['dataset']={'source':source,'pitches':columns,'possibilities_not_evidence':affordances(columns)}
+                reply['dataset']={'source':source,'pitches':columns}
                 if source=='parquet':
                     from .foundation_reader import overview
                     reply['dataset']['partition_intersection' if request.years else 'sample_only']=years
                     reply['dataset'].update(overview(work,years))
                 else:reply['dataset']['date_coverage']=run.pg_inventory.get('date_coverage')
+                reply['dataset']['possibilities_not_evidence']=affordances(columns,reply['dataset'].get('relations',{}))
             except sql_tools.ToolError as exc:reply['dataset']=str(exc)
             except _UNAVAILABLE:reply['dataset']='unable to read selected logical metadata'
     if request.fields:

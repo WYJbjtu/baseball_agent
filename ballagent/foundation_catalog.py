@@ -1,5 +1,6 @@
 """Reviewed Savant and derived contracts. No source-discovered names become SQL grants."""
 
+from .savant_catalog import SAVANT_FIELDS, SAVANT_GRAIN, SAVANT_NOTES
 # Cache writes use floats for nullable integers. Only lossless integral casts are accepted.
 TEXT = '''pitch_type player_name events description des game_type stand p_throws home_team
 away_team type bb_type inning_topbot sv_id pitch_name if_fielding_alignment of_fielding_alignment'''.split()
@@ -173,4 +174,33 @@ LOG_NOTES = {
     'outs':'Credited pitching outs; divide by 3 for innings, not decimal notation.',
     'strikeouts':'Credited pitching strikeouts.', 'earned_runs':'Pitcher earned runs.', 'batters_faced':'Credited batters faced.',
 }
-RELATIONS = {**DERIVED, 'logs':LOG_FIELDS}
+
+POSITIONS = ('P', *FIELDERS.values())
+FIELDING_TOTALS = {
+    'fielding_outs': 'Outs on defense at this position. Divide by 3 for innings. Zero can be a real appearance.',
+    'putouts': 'Individual putouts credited at position.',
+    'assists': 'Individual fielding assists.',
+    'errors': 'Charged errors. No adjustment for range or difficulty.',
+    'double_plays': 'Player participations, not distinct team double plays.',
+    'triple_plays': 'Player participations, not distinct team triple plays.',
+    'passed_balls': 'Passed balls allowed.',
+    'wild_pitches': 'Wild pitches while catching, not errors charged to the catcher.',
+    'stolen_bases_allowed': 'Stolen bases allowed.',
+    'caught_stealing': 'Caught stealing recorded with this catcher.',
+}
+FIELDING_NOTES = {
+    **{k:LOG_NOTES[k] for k in ('gid','retro_team','retro_id','team','player_id','game_pk')},
+    'game_date':'Retrosheet game date, not necessarily the date of resumed play.',
+    'game_type':'R regular including tiebreakers, F/D/L/W postseason rounds.',
+    'position': 'Defensive assignment, one row per position played. No DH. Use logs for batting.',
+    'position_number':'Standard 1 to 9: '+', '.join(POSITIONS)+'.',
+    'position_order':'Retrosheet d_seq for this player. Neither a start flag nor a timeline of stints.',
+    'started':'Starting assignment in teamstats start_f1–9. Count with COUNT_IF(started).',
+    'reported_start':'Individual d_gs credit. Can conflict with team starters. Use started for the lineup.',
+    **{k:v+(' Catcher only. NULL elsewhere.' if i>=6 else '') for i,(k,v) in enumerate(FIELDING_TOTALS.items())},
+}
+GRAINS.update(
+    fielding='Retrosheet defense per gid + retro_team + retro_id + position. COUNT(DISTINCT gid) games, COUNT_IF(started) team-listed starts, SUM(fielding_outs)/3 innings. Aggregate positions BEFORE joining logs by native participant or role-filtered appearances by team + non-null game_pk + player_id.',
+    savant_defense=SAVANT_GRAIN)
+RELATION_NOTES = {'logs':LOG_NOTES,'fielding':FIELDING_NOTES,'savant_defense':SAVANT_NOTES}
+RELATIONS = {**DERIVED, 'logs':LOG_FIELDS, 'fielding':list(FIELDING_NOTES), 'savant_defense':SAVANT_FIELDS}

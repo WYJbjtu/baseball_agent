@@ -30,6 +30,7 @@ def allowed_table(run,table):
         if not origins or not origins<=analytical_sources(run):return False
         if version.get('packaged_retrosheet') and not retrosheet.available(run):return False
         if version.get('retrosheet') and not logs_allowed(run):return False
+        if 'fielding' in origins and not version.get('retrosheet'):return False
         if 'logs' in origins and not (version.get('retrosheet') or version.get('packaged_retrosheet')):return False
         return True
     if table.get('source') not in ('parquet','artifacts','python'):return False

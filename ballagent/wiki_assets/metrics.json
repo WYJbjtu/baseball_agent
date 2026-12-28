@@ -107,11 +107,64 @@
     "caution":"Bat speed is not launch_speed (ball exit velocity). Confirm bat tracking coverage; older pitch partitions need not have this field. Not the same population as average competitive bat speed.",
     "url":"https://www.mlb.com/glossary/statcast/fast-swing-rate"
   },
+  "fpct": {
+    "defense":true,
+    "title":"Fielding percentage", "aliases":["fielding pct","fielding %","FPCT","Fld%","total chances","守备率","守備率","防守率"],
+    "measure":["fielder at position","complete fielding credits","putouts + assists","total chances","(PO + A) / (PO + A + E)","fraction",["putouts","assists","errors"]],
+    "caution":"Pool counts before dividing. No chances means undefined. Higher indicates fewer errors per chance. Balls never reached can escape scoring entirely, so compare range separately.",
+    "url":"https://www.mlb.com/glossary/standard-stats/fielding-percentage",
+    "parents":["https://www.mlb.com/glossary/standard-stats/total-chances"]
+  },
+  "defensive_innings": {
+    "defense":true,
+    "title":"Defensive innings", "aliases":["innings played","fielding innings","defensive outs","fielding_outs","defensive workload","守备局数","守備局數","防守局数"],
+    "measure":["player and position","known outs while deployed","fielding_outs","three outs per inning","Σ fielding_outs / 3","innings",["fielding_outs"]],
+    "caution":"Sum integer outs in fielding where available. A display of 8.2 in baseball notation means 26 outs. A zero-out appearance is possible. Neither pitch counts nor personal putouts measure these innings.",
+    "url":"https://www.mlb.com/glossary/standard-stats/innings-played",
+    "parents":["https://www.retrosheet.org/downloads/csvcontents.html"]
+  },
   "oaa": {
+    "defense":true,
     "title":"Outs above average", "aliases":["OAA","防守出局贡献","高於平均出局數"],
     "measure":["fielding opportunity","tracked defensive chances with modeled out probabilities","sum of actual outs minus expected outs","none; cumulative over eligible opportunities","Σ(out indicator − estimated out probability)","outs",[]],
-    "caution":"An out on a 20% chance contributes +0.8; a miss costs 0.2. Opportunity difficulty and tracking coverage matter. Not runs saved, errors or a simple fielding percentage.",
-    "url":"https://www.mlb.com/glossary/statcast/outs-above-average"
+    "caution":"Positive means extra outs. Evaluate infield and outfield range with attempts and coverage. A player ID and final outcome cannot supply Savant probabilities.",
+    "url":"https://baseballsavant.mlb.com/leaderboard/outs_above_average",
+    "parents":["https://www.mlb.com/glossary/statcast/outs-above-average"]
+  },
+  "frv": {
+    "defense":true,
+    "title":"Fielding Run Value", "aliases":["FRV","fielding runs","defensive run value","守备得分","防守得分","防守跑分"],
+    "measure":["player and fielding scope","Savant-covered defense","run contributions","cumulative","combined applicable defensive components above average","runs",[]],
+    "caution":"Positive saves runs. Components can include range, throws, double plays, first-base receiving and catcher skills. Check season, opportunities and position. Never add total FRV to its components.",
+    "url":"https://baseballsavant.mlb.com/leaderboard/fielding-run-value"
+  },
+  "framing_runs": {
+    "defense":true,
+    "title":"Catcher framing runs", "aliases":["framing","catcher framing","framing value","framing runs","接捕价值","偷好球","捕手接捕"],
+    "measure":["catcher","eligible takes","adjusted strikes gained","cumulative","0.125 × adjusted extra strikes","runs",[]],
+    "caution":"Positive saves runs. Check pitch location, take volume and the ABS era. A raw called-strike rate misses park and pitcher adjustments. The current leaderboard model starts in 2018.",
+    "url":"https://baseballsavant.mlb.com/leaderboard/catcher-framing"
+  },
+  "blocks_above_average": {
+    "defense":true,
+    "title":"Blocks Above Average", "aliases":["blocking","catcher blocking","blocking runs","挡球","阻挡暴投","捕手挡球"],
+    "measure":["catcher","eligible blocking chances","passed balls and wild pitches prevented","cumulative","expected (PB + WP) − observed (PB + WP)","blocks",[]],
+    "caution":"Positive saves blocks, valued at 0.25 runs each. Savant models pitch difficulty from 2018. Fielding counts alone lack those probabilities. Compare blocking chances.",
+    "url":"https://baseballsavant.mlb.com/leaderboard/catcher-blocking"
+  },
+  "cs_above_average": {
+    "defense":true,
+    "title":"Caught Stealing Above Average", "aliases":["catcher throwing","catcher stealing runs","CSAA","catcher arm","捕手传球","阻杀","阻盗"],
+    "measure":["catcher","steal attempts at the selected base","extra runners caught","cumulative","actual caught stealing − expected caught stealing","runners",[]],
+    "caution":"Positive helps defense, at 0.65 runs per additional CS. Check attempts and base. Raw CS% omits context such as runner lead and pitch location. Deterred attempts are outside this sample.",
+    "url":"https://baseballsavant.mlb.com/leaderboard/catcher-throwing"
+  },
+  "arm_runs": {
+    "defense":true,
+    "title":"Outfield throwing runs", "aliases":["throwing runs","arm value","fielder throwing runs","outfield arm","outfielder throwing","臂力价值","外野传球"],
+    "measure":["outfielder","extra-base opportunities on batted balls","advancement run value prevented","cumulative","run value versus modeled runner advancement","runs",[]],
+    "caution":"Positive favors the defense. Check opportunities including holds, distances and runner speed. Steals are excluded. Throw velocity alone cannot establish this value.",
+    "url":"https://baseballsavant.mlb.com/leaderboard/baserunning?type=Fld"
   },
   "wpa": {
     "title":"Win probability added", "aliases":["WPA","胜率贡献","勝利機率增加"],

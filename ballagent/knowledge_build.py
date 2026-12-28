@@ -114,7 +114,11 @@ def _base(root,legacy,daily):
             if r!=seen[key]:raise ValueError('conflicting stable record ID: '+key)
             counts['duplicate']+=1
         seen[key]=r
-    return seen, dict(partitions=files, daily_samples=extra, assets={p.name:sha(p) for p in DATA.glob('*.json')},
+    binding={}
+    if root and (root/'catalog.json').exists() and (root/'READY').exists():
+        if 'defense' in json.loads((root/'catalog.json').read_bytes()):
+            binding['edition_seal']=(root/'READY').read_text()
+    return seen, dict(**binding, partitions=files, daily_samples=extra, assets={p.name:sha(p) for p in DATA.glob('*.json')},
                       legacy_migration=migration, sources=sources, rejections=dict(counts))
 
 
@@ -139,6 +143,7 @@ def _wiki(select, with_logs):
 
 def fingerprint(m, refs):
     inputs = {k:m[k] for k in ('partitions','daily_samples','assets','legacy_migration')}
+    if 'edition_seal' in m:inputs['edition_seal']=m['edition_seal']
     if m['format']==FORMAT: inputs.update(wiki=m['wiki'], model_sha256=m['model_sha256'])
     elif m['format']!='baseball-kb-2': raise ValueError('unknown knowledge format')
     return checksum([m['format'],refs,m['sources'],inputs])

@@ -15,6 +15,8 @@ from .knowledge_data import rec
 
 DATA = Path(__file__).with_name('wiki_assets')
 REVIEW = '2026-12-18'
+BASEBALL_REVIEW = '2026-12-28'
+BASEBALL_VERSION = 'baseball-1'
 MLB = 'https://www.mlb.com/'
 AWARDS = {
     'cy-young': ('Cy Young', 'cy-young', ['Cy Young Award', '赛扬奖', '賽揚獎', 'サイ・ヤング賞']),
@@ -45,6 +47,9 @@ def check_provenance(row):
     if row['source'] != 'editorial': raise ValueError('unapproved Wiki source')
     for ref in [row['url'], *row['attributes'].get('parents', [])]:
         if ref == 'dataset:ballagent/domain.py#MEASURES': continue
+        if ref in ('https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf',
+                   'https://www.retrosheet.org/downloads/csvcontents.html',
+                   'https://www.retrosheet.org/eventfile.htm'): continue
         parsed = urlsplit(ref)
         if parsed.scheme != 'https' or parsed.netloc not in REFERENCES or not parsed.path.strip('/'):
             raise ValueError('unreviewed Wiki reference')
@@ -144,16 +149,27 @@ def sections(items, players, season=None):
         yield row
 
 
+def baseball():
+    """Source-linked editorial guidance in the existing reference pack."""
+    for item in load('baseball.json'):
+        item.update(collection='domain', reviewed=BASEBALL_REVIEW, version=BASEBALL_VERSION)
+        yield from sections([item], {})
+
+
 def metrics():
     for key, spec in load('metrics.json').items():
         grain, population, numerator, denominator, formula, unit, fields = spec['measure']
         limit = spec['caution']
         text = (f"{spec['title']}: {formula} ({unit}). Grain: {grain}. Population: {population}. "
                 f'Denominator: {denominator}. {limit}')
-        yield rec('metric:' + key, 'metric', spec['title'], text, [key, *spec['aliases']], 'editorial', spec['url'],
+        row = rec('metric:' + key, 'metric', spec['title'], text, [key, *spec['aliases']], 'editorial', spec['url'],
                   formula=formula, grain=grain, population=population, numerator=numerator, denominator=denominator,
                   unit=unit, fields=fields, limitation=limit, calculable=False,
                   definition='method, not a built-in lookup; check fields and scope for SQL or Python')
+        if spec.get('defense'):
+            row.update(reviewed=BASEBALL_REVIEW, version=BASEBALL_VERSION)
+            row['attributes'].update(kind='metric definition', parents=spec.get('parents', []))
+        yield row
 
 
 def honors(year, spec, players):
@@ -326,7 +342,7 @@ def packs(select=None, *, with_logs=True):
     if select is None: select = ['reference', *sorted(seasons)]
     for key in dict.fromkeys(select):
         if key == 'reference':
-            yield key, [*identities(players), *affiliations(players), *metrics(), *sections(load('sections.json'), players)]
+            yield key, [*identities(players), *affiliations(players), *metrics(), *sections(load('sections.json'), players), *baseball()]
             continue
         if not re.fullmatch(r'(?:19|20)\d\d', key) or key not in seasons:
             raise ValueError('no reviewed Wiki pack: ' + key)

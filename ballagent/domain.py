@@ -154,6 +154,7 @@ class Understanding(Strict):
     deliverables: list[Deliverable] | None = Field(default=None,max_length=8)
     support: str | None = Field(default=None,max_length=480)
     fielding: Literal['specified','alignment','experience'] | None = None
+    batting_rule: Literal['dh','no_dh'] | None = None
     change_hitters: bool | None = None
     # Advisory comparison axes, not extra requirements, tool choices or findings.
     objectives: list[Annotated[str, Field(min_length=1,max_length=200)]] | None = Field(default=None,max_length=8)

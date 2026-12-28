@@ -47,11 +47,14 @@ def index_manifest():
 def verify_pair(root):
     """Verify serving bytes once per launch, not per turn. The raw store stays offline."""
     from . import foundation
-    foundation.verify(root)
+    seal=foundation.verify(root)
     if os.getenv('BASEBALL_KNOWLEDGE_ENABLED') == '0':
         return
     manifest = index_manifest()
-    years = json.loads((root / 'catalog.json').read_bytes())['partitions']
+    catalog = json.loads((root / 'catalog.json').read_bytes())
+    if manifest.get('edition_seal') != (seal if 'defense' in catalog else None):
+        raise Stop('Knowledge index does not match the selected defense edition. Switch both paths together.')
+    years = catalog['partitions']
     expected = {}
     for year in years:
         name = foundation.filename('pitches', year)
@@ -122,6 +125,10 @@ def describe(run):
                 relations=sorted({'pitches', *relations} & foundation_reader.analytical_sources(run)), directory_ids=len(foundation_names.directory(root, run)),
                 statcast_dates=[min(c['first'] for c in observations), max(c['last'] for c in observations)],
                 decisions=sum(c['rows'] for c in observations), games=sum(c['games'] for c in observations))
+    for name in foundation_reader.DEFENSE_PINS:
+        covered = [y for y in years if name in index[y]['relations']]
+        if covered:
+            view[name] = dict(years=covered, rows=sum(index[y]['defensive_coverage'][name]['rows'] for y in covered))
     if 'logs' in relations:
         view['retrosheet_dates'] = [index[years[0]]['logs_span'][0], index[years[-1]]['logs_span'][1]]
     return view

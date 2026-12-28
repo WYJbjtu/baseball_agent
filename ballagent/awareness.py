@@ -37,7 +37,7 @@ def archive_inventory(root):
     except OSError:return view|{'state':'unavailable'}
 
 
-def affordances(columns):
+def affordances(columns,relations=()):
     """Possibilities on the indicated logical schema, not claims of usable values."""
     fields=set(columns)
     direct=[];derived=[];proxy=[];external=[]
@@ -71,7 +71,13 @@ def affordances(columns):
     else:external.append('bat speed')
     if has('swing_length'):direct.append('swing length')
     if fields & {'attack_angle','attack_direction','swing_path_tilt'}:direct.append('swing geometry')
+    from .foundation_catalog import FIELDERS
     if has('fielder_2'):direct.append('catcher IDs')
+    if observed:=[p for k,p in FIELDERS.items() if has(k)]:
+        direct.append('defensive IDs ('+' '.join(observed)+')')
+        if has('game_pk'):derived.append('distinct games seen per position')
+    if 'fielding' in relations:direct.append('fielding: defensive starts, outs by position and scoring credits')
+    if 'logs' in relations:direct.append('logs: pitching starts and credited outs, batting slots')
     if fields & {'if_fielding_alignment','of_fielding_alignment'}:direct.append('defensive alignment')
     if has('bat_score','fld_score') or has('home_score','away_score') or fields & {'bat_score_diff','home_score_diff'}:
         direct.append('pre-pitch score context')
@@ -84,7 +90,7 @@ def affordances(columns):
     if has('n_thruorder_pitcher'):direct.append('lineup passes')
     if fields & {'pitcher_days_since_prev_game','batter_days_since_prev_game'}:direct.append('days since previous game')
     if has('outs'):direct.append('credited outs (validate scope)')
-    else:external.append('credited outs')
+    elif 'logs' not in relations and 'fielding' not in relations:external.append('credited outs')
     pa=has('game_pk','at_bat_number')
     if pa:derived.append('PA groups if key valid')
     if pa and has('pitcher','batter','events'):derived.append('PA-ordered repeat matchups')
@@ -100,7 +106,7 @@ def affordances(columns):
     else:external.append('club binding')
     if has('is_starter'):direct.append('starter flag (validate)')
     else:
-        external.append('verified starts')
+        if 'logs' not in relations and 'fielding' not in relations:external.append('verified starts')
         if sides and pa and has('pitcher','pitch_number'):derived.append('first observed pitcher per side if order valid')
         elif has('game_pk','pitcher','inning'):proxy.append('role from entry inning/workload')
     return {k:', '.join(v) for k,v in [('direct',direct),('derive',derived),('proxy',proxy),('other_source',external)] if v}

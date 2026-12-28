@@ -137,10 +137,13 @@ async def complete(role, instructions, data, schema, run: Run):
     metered = shared or getattr(product, 'selection', None) is not None
     if shared:
         from .processing import authorize
-        from .retrosheet import CREDIT
         authorize(run,data)
+    if product is not None:
+        # Linked fielding measurements and retained selections can reach
+        # either permitted product processor, including existing DeepSeek.
+        from .retrosheet import CREDIT
         instructions = CREDIT+'\n'+instructions
-        if providers.research():
+        if not providers.common():
             from .foundation_names import CREDIT as register
             instructions = register+'\n'+instructions
         if role == 'composer':

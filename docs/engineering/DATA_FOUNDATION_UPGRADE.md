@@ -1,6 +1,8 @@
 # Baseball Agent V2 · private data foundation
 
-**Reference local serving edition: `edition-20261223-r2` + `knowledge-20261223-r2.sqlite3` (PostgreSQL off).** The edition has **8,502,933 Statcast decision rows in 29,098 games**, a pitch relation, five derived relations and an optional seventh relation with **825,632** Retrosheet participant lines. Statcast ends **2026-09-14**. Daily Logs reach October 28, but cannot supply the missing pitches. The two data sources are not interchangeable. Activation changes the private startup selection, not the retained Parquets, PostgreSQL tables or previous knowledge database. No source data, built edition or operator configuration accompanies the source code.
+See the [defense extension and current selection](DEFENSIVE_DATA_AND_BASEBALL_KNOWLEDGE.md) for the subsequent eight-relation edition and rollback.
+
+**Retained seven-relation base edition: `edition-20261223-r2` + `knowledge-20261223-r2.sqlite3` (PostgreSQL off).** The edition has **8,502,933 Statcast decision rows in 29,098 games**, a pitch relation, five derived relations and an optional seventh relation with **825,632** Retrosheet participant lines. Statcast ends **2026-09-14**. Daily Logs reach October 28, but cannot supply the missing pitches. The two data sources are not interchangeable. Activation changes the private startup selection, not the retained Parquets, PostgreSQL tables or previous knowledge database. No source data, built edition or operator configuration accompanies the source code.
 
 **The information used here was obtained free of charge from and is copyrighted by Retrosheet. Interested parties may contact Retrosheet at "www.retrosheet.org".** Player bridge and optional identity directory: [Chadwick Baseball Bureau Persons Register](https://github.com/chadwickbureau/register), [ODC-By 1.0](https://opendatacommons.org/licenses/by/1-0/). See [attribution](../../ATTRIBUTION.md).
 

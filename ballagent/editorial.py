@@ -5,7 +5,7 @@ import re
 from typing import Annotated
 from pydantic import Field
 
-from . import identity, lineups, presentation
+from . import assignments, identity, lineups, presentation
 from .domain import Strict
 from .runtime import Stop
 from .sql_lineage import id_columns
@@ -13,6 +13,20 @@ from .sql_lineage import id_columns
 
 class OrderChoice(Strict):
     selector: dict | None = Field(default=None, max_length=14)
+    reassign: dict[Annotated[str,Field(pattern='^[1-9]$')],lineups.Position] = Field(default_factory=dict,max_length=9)
+
+
+def reassign(raw,changes):
+    """A position-only repair keeps every checked batting row and its slot."""
+    raw=presentation.normalize(raw)
+    view=lineups.Lineup.model_validate(raw)
+    positions=list(view.positions or [getattr(p,'position',None) for p in view.order or [None]*9])
+    for slot,pos in changes.items():positions[int(slot)-1]=pos
+    patched=dict(raw,positions=positions)
+    if view.order:
+        patched['order']=[{k:v for k,v in p.items() if k!='position' and not (k=='role' and str(i) in changes)}
+                          if isinstance(p,dict) else p for i,p in enumerate(raw['order'],1)]
+    return patched
 
 
 class NameOrder(Strict):
@@ -141,12 +155,19 @@ def repeats_order(text,item=None):
     """Reject a second nine in standalone commentary, never splice out lines."""
     slots=re.findall(r'(?m)^\s*(?:\|\s*)?(?:\*\*)?([1-9])(?:\*\*)?(?:\s*\||[.)、]\s+)',text)
     if '123456789' in ''.join(slots):return True
+    if all(mark in text for mark in '①②③④⑤⑥⑦⑧⑨'):return True
     if not item:return False
     # An inline sequence can disagree even when the first two names
     # coincide. Require a list of short entries and actual card names.
     from .domain import normal
     names={normal(r['name']) for r in item['records'].values()}
+    listed=set()
     for line in text.splitlines():
+        normalized=normal(line)
+        if len(names)==9 and all(name in normalized for name in names):return True
+        if '|' in line or re.match(r'^\s*[-*+•]\s+',line):
+            listed.update(name for name in names if name in normalized)
+            if len(listed)==9:return True
         parts=re.split(r'[,，、·→]',line)
         if len(parts)<8:continue
         for i in range(len(parts)-7):
@@ -188,37 +209,17 @@ def candidate_positions(run,data):
     method established eligibility. Assessment still owns that distinction.
     Never accept an alias or computed constant as an identity edge.
     """
-    result={}
-    for view in data.get('analysis_tables',()):
-        ref=view.get('ref')
-        if ref not in run.assessment.refs or ref in run.assessment.unreviewed:continue
-        try:tab,_=presentation.table(run,ref)
-        except (KeyError,ValueError,TypeError):continue
-        if 'dimensions' not in tab.get('version',{}):continue
-        keys=id_columns(tab)&set(tab['columns'])
-        if len(keys)!=1 or len(tab['rows'])<9:continue
-        key=tab['columns'].index(next(iter(keys)))
-        for j in range(len(tab['columns'])):
-            values=[row[j] for row in tab['rows']]
-            if not all(isinstance(v,str) and v in ('C','1B','2B','3B','SS','LF','CF','RF','DH','P') for v in values):continue
-            if len(set(values))<6:continue
-            groups={}
-            for row in tab['rows']:
-                if type(row[key]) is int and row[key]>0:
-                    groups.setdefault(row[j],[]).append(row[key])
-            if groups:result[ref]=groups
-    return result
+    return assignments.admitted_groups(run,{view.get('ref') for view in data.get('analysis_tables',())})
 
 
 def consistent(item,positions,fielding):
     if fielding not in ('alignment','experience') or item['spec']['mode']=='recorded':return True
-    rows=list(item['records'].values())
-    if any(not row.get('position') for row in rows):return False
-    # A missing group cannot establish eligibility. DH is a batting
-    # assignment and need not have been played unless the request says so.
-    return fielding!='experience' or all(
-        r['position']=='DH' or any(r['player'] in g.get(r['position'],()) for g in positions.values())
-        for r in rows)
+    try:
+        rows=[dict(r,slot=i) for i,r in enumerate(item['records'].values(),1)]
+        assignments.validate(rows,complete=True,experience=positions if fielding=='experience' else None)
+    except assignments.IncompleteOrder:
+        return False
+    return True
 
 
 def sequence_only(raw):
@@ -258,7 +259,23 @@ def bind_order(run,raw):
     scope, role or identity check is never repaired by dropping a constraint.
     """
     presentation.require(len(json.dumps(raw,allow_nan=False).encode())<=6500,'selector byte limit')
-    view=lineups.Lineup.model_validate(presentation.normalize(dict(raw,after=1)))
+    normalized=presentation.normalize(dict(raw,after=1))
+    if assignments.playable(run):
+        # Diagnose an omitted slot before the nine-entry schema rejects it.
+        # Only position codes and lengths are safe to echo. These entries
+        # have not yet had their identity and evidence bindings checked.
+        sizes=[f'{len(v)} {k}' for k in ('order','rows','positions')
+               if isinstance(v:=normalized.get(k),list) and len(v)!=9]
+        if sizes:
+            issues=['Expected nine entries, received '+', '.join(sizes)]
+            positions=normalized.get('positions')
+            if positions is None and isinstance(normalized.get('order'),list):
+                positions=[p.get('position') for p in normalized['order'] if isinstance(p,dict)]
+            if isinstance(positions,list):
+                missing=assignments.missing_positions(positions,assignments.ninth(run))
+                if missing:issues.append('Missing '+', '.join(missing))
+            raise assignments.IncompleteOrder(issues,[])
+    view=lineups.Lineup.model_validate(normalized)
     try:spec,records=lineups.batting_order(view,run)
     except KeyError:
         if not view.metrics or not view.ref or view.order or view.mode!='proposed':raise
@@ -271,7 +288,7 @@ def bind_order(run,raw):
     return dict(after=1,spec=dict(v=1,**spec),records=records)
 
 
-async def select_order(run,data,call):
+async def select_order(run,data,call,*,recovery=None):
     """Bind a single choice *before* explanatory prose. Leave plural or
     unbound selections to ordinary composition with the original evidence.
     """
@@ -298,13 +315,18 @@ async def select_order(run,data,call):
         run.event('order_selection_unavailable')
         return
     choices=[v for v in choices if (v.get('mode')=='recorded')==recorded]
-    if not run.explanation and (not (choices or (positions or catalog.get('prior_proposal')) and not recorded)
+    identity_pool=(assignments.playable(run) and run.assessment.refs and
+                   sum(k.startswith('player:') for k in catalog.get('identity_options',{}))>=9)
+    if not run.explanation and (not (choices or (identity_pool or positions or catalog.get('prior_proposal')) and not recorded)
                                 or run.assessment.unreviewed):return
     options={k:catalog[k] for k in ('identity_options','prior_proposal') if k in catalog}
     prior=[p['player'] for p in lineups.prior_order(run).values()] if options.get('prior_proposal') else []
     keep_prior=prior and not getattr(run.task.understanding,'change_hitters',None)
     options['compatible_selectors']=choices
-    if positions:options['position_groups_to_check']=positions
+    if positions:
+        options['position_groups_to_check']={ref:{pos:ids[:64] for pos,ids in groups.items()}
+                                             for ref,groups in positions.items()}
+        options['position_group_limit_per_role']=64
     index={}
     if choices:
         from .statistical import _scope, _native
@@ -386,14 +408,23 @@ Leadoff is slot 1 and cleanup is slot 4. Preserve every untouched slot. Omit vs 
     if editing:
         prompt="""Edit prior_proposal. Return changes keyed by OLD slot e.g. {"changes":{"4":{"player":"Full Name","position":"RF"}},"slots":[1,2,4,3,5,6,7,8,9]}.
 Change only authorized players or positions. Omitted fields stay intact. Optional slots gives all OLD slots in the new batting order, after changes. Preserve untouched choices. When free to reorder after a substitution consider interactions, expected opportunities and tradeoffs. Optional vs changes the opposing hand."""
+    if assignments.playable(run):
+        packet['lineup_coverage_not_evidence']=dict(
+            positions_once=[*assignments.FIELD,assignments.ninth(run) or 'DH or P'],
+            **assignments.coverage(positions,assignments.ninth(run)))
+        prompt+=' Assign every position exactly once. Use DH for a two-way pitcher batting under the DH rule. Position group lists show at most 64 candidates per role per table. Missing candidates in a sample do not establish absence.'
     correcting=None
+    repairable=None
     for attempt in range(2):
         if attempt and (not can_edit(run) or run.role_seconds('composer')<45 or not run.can_send(2)):break
         try:
             schema=NameRepairs if correcting else Reorder if reordering else OrderEdit if editing else NameOrder if fantasy else OrderChoice
             answer=await call('composer',prompt,packet,schema,run)
             try:
-                if correcting:raw=fantasy_names(run,correcting,answer.replacements)
+                if isinstance(answer,OrderChoice) and answer.reassign:
+                    if not repairable or answer.selector:break
+                    raw=reassign(repairable,answer.reassign)
+                elif correcting:raw=fantasy_names(run,correcting,answer.replacements)
                 elif fantasy:
                     raw=dict(kind='lineup',mode='hypothetical',order=answer.names)
                     if len(hands)==1:raw['vs']=next(iter(hands))
@@ -418,15 +449,23 @@ Change only authorized players or positions. Omitted fields stay intact. Optiona
                 try:item=bind_order(run,raw)
                 except (ValueError,KeyError,IndexError,TypeError,AttributeError,OSError,OverflowError) as exc:
                     problem=presentation.rejection(exc)
+                    if isinstance(exc,assignments.IncompleteOrder) and assignments.playable(run):
+                        if recovery is not None and (exc.retained or not recovery):
+                            recovery.update(problem=problem,retained=[] if keep_prior else exc.retained)
+                        if schema is OrderChoice and exc.retained:
+                            repairable=raw
+                            prompt+=' For position-only corrections you may instead return {"reassign":{"2":"RF"}} mapping ONLY changed batting slots to new position codes. Preserve sound assignments. Use a full corrected selector for permitted personnel changes.'
                 else:
                     from .product_composer import publishable
                     if keep_prior and {r['player'] for r in item['records'].values()}!=set(prior):
                         problem='The previous nine must stay intact. Reorder their slot:N keys without substitutions.'
-                    elif consistent(item,positions,fielding) and publishable(run,order_text(item)):
+                    elif not consistent(item,positions,fielding):
+                        problem='Match the selected assignments to position groups available in this review.'
+                    elif publishable(run,order_text(item)):
                         run.event('order_selected',mode=item['spec']['mode'])
                         return item,for_writer(item,catalog,prior)
                     else:
-                        problem='Missing or conflicting positions. Match every requested position by player ID.'
+                        problem='The selected text cannot be published.'
             # Only return a bounded selector for correction, never private
             # register matches or unvalidated source excerpts.
             packet={**packet,'binding_issue':problem,'previous_selector_not_evidence':raw}

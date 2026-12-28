@@ -236,7 +236,7 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
         out.update(method=tab['code'], version=tab.get('version',{}))
         if tab['source'] in ('parquet','postgres'):
             relations=version.get('relations',['pitches'])
-            out['runtime_filter']={name+('.season IN' if name in ('team_seasons','player_seasons') else '.game_date year IN'):tab['years']
+            out['runtime_filter']={name+('.season IN' if name in ('team_seasons','player_seasons','savant_defense') else '.game_date year IN'):tab['years']
                                    for name in relations}
     return out
 

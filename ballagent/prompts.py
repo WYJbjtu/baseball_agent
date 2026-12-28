@@ -9,6 +9,11 @@ from .model import FinalizationReserve
 from .role_settings import settings
 
 
+def routine_analysis(run,role,data):
+    return bool(role=='analytics' and run.analytical_feedback and data.get('recent_tools')
+                and not data.get('recovery') and not data.get('format_errors'))
+
+
 def fit_evidence(run, role, data, capacity):
     """Last-resort paging. Keep the request, constraints and qualifications;
     fit whole citation bundles, never clipped rows, methods or source excerpts.
@@ -163,8 +168,7 @@ class Prompts:
                 if labels:=badge_options(self.run.task.question):
                     data={**data,'dated_club_display_vocabulary_not_evidence':labels[:6]}
             return self.project(role,data,schema)
-        routine=bool(role=='analytics' and self.run.analytical_feedback and data.get('recent_tools')
-                     and not data.get('recovery') and not data.get('format_errors'))
+        routine=routine_analysis(self.run,role,data)
         selecting=role=='web_research' and schema.__name__ in ('SelectPassages','SelectOriginal')
         if selecting:
             # Closed selection has no search action. Retain current text,
@@ -193,9 +197,12 @@ class Prompts:
             from .foundation_reader import logs_allowed
             from .lineups import BRIEF, LOGS
             instructions=BRIEF
-            if role!='orchestrator' and logs_allowed(self.run) and self.work.root is not None:
+            if role!='orchestrator' and self.run.context.local_source!='fielding' and logs_allowed(self.run) and self.work.root is not None:
                 instructions+=' '+LOGS
             data={**data,'lineup_capabilities_not_evidence':instructions}
+            from .assignments import playable, research_context
+            if role!='web_research' and playable(self.run):
+                data['lineup_coverage_not_evidence']=research_context(self.run)
         if self.run.product_meter and role in ('planner','analytics','judge','composer'):
             from .visual_delivery import requested
             if (needs:=requested(self.run)) and not (role=='composer' and data.get('article_only')):
@@ -334,6 +341,16 @@ class Prompts:
         if config and schema.__name__ not in ('Proofread','VisualRepair'):
             from .continuity import project
             data=project(self.run,role,data)
+            if not data.get('page_unavailable') and not routine_analysis(self.run,role,data):
+                prior=data.get('knowledge_guidance_not_evidence',[])
+                visible={r['ref'] for r in prior}
+                for step in data.get('recent_tools',[]):
+                    if step.get('tool')=='retrieve_context' and isinstance(step.get('result'),list):
+                        visible.update(r['ref'] for r in step['result'] if isinstance(r,dict) and 'ref' in r)
+                objective=data.get('objective')
+                notes=knowledge_runtime.baseball_hints(self.run,role,visible=visible,
+                    objective=objective if role=='analytics' and isinstance(objective,str) else '')
+                if notes:data={**data,'knowledge_guidance_not_evidence':[*prior,*notes]}
         original=data
         def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
         raw=encode(data)

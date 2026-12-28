@@ -27,10 +27,10 @@ CODES={'LAA':'ANA','CHC':'CHN','CWS':'CHA','KC':'KCA','LAD':'LAN','NYY':'NYA','N
 LOG_CLUBS={v:k for k,v in CODES.items()} | {'ARI':'AZ','OAK':'ATH'}
 
 
-def available(run):
+def available(run,*,fielding=False):
     return (run.product_meter is not None and not run.strict_campaign and run.rag_campaign is None and not run.context.exclude_logs
             and os.getenv('BASEBALL_WEB_ENABLED')=='1' and os.getenv('BASEBALL_RETROSHEET','1')=='1'
-            and run.context.local_source in (None,"logs") and not run.context.required_collection and not run.context.verify_prior and not run.required_publishers
+            and run.context.local_source in (None,"fielding" if fielding else "logs") and not run.context.required_collection and not run.context.verify_prior and not run.required_publishers
             and not any(t in run.web_closed for t in (HOST,'retrosheet'))
             and (run.context.publisher_scope is None or HOST in run.context.publisher_scope))
 

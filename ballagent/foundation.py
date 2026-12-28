@@ -200,8 +200,8 @@ def build_year(store, dest, year, receipts, part_id):
         return report
 
 
-def file_manifest(dest,year,logs=False):
-    names=['pitches',*DERIVED]+(['logs'] if logs else [])
+def file_manifest(dest,year,logs=False,extra=()):
+    names=['pitches',*DERIVED,*extra]+(['logs'] if logs else [])
     return {filename(k,year):raw.digest(dest/filename(k,year)) for k in names}
 
 
@@ -212,6 +212,17 @@ def checked_catalog(root,store=None):
     if (not plan['selection'] or plan['process']['format']!=FORMAT
             or set(plan['log_inputs'])!=(set(plan['selection']) if plan['logs'] else set())):
         raise ValueError('invalid edition plan')
+    extension=plan.get('defense')
+    inputs={}
+    expected_files=set()
+    if extension is not None:
+        from .foundation_fielding import VERSION,fielding_input
+        inputs=extension['inputs']
+        if (not plan['logs'] or extension['version']!=VERSION
+                or set(inputs)-{'fielding','savant_defense'}
+                or inputs['fielding'].keys()!=plan['selection'].keys()
+                or not inputs.get('savant_defense',{}).keys()<=plan['selection'].keys()):
+            raise ValueError('invalid defense extension')
     for y,receipts in plan['selection'].items():
         year=int(y)
         if y!=str(year) or not 1876<=year<=2100: raise ValueError('invalid season')
@@ -227,11 +238,22 @@ def checked_catalog(root,store=None):
                         or raw.digest(store/'schemas'/(receipt['schema']+'.json'))!=receipt['schema']):
                     raise ValueError('raw snapshot mismatch')
         part_id=sha256(raw.encode([plan['process'],receipts])).hexdigest()
-        if (manifest['partition']!=part_id or manifest['files']!=file_manifest(root,year,plan['logs'])):
+        extra=[name for name,pins in inputs.items() if y in pins]
+        expected_files.update(manifest['files'])
+        if (manifest['partition']!=part_id or manifest['files']!=file_manifest(root,year,plan['logs'],extra)):
             raise ValueError('edition checksum mismatch')
-        for name in ['pitches',*DERIVED]+(['logs'] if plan['logs'] else []):
+        for name in ['pitches',*DERIVED,*extra]+(['logs'] if plan['logs'] else []):
             path=root/filename(name,year); meta=pq.read_metadata(path)
-            expected=manifest['logs']['rows'] if name=='logs' else manifest['checks'][name]
+            expected=manifest[name]['rows'] if name in ('logs',*extra) else manifest['checks'][name]
+            if name in extra:
+                pin=inputs[name][y]
+                if name=='fielding' and (pin!=fielding_input(manifest)
+                        or meta.metadata[b'zip_sha256'].decode()!=manifest['logs']['zip_sha256']
+                        or meta.metadata[b'register_sha256'].decode()!=manifest['logs']['register_sha256']):
+                    raise ValueError('unbound fielding source')
+                key=b'fielding_input' if name=='fielding' else b'savant_input'
+                if not expected or meta.metadata[key].decode()!=pin:
+                    raise ValueError('invalid defensive partition')
             with pq.ParquetFile(path) as table:
                 if partition(table,name)!=part_id or not compatible(table.schema_arrow,name):
                     raise ValueError(f'unbound partition: {name} {year}')
@@ -248,10 +270,10 @@ def checked_catalog(root,store=None):
         games.update(keys)
         manifests[y]=raw.digest(root/f'{year}.json')
         partitions[y]=part_id
-    if {p.name for p in root.glob('*.parquet')}!={filename(k,y) for y in plan['selection'] for k in ['pitches',*DERIVED]+(['logs'] if plan['logs'] else [])}:
+    if {p.name for p in root.glob('*.parquet')}!=expected_files:
         raise ValueError('unexpected serving partitions')
     return raw.encode(dict(inputs=sha256(raw.encode([plan,manifests])).hexdigest(),partitions=partitions,
-                           log_inputs=plan['log_inputs'],directory=raw.digest(root/'directory.json') if plan.get('register') else None))
+                           log_inputs=plan['log_inputs'],**({'defense':inputs} if inputs else {}),directory=raw.digest(root/'directory.json') if plan.get('register') else None))
 
 
 def verify(root,store=None,*,archives=None,register=None,logs=None):
@@ -298,7 +320,7 @@ def build(store, out, years, *, as_of=None, reuse=None, logs=None, names=None):
             if any(previous['files'].get(k)!=v for k,v in files.items()): continue
             if src!=temp:
                 for name in files: shutil.copyfile(src/name,temp/name)
-            report={k:v for k,v in previous.items() if k not in ('files','partition','logs')}
+            report={k:v for k,v in previous.items() if k not in ('files','partition','logs','fielding','savant_defense')}
             break
         else:
             report=build_year(store,temp,year,receipts,part_id)

@@ -66,6 +66,10 @@ Start from public `4e558d07f05d9382294b321bd7e4a4786a8b1ffd`. The reviewed addit
 
 The reviewed sync starts on public `84763dd5e80d0b3a83617f06d636d119efbe0e4a`. Add only `ballagent/{credits,decisions}.py`, synthetic `tests/test_{data_credits,decisions,offline_tests,research_efficiency}.py` and the [engineering report](engineering/RESEARCH_EFFICIENCY_AND_DECISION_QUALITY.md) alongside reviewed changes to existing product code, playbook, tests, tools and documentation. The comparison includes aggregate totals and synthetic measurements only. Exclude private revisions as parents, credentials, operator settings, usage files, prompts and responses from investigations, replay payloads, evaluation material, source archives, captures, local test environments and generated assets. Preserve the separate changes on the public parent with one exact `Development-Revision:` trailer per commit.
 
+## Defensive data and baseball knowledge
+
+Start from public `aadf0bb9a009c1404502202ea7dad4028754b053`. The reviewed additions are `ballagent/{assignments,foundation_fielding,savant_catalog,savant_defense}.py`, `ballagent/wiki_assets/baseball.json`, `tools/check_fielding.py`, synthetic `tests/test_{assignments,baseball_guidance,fielding,savant_defense}.py`, the [engineering report](engineering/DEFENSIVE_DATA_AND_BASEBALL_KNOWLEDGE.md) and the [authorized import guide](engineering/SAVANT_DEFENSE.md). Other changes update existing product code, reference assets, synthetic tests and documentation. Publish only reviewed source and aggregate checks. Keep archives, manifests, registers, verified data, indexes, private probes, serving selections, comparisons, permissions and account records local. Use the separate public parent with a single `Development-Revision:` trailer.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

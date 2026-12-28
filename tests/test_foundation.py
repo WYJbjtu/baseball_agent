@@ -114,7 +114,7 @@ def test_recovery_grains_and_private_boundaries(staged,tmp_path):
     assert fields['bat_speed']==dict(schema_days=1,non_null=0)
     assert fields['spin_axis']==dict(schema_days=0,non_null=0)
     assert 'future_data' not in str(info) and 'do not serve' not in str(info)
-    for relation in set(RELATIONS)-{'logs'}:
+    for relation in foundation.DERIVED:
         description=lab.tool(lab.Action(tool='inspect_schema',query=relation,years=[2021],source='parquet'),w,{})
         assert list(description[relation])==RELATIONS[relation] and description['grain']
         assert query(w,f'SELECT game_type FROM {relation} LIMIT 2')['local_only']

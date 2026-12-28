@@ -72,7 +72,7 @@ def methods(query, *, field_sets=(), limit=2):
         # Give relationships in a visible method a vote, especially at review
         # when the user didn't specify how to construct the population.
         structural=max((len(signal) for signal in row['signals'] if any(set(signal)<=fields for fields in field_sets)),default=0)
-        score=2*min(lexical,4)+structural+10*(q==row['id'])
+        score=2*min(lexical,4)+structural+10*(q==key(row['id']))
         if score:ranked.append((score,row))
     ranked.sort(key=lambda pair:-pair[0])
     return edition,[row for _,row in ranked[:limit]]

@@ -1,5 +1,5 @@
 {
-  "edition": "analytical-playbook-3",
+  "edition": "analytical-playbook-4",
   "methods": [
     {
       "id": "grain",
@@ -206,8 +206,8 @@
       "title": "Role fit and strategic alternatives",
       "aliases": ["player selection", "replacement", "substitution", "role fit", "tradeoff", "roster construction", "playing time", "position eligibility", "positional experience", "替换", "选人", "选手选择", "位置适应性"],
       "signals": [],
-      "direction": "Compare feasible alternatives for the same job. Identify the constraint or assumption most likely to reverse the choice.",
-      "method": "Compare usage distributions in relevant periods before inferring a regular role. Separate pitching starts from relief at the outing level and batting starts (logs.lineup_order=1) from defensive positions. Pre-pitch fielder IDs support distinct games and recorded decisions at a position. Contrast those with other positions for the same player. First observed defense is a proxy if earlier plays may be missing. Consider what a move costs elsewhere, such as losing cover at a scarce position. Check the runner-up under a plausible workload or matchup if the choice hinges on it. Small selected splits may overstate differences.",
+      "direction": "Compare feasible alternatives for the same job. Check recent position workloads in fielding or observations in pitches when assignment matters.",
+      "method": "First observed defense is a proxy for a start. Compare recent usage before inferring a regular role. Separate pitching starts from relief at the outing level and batting starts (logs.lineup_order=1) from defensive positions. Where available use fielding by position for starts and defensive outs. Contrast with other positions for the same player. Consider what a move costs elsewhere, such as losing cover at a scarce position. Check the runner-up under a plausible workload or matchup if the choice hinges on it. Small selected splits may overstate differences.",
       "check": "Do comparable roles, samples and periods support the claimed advantage? Separate appearances, starts, workload, defensive performance and availability. Identify assumptions behind unconventional assignments.",
       "meaning": "Explain the tradeoff against a plausible alternative and what might reverse it. State any projected assignment conditionally. Usage alone cannot establish defensive quality."
     },
@@ -216,10 +216,30 @@
       "title": "Batting order and lineup interactions",
       "aliases": ["lineup", "batting order", "leadoff", "cleanup hitter", "order the hitters", "reorder", "打序", "棒次", "打线", "打線", "先发阵容"],
       "signals": [],
-      "direction": "Distinguish personnel, defensive coverage and batting sequence. Identify what the requested change leaves fixed.",
+      "direction": "Distinguish personnel, defensive coverage and batting sequence. For playable selections check fielding or pitch assignments even when batting results lack positions.",
       "method": "Consider who reaches base ahead of damage, the extra trips earlier hitters may get, contact with runners aboard and relevant baserunning or platoon constraints. Compare alternate arrangements if a tradeoff matters. When replacing personnel, reconsider the order only within the requested scope. Measure the same opportunities for both options. An unweighted mean describes the typical hitter, pooling counts weights historical opportunities, and neither predicts the new lineup. If modeling runs, specify how runners advance, outs accumulate, the next hitter carries between innings and opposing pitchers and substitutions enter. Report model assumptions and uncertainty. Only claim an optimum within a search actually performed.",
-      "check": "Did the requested change preserve locked choices? Distinguish differences between hitters from descriptive lineup aggregates and modeled scoring. Matchups need comparable samples.",
+      "check": "Preserve locked choices. For a playable team, check unique players, positional coverage and actual role evidence. A batting-only acquisition cannot prove defensive data absent. Identify the unresolved job and alternatives.",
       "meaning": "Explain how hitters interact in this order. A higher individual rate need not produce an equivalent run or win gain. A proposal is a judgment unless a stated model actually evaluated it."
+    },
+    {
+      "id": "positions",
+      "title": "Position experience and defensive workload",
+      "aliases": ["defense", "fielding", "fielding_outs", "defensive workload", "defensive position", "defensive positions", "defensive assignment", "defensive assignments", "defensive innings", "fielding percentage", "positions", "position changes", "defensive starts", "primary position", "secondary position", "position eligibility", "versatility", "shortstop", "infielders", "outfielders", "first baseman", "second baseman", "third baseman", "center field", "left field", "right field", "starting nine", "starting lineup", "lineup", "打线", "打線", "先发阵容", "首发阵容", "先發陣容", "守位", "防守", "守备", "守備", "内野", "外野", "游击"],
+      "signals": [],
+      "direction": "Where available compare fielding starts and outs by position or distinct games via pitcher and fielder_2…9 on pitches. Batting results alone leave usage open.",
+      "method": "Inspect fielding if available. Group by season (year of game_date), game_type, team, player and position. Count distinct gid, COUNT_IF(started) and SUM(fielding_outs)/3. Compare recent shares and secondary jobs. Players can switch positions. Recount distinct games overall. Reduce to one player-game-team before joining logs by gid, retro_id, retro_team. Use team, non-null player_id and game_pk for Statcast games. Without fielding, inspect pitches.pitcher and fielder_2…9 (P C 1B 2B 3B SS LF CF RF). Count distinct game_pk and known decisions separately. Compare assignments within a game in PA and pitch order. Earliest observed defense is a proxy. Batting order cannot establish position.",
+      "check": "Check the source of each assignment, linked IDs, distinct games, starts, credited outs, period and multi-position join duplication. Does evidence establish suitability or just an appearance? Check the catalog before reporting absence.",
+      "meaning": "Separate credited workload from observed pitch exposure. State the basis of a primary role, recent usage and any speculative move. Discuss tradeoffs against alternatives."
+    },
+    {
+      "id": "fielding-value",
+      "title": "Interpreting defensive performance",
+      "aliases": ["defensive metrics", "defensive value", "defensive performance", "defensive quality", "OAA", "outs above average", "FRV", "fielding run value", "catcher framing", "catcher blocking", "catcher throwing", "fielding percentage", "FPCT", "errors", "putouts", "assists", "savant_defense", "防守表现", "防守价值", "守备率", "阻杀", "偷好球"],
+      "signals": [],
+      "direction": "Distinguish fielding credits and tracked performance. Verify leaderboard availability, position and workload. Missing advanced values leave usage research open.",
+      "method": "If savant_defense is available, inspect year, competition, cutoff, board filters, metric units and opportunity coverage. Keep totals separate from position and component rows. Never add OAA to FRV. Check player-season uniqueness before joining. Pitch IDs and box scores cannot reproduce proprietary tracking models. Where fielding is available, compare credits, e.g. (putouts + assists) / NULLIF(putouts + assists + errors, 0) after pooling complete counts by role. Account for difficulty and volume. A proxy needs its own definition and limitations.",
+      "check": "Are measured values actually available for this role, scope and season? Check workload, nulls, units, total/component overlap and opportunity difficulty. Keep proxies distinct from published metrics.",
+      "meaning": "Specify position, workload and scope. Count opportunities separately from innings. A clean error record cannot establish range or overall value."
     },
     {
       "id": "defense",

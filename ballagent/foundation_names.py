@@ -34,13 +34,16 @@ def columns(register, fields):
                     yield tuple(row[k] for k in indices)
 
 
-def project(register, pin, root, years):
+def project(register, pin, root, years, *, fielding=False):
     import pyarrow.parquet as pq
     from .foundation_store import digest, encode, write_atomic
     ids=set()
     for year in years:
         with pq.ParquetFile(root/f'player_seasons_{year}.parquet') as source:
             ids.update(source.read(columns=['player_id'])['player_id'].to_pylist())
+        if fielding:
+            with pq.ParquetFile(root/f'fielding_{year}.parquet') as source:
+                ids.update(source.read(columns=['player_id'])['player_id'].drop_null().to_pylist())
     candidates={}
     for key,first,last,suffix in columns(register,('key_mlbam','name_first','name_last','name_suffix')):
         if not key or (pid:=int(key)) not in ids:continue

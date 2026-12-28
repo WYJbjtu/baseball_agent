@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
-from . import identity, lineups
+from . import assignments, identity, lineups
 from .domain import Strict
 from .teams import ALIASES, CLUBS, badge_options
 from .visual_delivery import component, requested
@@ -1057,7 +1057,8 @@ def selectors(run):
             view = SPEC.validate_python(selector)
             bind = {Chart:statistical.chart, Locations:locations, lineups.Team:lineups.team,
                     lineups.Lineup:lineups.batting_order}.get(type(view),cards)
-            spec, records = bind(view, run)
+            spec, records = (bind(view, run, offer=True) if isinstance(view,lineups.Lineup)
+                             else bind(view, run))
             # A proposed nine is also an editorial choice with a plain-text
             # representation. Defer the optional card's layout to delivery.
             if not isinstance(view,lineups.Lineup):
@@ -1223,7 +1224,7 @@ def selection(raw):
 
 
 def rejection(exc):
-    if isinstance(exc, Rejected):
+    if isinstance(exc, (Rejected, assignments.IncompleteOrder)):
         return str(exc)
     if isinstance(exc, ValidationError):
         error = exc.errors(include_input=False, include_context=False, include_url=False)[0]
@@ -1343,7 +1344,7 @@ def same_component(old, new):
     return scope(old)==scope(new)
 
 
-def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0):
+def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0, order_recovery=None):
     """Independently fail closed. Never transmit a model-authored record body."""
     from .product_composer import publishable
     items = []
@@ -1420,6 +1421,9 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0)
                 run.event('visual_skipped', reason='park edition unavailable or year mismatch; generic field used')
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, RecursionError, OSError, ImportError) as exc:
             why=rejection(exc)
+            if (order_recovery is not None and isinstance(exc,assignments.IncompleteOrder)
+                    and isinstance(view,lineups.Lineup) and view.mode!='recorded'):
+                order_recovery.update(problem=why,retained=exc.retained)
             run.event('visual_skipped', reason=name+': '+why)
             if failures is not None and isinstance(exc,Rejected) and isinstance(raw,dict) and (alternative:=line_alternative(raw)):
                 # Only an independently valid binding may be suggested to
