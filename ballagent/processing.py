@@ -121,7 +121,7 @@ def authorize(run,data):
     check(data)
 
 
-def verify_wire(run,role,body,openai,instructions,content,images):
+def verify_wire(run,role,body,openai,instructions,content,images,*,cache_key=None):
     """Check the serialized envelope against the authorized projection before reservation."""
     import json
     from .model import unique_object
@@ -130,9 +130,20 @@ def verify_wire(run,role,body,openai,instructions,content,images):
     packet=json.loads(body,object_pairs_hook=unique_object)
     if packet.keys() & {'tools','previous_response_id','conversation','background','attachments'}:deny()
     if openai:
-        if packet['store'] is not False or packet['instructions']!=instructions:deny()
+        if packet['store'] is not False:deny()
         messages=packet['input']
-        if messages[:-1] not in ([],[dict(role='developer',content='Return only the requested JSON object.')]):deny()
+        if cache_key is not None:
+            # Check the exact approved developer block, including the lifetime.
+            # The user message (including any image) is checked separately below.
+            if (role!='analytics' or packet['model']!='gpt-6.2-sol' or 'instructions' in packet
+                    or packet.get('prompt_cache_options')!={'mode':'explicit','ttl':'30m'}
+                    or packet.get('prompt_cache_key')!=cache_key or packet.get('text')!={'format':{'type':'json_object'}}
+                    or messages[:-1]!=[dict(role='developer',content=[dict(type='input_text',text=instructions,
+                            prompt_cache_breakpoint={'mode':'explicit'})])]):deny()
+        elif (packet.get('instructions')!=instructions or 'prompt_cache_key' in packet
+              or packet.get('prompt_cache_options')!={'mode':'explicit'}
+              or messages[:-1] not in ([],[dict(role='developer',content='Return only the requested JSON object.')])):
+            deny()
     else:
         messages=packet['messages']
         if messages[:-1]!=[dict(role='system',content=instructions)]:deny()

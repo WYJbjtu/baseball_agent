@@ -69,7 +69,7 @@ def role_contract(schema, product):
         contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext')}
         if schema.__name__ in ('Strategy','Assignment'):
             props=contract['properties']
-            contract['properties']={k:props[k] for k in ('approach','deliverable','reinterpret','retrieve','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
+            contract['properties']={k:props[k] for k in ('approach','deliverable','reinterpret','retrieve','use_history','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
     def compact(v):
         if isinstance(v,dict):return {k:compact(x) for k,x in v.items() if k!='title' or not isinstance(x,str)}
         if isinstance(v,list):return [compact(x) for x in v]
@@ -132,6 +132,7 @@ async def complete(role, instructions, data, schema, run: Run):
     config=settings(role) if product is not None else None
     provider = config.provider if config else 'deepseek'
     openai = provider == 'openai'
+    original_instructions = instructions
     shared = product is not None and providers.shared()
     metered = shared or getattr(product, 'selection', None) is not None
     if shared:
@@ -142,6 +143,8 @@ async def complete(role, instructions, data, schema, run: Run):
         if providers.research():
             from .foundation_names import CREDIT as register
             instructions = register+'\n'+instructions
+        if role == 'composer':
+            instructions += ' The app attaches the data notices above. Omit those notices from the article. Keep evidence citations.'
     if openai:
         from .product import openai_key
         key = openai_key()
@@ -193,8 +196,17 @@ async def complete(role, instructions, data, schema, run: Run):
     messages = [{'role':'system', 'content':instructions}, {'role':'user','content':content}]
     # Fresh decisions, not provider tool continuations. Never replay reasoning.
     stream=prose and run.live is not None
+    cache_key = None
     if openai:
-        body = responses.request(config,instructions,content,fmt,stream,parameters=parameters)
+        # Only this repeated tool loop has a reviewed, evidence-free prefix.
+        # Skip a direct one-shot calculation, repairs and any modified prompt.
+        if (model_name=='gpt-6.2-sol' and role=='analytics' and fmt=={'type':'json_object'}
+                and not data.get('format_errors') and not run.recovering_role
+                and not (run.simple_analysis and not run.role_calls.get(role))):
+            from .lab import Action, PROMPT
+            if schema is Action and original_instructions == PROMPT:
+                cache_key = responses.analytics_key(run,config,parameters,instructions)
+        body = responses.request(config,instructions,content,fmt,stream,parameters=parameters,cache_key=cache_key)
     else:
         body = json.dumps({'model': model_name, 'messages': messages, 'max_tokens': output,
                        'response_format': {'type':'text' if prose or native else 'json_object'}, **parameters,
@@ -202,7 +214,7 @@ async def complete(role, instructions, data, schema, run: Run):
                        'stream':stream, **({'stream_options':{'include_usage':True}} if stream else {})}, ensure_ascii=False).encode()
     if shared:
         from .processing import verify_wire
-        verify_wire(run,role,body,openai,instructions,content,images)
+        verify_wire(run,role,body,openai,instructions,content,images,cache_key=cache_key)
     if len(body)>48*1024*1024:raise FinalizationReserve('request body capacity')
     # 1024 tokens per image is the provider's documented upper bound. Count all
     # wrapper bytes, but don't charge base64 characters as text to a demo budget.
@@ -215,7 +227,12 @@ async def complete(role, instructions, data, schema, run: Run):
         # overhead separately and refuse to cross the short-context price tier.
         bound += 4096 + len(images)*16384
         if bound+512>272000:raise FinalizationReserve('OpenAI short context ceiling')
-    if product:run.event('timing',stage='model_serialization',elapsed_us=round((monotonic()-construction)*1_000_000))
+    if product:
+        from .telemetry import prompt_usage
+        footprint,fingerprints=prompt_usage(run,schema.__name__,instructions,content,
+                          '' if prose or native else contract,fmt,cache_key is not None)
+        navigation.update(footprint)
+        run.event('timing',stage='model_serialization',elapsed_us=round((monotonic()-construction)*1_000_000))
     start = monotonic()
     timeout=run.limits.model_seconds if config else 20.
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout if config else 16.) as client:
@@ -251,6 +268,7 @@ async def complete(role, instructions, data, schema, run: Run):
             run.event('model_capacity_stop', role=role, reason=str(exc), bytes=len(body))
             raise
         if native:run.web_left-=1
+        if product:run.prompt_fingerprints.update(fingerprints)
         run.role_calls[role]=run.role_calls.get(role,0)+1
         run.event('model_send', role=role, provider=provider, model=model_name, bytes=len(body), max_output=output,**navigation,
                   **({'parameters':parameters,'images':images,'input_bound':bound+512,'recovery':run.recovering_role==role} if config else {}))
@@ -313,7 +331,7 @@ async def complete(role, instructions, data, schema, run: Run):
                         # Last-key-wins could erase a refusal or select a smaller usage count.
                         result = json.loads(raw, object_pairs_hook=unique_object)
             if openai:
-                result = responses.envelope(result,model_name)
+                result = responses.envelope(result,model_name,cache_enabled=cache_key is not None)
             if not isinstance(result,dict) or result.get('error') is not None:
                 raise Stop('invalid_model_envelope')
             if metered and not providers.common() and not openai and not providers.matches_response(model_name,result.get('model')):
@@ -339,8 +357,10 @@ async def complete(role, instructions, data, schema, run: Run):
                 if isinstance(details,dict) and type(n:=details.get('reasoning_tokens')) is int and 0<=n<=out:
                     counts['reasoning_tokens']=n
                 if re.fullmatch(r'[a-zA-Z0-9._-]{1,96}',str(result.get('model',''))):counts['response_model']=result['model']
-            if openai:
+            if openai and usage['cache_write_tokens'] is not None:
                 counts['cache_write_tokens']=usage['cache_write_tokens']
+            if 'cache_hit_tokens' in counts and (not openai or 'cache_write_tokens' in counts):
+                counts['ordinary_input_tokens']=inp-counts['cache_hit_tokens']-counts.get('cache_write_tokens',0)
             run.event('model_usage', role=role, input_tokens=inp, output_tokens=out, **counts)
             # The successor charges transport independently of the role contract.
             # Don't settle on an unknown envelope, signaled refusal, or ambiguous usage.
@@ -401,6 +421,7 @@ async def complete(role, instructions, data, schema, run: Run):
                     if re.search(r'(?i)</?(?:think|reasoning)>',content):raise Stop('invalid_model_output')
                     if re.fullmatch(r'INSPECT(?: t[0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
                         request={k:int(v) for k,v in re.findall(r'(t\d+):(\d+)',content)}
+                        run.event('model_operation',role=role,operation='inspect')
                         return schema(inspect=request)
                     if run.diagnostics:
                         from hashlib import sha256
@@ -455,6 +476,14 @@ async def complete(role, instructions, data, schema, run: Run):
             elif reason != 'stop' or on_completion:
                 raise Stop('model_output_incomplete')
             value = schema.model_validate_json(json.dumps(role_object,ensure_ascii=False) if product and on_completion else choice['message']['content'])
+            if product:
+                if role=='analytics':
+                    from .lab import Action
+                    if schema is Action:run.event('model_operation',role=role,operation=value.tool)
+                elif role=='judge' and getattr(value,'inspect',None):
+                    run.event('model_operation',role=role,operation='inspect')
+                elif role=='planner' and getattr(value,'retrieve',None):
+                    run.event('model_operation',role=role,operation='retrieve')
             if run.diagnostics:
                 # Structured decisions only, never an envelope, hidden reasoning, or protected passage text.
                 fields=value.model_dump(exclude_unset=True)

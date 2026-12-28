@@ -218,3 +218,139 @@ def test_map_contract_has_explicit_json_instruction():
     assert fmt['type']=='json_object' and req['input'][0]['role']=='developer'
     assert 'JSON' in req['input'][0]['content']
     assert req['input'][-1]['content']=='question'
+
+
+def measured_action(cached=0,written=0):
+    response=packet()
+    details=dict(cached_tokens=cached,cache_write_tokens=written,
+                 cache_write_tokens_details=dict(ttl_30m_tokens=written,ttl_12h_tokens=0))
+    response.update(usage=dict(input_tokens=6400,output_tokens=40,total_tokens=6440,
+                               input_tokens_details=details,output_tokens_details=dict(reasoning_tokens=7)))
+    response['output'][1]['content'][0]['text']='{"tool":"inspect_artifact","input_artifacts":["t0"]}'
+    return response
+
+
+@pytest.mark.parametrize('effort',['low','medium','high'])
+def test_static_analytics_breakpoint_and_settlement(profile,monkeypatch,effort):
+    from ballagent import lab, retrosheet
+    monkeypatch.setenv('BASEBALL_PRODUCT_EFFORT_ANALYTICS',effort)
+    bodies=[]
+    def reply(req):
+        body=json.loads(req.content)
+        bodies.append(body)
+        assert body['model']==SOL and body['reasoning']==dict(effort=effort)
+        assert body['store'] is False and not body.keys() & {'instructions','previous_response_id','conversation','tools'}
+        assert body['prompt_cache_options']=={'mode':'explicit','ttl':'30m'}
+        developer,user=body['input']
+        block,=developer['content']
+        assert developer['role']=='developer' and block['type']=='input_text'
+        assert block['prompt_cache_breakpoint']=={'mode':'explicit'}
+        assert lab.PROMPT in block['text'] and model.role_contract(lab.Action,True)[0] in block['text']
+        assert retrosheet.CREDIT in block['text'] and 'private_fixture' not in block['text']
+        assert user['role']=='user' and 'private_fixture' in user['content']
+        assert req.content.count(b'prompt_cache_breakpoint')==1
+        response=measured_action(written=2048) if len(bodies)==1 else measured_action(cached=2048)
+        return httpx.Response(200,stream=httpx.ByteStream(json.dumps(response).encode()))
+    mock(monkeypatch,reply)
+    for i in range(2):
+        data=dict(question='private_fixture · 中文',logical_schema=dict(fields=['day','id']),
+                  recent_tools=[dict(page=i)],history_index={})
+        action=asyncio.run(model.complete('analytics',lab.PROMPT,data,lab.Action,profile))
+        assert action.tool=='inspect_artifact'
+    initial,followup=bodies
+    assert initial['input'][0]==followup['input'][0] and initial['input'][1]!=followup['input'][1]
+    assert initial['prompt_cache_key']==followup['prompt_cache_key']
+    assert profile.id not in initial['prompt_cache_key'] and initial['prompt_cache_key'] not in str(profile.events)
+    breakdown=telemetry.summary(profile)
+    write,read=breakdown['model_sends']
+    for send,body in zip((write,read),bodies):
+        assert send['operation']=='inspect_artifact' and send['contract']=='Action'
+        assert send['ordinary_input_tokens']==4352 and send['output_tokens']==40
+        assert send['prefix_bytes']==len(body['input'][0]['content'][0]['text'].encode())
+        assert send['input_bytes']==send['prefix_bytes']+len(body['input'][1]['content'].encode())
+        assert send['input_bytes']==sum(send['context_breakdown'].values())<send['wire_bytes']
+        assert 'private_fixture' not in str(send)
+    assert write['cache_write_tokens']==2048 and read['cache_hit_tokens']==2048
+    assert not write['repeated_bytes'] and 'feedback' not in read['repeated_bytes']
+    assert read['repeated_bytes']['catalog']==read['context_breakdown']['catalog']
+    assert write['estimated_nano_usd']==4352*2000+2048*2500+40*10000
+    assert read['estimated_nano_usd']==4352*2000+2048*100+40*10000
+    expected=2*(6400*2000+40*10000)-2048*1400
+    assert breakdown['estimated_model_nano_usd']==expected
+    assert product.status(profile.limits)['campaign']['openai']['estimated_nano']==expected
+
+
+def test_key_boundary_and_no_dynamic_breakpoint(profile,monkeypatch):
+    from ballagent import lab
+    cfg=role_settings.settings('analytics')
+    def key(run=profile,effort='low'):
+        return responses.analytics_key(run,cfg,dict(reasoning={'effort':effort}),lab.PROMPT)
+    original=key()
+    assert original!=key(profile.limits.run()) and original!=key(effort='high')
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    assert original!=key()
+    calls=[]
+    def reply(req):
+        body=json.loads(req.content)
+        calls.append(body)
+        assert body['prompt_cache_options']=={'mode':'explicit'}
+        assert 'prompt_cache_key' not in body and b'prompt_cache_breakpoint' not in req.content
+        result=measured_action()
+        result['model']=body['model']
+        return httpx.Response(200,stream=httpx.ByteStream(json.dumps(result).encode()))
+    mock(monkeypatch,reply)
+    def send(prompt=lab.PROMPT,**data):
+        asyncio.run(model.complete('analytics',prompt,data,lab.Action,profile))
+    profile.simple_analysis=True
+    send()
+    profile.simple_analysis=False
+    send(lab.PROMPT+' dynamic')
+    send(format_errors=['retry'])
+    monkeypatch.setenv('BASEBALL_PRODUCT_MODEL_ANALYTICS','gpt-6.3-astra')
+    send()
+    assert len(calls)==4
+
+
+@pytest.mark.parametrize('tamper',['mode','scope','credit','extra_breakpoint','ttl','schema'])
+def test_unapproved_cache_envelope_stays_local(profile,monkeypatch,tamper):
+    from ballagent import lab
+    original=responses.request
+    def changed(*args,**kwargs):
+        body=json.loads(original(*args,**kwargs))
+        developer,user=body['input']
+        if tamper=='mode':body['prompt_cache_options']['mode']='implicit'
+        if tamper=='scope':body['prompt_cache_key']='different'
+        if tamper=='credit':developer['content'][0]['text']=lab.PROMPT
+        if tamper=='extra_breakpoint':user['prompt_cache_breakpoint']={'mode':'explicit'}
+        if tamper=='ttl':developer['content'][0]['prompt_cache_breakpoint']['ttl']='12h'
+        if tamper=='schema':body['text']['format']['name']='mutated'
+        return json.dumps(body).encode()
+    monkeypatch.setattr(responses,'request',changed)
+    with pytest.raises(Stop,match='unapproved model envelope'):
+        asyncio.run(model.complete('analytics',lab.PROMPT,{},lab.Action,profile))
+    assert not profile.role_calls and not profile.product_meter.pending
+
+
+def test_missing_cache_write_retains_bound(profile,monkeypatch):
+    from ballagent import lab
+    def reply(req):
+        response=measured_action()
+        response['usage']['input_tokens_details']=dict(cached_tokens=0)
+        return httpx.Response(200,stream=httpx.ByteStream(json.dumps(response).encode()))
+    mock(monkeypatch,reply)
+    action=asyncio.run(model.complete('analytics',lab.PROMPT,{},lab.Action,profile))
+    assert action.tool=='inspect_artifact'
+    send,=telemetry.summary(profile)['model_sends']
+    assert 'ordinary_input_tokens' not in send and 'cache_write_tokens' not in send
+    assert send['estimated_nano_usd'] is None
+    assert product.status(profile.limits)['campaign']['openai']['held_nano']>0
+
+
+@pytest.mark.parametrize('reads,writes,short,long',[(5000,2000,2000,0),(0,2000,1000,1000),
+                                                   (0,2000,1600,0),(0,False,0,0)])
+def test_malformed_or_unrequested_cache_tier(reads,writes,short,long):
+    response=measured_action(reads,writes)
+    response['usage']['input_tokens_details']['cache_write_tokens_details'].update(
+        ttl_30m_tokens=short,ttl_12h_tokens=long)
+    with pytest.raises(Stop,match='invalid_model_usage'):
+        responses.envelope(response,SOL,cache_enabled=True)

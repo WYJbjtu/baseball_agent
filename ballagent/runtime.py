@@ -127,6 +127,7 @@ class Run:
     tokens_left: int = 100_000  # conservative wire-byte reservations, not billed tokens
     finalizing_for_capacity: bool = False  # a wire preflight declined; no more discretionary work
     role_calls: dict[str,int] = field(default_factory=dict)
+    prompt_fingerprints: set[bytes] = field(default_factory=set, repr=False)  # turn only, never exported
     recovering_role: str | None = None
     explanation: bool = False  # conceptual guidance, not a factual finding
     simple_analysis: bool = False

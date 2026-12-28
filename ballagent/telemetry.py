@@ -1,5 +1,7 @@
 """Turn measurements only. No grants, prompts, result values or reasoning text."""
 from collections import Counter
+from hashlib import sha256
+import json
 import re
 from . import providers
 from datetime import timedelta
@@ -8,6 +10,64 @@ from datetime import timedelta
 # List price snapshot 2026-12-13 (nano-USD/token). Weekday peak is an
 # estimate: public holidays and negotiated rates aren't in the local clock.
 RATES={'deepseek-flash':(3,150,600),'deepseek-v4-pro':(22,660,1980)}
+
+
+# Group by the request builder's fields, never values or user wording. Keep
+# free-form keys and all fingerprints out of both wire events and the ledger.
+CONTEXT_GROUPS = {
+    'task': ('question','objective','user_request','current_request','requirements','reading_not_evidence',
+             'outcomes','source_constraints','resolved_time_windows','request_utc','budget','steps_left'),
+    'history': ('history_index','history_access','prior_choices_not_evidence','prior_support_by_entry',
+                'selected_user_scope','earlier','earlier_turn','previous_scopes','resumed_user_requests',
+                'conversation','archived_analyses_not_current','prior_user_scope'),
+    'identity': ('entities','prior_ids','established_subject','selected_order','selection_context',
+                 'club_names_not_membership','discovered_names_from_passages','ranked_subject_links'),
+    'catalog': ('logical_schema','observed_logical_fields','source_catalog_not_evidence',
+                'statcast_classification_not_coverage','available_sources','external_research'),
+    'guidance': ('playbook_not_evidence','knowledge_guidance_not_evidence','lineup_capabilities_not_evidence',
+                 'source_guide_not_evidence','baseball_vocabulary_not_evidence','shared_knowledge'),
+    'methods': ('methods','analysis_methods','prior_methods_by_ref','input_methods','numeric_checks'),
+    'evidence': ('artifacts','analysis_tables','analysis_inventory','requested_pages','native_rows','results',
+                 'passages','evidence_lines','compare_passages','source_passages','requested_artifacts'),
+    'feedback': ('recent_tools','format_errors','recovery','acquisition_feedback','recent_analytical_limitations',
+                 'requested_context','review_delta','assessment_not_evidence'),
+    'presentation': ('presentation_options_not_evidence','presentation_capabilities_not_evidence',
+                     'requested_graphics','requested_visuals_minimum','attached_images_in_order','failed_selections'),
+}
+_CATEGORY = {name:group for group,names in CONTEXT_GROUPS.items() for name in names}
+
+
+def prompt_usage(run, contract, instructions, content, schema, fmt, breakpoint):
+    """UTF-8 of decoded prompt text, distinct from HTTP bytes and billed tokens.
+
+    Count a repeat only when a complete section matches an earlier send in
+    this turn. Two different previews may overlap without counting as repeats.
+    """
+    text = content[0]['text'] if isinstance(content,list) else content
+    sizes, repeats = Counter(), Counter()
+    fingerprints = set()
+    def count(group, value):
+        raw = value.encode()
+        digest = sha256(group.encode()+b'\0'+raw).digest()
+        fingerprints.add(digest)
+        sizes[group] += len(raw)
+        if digest in run.prompt_fingerprints:
+            repeats[group] += len(raw)
+    if fmt['type']=='json_schema':
+        schema = json.dumps(fmt['schema'],ensure_ascii=False,separators=(',',':'))
+    elif schema:
+        instructions = instructions.removesuffix(schema)
+    count('instructions',instructions)
+    if schema:count('contract',schema)
+    # Each top-level pair includes one delimiter byte. Count braces and
+    # commas exactly even with escaped strings, image metadata or empty data.
+    fields = json.loads(text)
+    for k,v in fields.items():
+        count(_CATEGORY.get(k,'state'),json.dumps({k:v},ensure_ascii=False,separators=(',',':'))[1:])
+    sizes['state'] += 1 if fields else 2
+    return dict(contract=contract,assessment_round=len(run.task.assessments),
+                input_bytes=sum(sizes.values()),context_breakdown=dict(sizes),repeated_bytes=dict(repeats),
+                prefix_bytes=sizes['instructions']+sizes['contract'] if breakpoint else 0),fingerprints
 
 
 def estimate(send,utc):
@@ -65,6 +125,8 @@ def timeline(events):
 def artifact_usage(events):
     """Turn-local identifiers only. Projection, serialization and reference are separate observations."""
     by_role={}; retrievals=[]; unavailable=Counter(); operations={}; available=[]; answer={}
+    inspection_counts=Counter()
+    identity_refs=[]
     def refs(values):
         return [v for v in values if isinstance(v,str) and re.fullmatch(r'[thpr]\d{1,3}',v)][:32]
     for e in events:
@@ -76,10 +138,18 @@ def artifact_usage(events):
             unavailable[e['reason']]+=1
         elif kind=='history_retrieval':
             retrievals.append(dict(role=e['caller'],mapping=refs([e['handle'],e['ref']])))
+            if e.get('repeated'):inspection_counts['already_loaded']+=1
+        elif kind=='reference_inspect':
+            inspection_counts['inspected']+=1
+            if e.get('repeated'):inspection_counts['unchanged_pages']+=1
+        elif kind=='decision_identity_binding':
+            identity_refs.extend(refs([e['ref']]))
+        elif kind=='decision_retained':
+            answer['decision']={k:e[k] for k in ('decision_kind','slots','revision')}
         elif kind=='analysis_result' and e.get('inputs'):
             operations[e['ref']]=refs(e['inputs'])
         elif kind=='article_references':
-            answer=dict(citations=refs(e['cited']),components=refs(e['component_tables']))
+            answer.update(citations=refs(e['cited']),components=refs(e['component_tables']))
         elif kind in ('artifact_projection','verified_wire','assessment'):
             role=e.get('role','judge')
             if role not in by_role:by_role[role]={}
@@ -97,7 +167,8 @@ def artifact_usage(events):
             if e.get('choices'):
                 groups['prior_entries']=sorted(set(groups.get('prior_entries',[])+e['choices']))[:12]
     result=dict(available=available,unavailable=dict(unavailable),retrieved=retrievals[:32],
-                inputs=operations,roles={r:v for r,v in by_role.items() if v},**answer)
+                inputs=operations,identity_operands=list(dict.fromkeys(identity_refs)),
+                roles={r:v for r,v in by_role.items() if v},**inspection_counts,**answer)
     return {k:v for k,v in result.items() if v}
 
 
@@ -111,6 +182,12 @@ def summary(run):
             sends.append({'provider':e.get('provider','deepseek'),'pricing_version':providers.VERSION,'role':e['role'],'model':e['model'],'ms':e['ms'],'max_output':e['max_output'],
                           'thinking':p.get('thinking',{}).get('type'),'effort':p.get('reasoning_effort',p.get('reasoning',{}).get('effort')),
                           'context_bytes':context_bytes.get(e['role']),'recovery':bool(e.get('recovery'))})
+            if 'contract' in e:
+                sends[-1].update(operation=e['contract'],wire_bytes=e['bytes'],
+                    **{k:e[k] for k in ('contract','assessment_round','input_bytes','context_breakdown',
+                                         'repeated_bytes','prefix_bytes') if k in e})
+        elif sends and kind=='model_operation' and sends[-1]['role']==e['role']:
+            sends[-1]['operation']=e['operation']
         elif sends and kind=='native_search':
             sends[-1]['server_searches']=e['searches']
         elif sends and kind=='schema_error' and sends[-1]['role']==e['role']:
@@ -119,7 +196,7 @@ def summary(run):
             sends[-1]['issues']=[v['type'] for v in e['issues'][:4]]
         elif sends and kind in ('model_usage','model_end','model_completion','model_settled'):
             if kind=='model_settled':sends[-1]['settled']=True
-            for k in ('input_tokens','output_tokens','reasoning_tokens','cache_hit_tokens','latency_ms',
+            for k in ('input_tokens','ordinary_input_tokens','output_tokens','reasoning_tokens','cache_hit_tokens','latency_ms',
                       'response_model','cache_write_tokens','finish_reason','final_characters','reasoning_only'):
                 if k in e:sends[-1][k]=e[k]
         elif sends and kind in ('transport_error','http_status','model_refusal','model_interrupted','phase_deadline'):

@@ -50,7 +50,7 @@ def shared():
 
 
 def cost(model, inp, out, cached, written):
-    """Standard Responses, explicit caching without breakpoints. Never add reasoning twice."""
+    """Standard Responses, 30-minute writes. Input categories are disjoint."""
     if (any(type(n) is not int or n < 0 for n in (inp, out, cached, written))
             or cached + written > inp or inp > 922000 or out > 128000):
         raise Stop('invalid_model_usage')

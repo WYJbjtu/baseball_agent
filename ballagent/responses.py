@@ -1,8 +1,10 @@
 """Foreground Responses protocol. The caller owns dispatch, cancellation and settlement."""
+from dataclasses import asdict
+from hashlib import sha256
 import json
 
 from .runtime import Stop
-from .providers import cost, matches_response
+from .providers import cost, matches_response, processing
 
 URL = 'https://api.openai.com/v1/responses'
 
@@ -63,7 +65,13 @@ def restore(value, contract):
     return visit(value,root)
 
 
-def request(config, instructions, content, fmt, stream, *, parameters=None):
+def analytics_key(run, config, parameters, instructions):
+    """Isolate the approved static prefix per turn, policy and effective configuration."""
+    scope = [run.id, processing(), asdict(config), parameters, instructions]
+    return sha256(json.dumps(scope, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def request(config, instructions, content, fmt, stream, *, parameters=None, cache_key=None):
     if isinstance(content,list):
         content = [{'type':'input_text','text':content[0]['text']}] + [
             {'type':'input_image','image_url':b['image_url']['url'],'detail':'auto'}
@@ -71,11 +79,20 @@ def request(config, instructions, content, fmt, stream, *, parameters=None):
     messages = [dict(role='user',content=content)]
     # Responses checks JSON-mode instructions inside input messages. Top-level
     # instructions alone do not satisfy that preflight on every deployment.
-    if fmt['type']=='json_object':
+    options = {'mode':'explicit'}
+    if cache_key is not None:
+        # Sol bills top-level instructions as uncached. Only the project-owned
+        # tool contract goes before this boundary. Never mark the user block.
+        options['ttl'] = '30m'
+        messages.insert(0,dict(role='developer',content=[
+            dict(type='input_text',text=instructions,prompt_cache_breakpoint={'mode':'explicit'})]))
+        header = dict(prompt_cache_key=cache_key)
+    else:
+        header = dict(instructions=instructions)
+    if cache_key is None and fmt['type']=='json_object':
         messages.insert(0,dict(role='developer',content='Return only the requested JSON object.'))
     return json.dumps(dict(model=config.model, store=False, stream=stream,
-        service_tier='default', prompt_cache_options={'mode':'explicit'},
-        instructions=instructions, input=messages,
+        service_tier='default', prompt_cache_options=options, **header, input=messages,
         text={'format':fmt}, max_output_tokens=config.output, **(parameters or config.parameters())),
         ensure_ascii=False,separators=(',',':')).encode()
 
@@ -118,7 +135,7 @@ async def stream_response(response, run, output):
     return final
 
 
-def envelope(result, model):
+def envelope(result, model, *, cache_enabled=False):
     """Normalize final assistant text only. No tool output or reasoning crosses this boundary."""
     if not matches_response(model, result.get('model')):
         raise Stop('unexpected_response_model')
@@ -128,8 +145,18 @@ def envelope(result, model):
     inp, out = usage['input_tokens'],usage['output_tokens']
     details = usage.get('input_tokens_details') or {}
     cached = details.get('cached_tokens')
-    written = details.get('cache_write_tokens',0)  # explicit, no breakpoints
-    if cached is not None:
+    # No implicit writes. A missing write count on an eligible request is
+    # unknown usage. Preserve the full monetary hold, even with a usable result.
+    written = details.get('cache_write_tokens',None if cache_enabled else 0)
+    if 'cache_write_tokens_details' in details:
+        split = details['cache_write_tokens_details']
+        if (not isinstance(split,dict) or type(split.get('ttl_30m_tokens')) is not int
+                or type(split.get('ttl_12h_tokens')) is not int or split['ttl_12h_tokens'] != 0
+                or split['ttl_30m_tokens'] != written):
+            raise Stop('invalid_model_usage')
+    if any(n is not None and (type(n) is not int or not 0 <= n <= inp) for n in (written,cached)):
+        raise Stop('invalid_model_usage')
+    if cached is not None and written is not None:
         cost(model,inp,out,cached,written)
     status = result['status']
     if result.get('error') or status == 'failed':
