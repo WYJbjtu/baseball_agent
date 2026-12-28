@@ -10,14 +10,55 @@ import tempfile
 GIB = 1024**3
 
 
+# Query only the current distribution's registered disk. The Windows volume
+# containing that file can differ from both the Windows system and Linux drives.
+# https://learn.microsoft.com/en-us/windows/wsl/vhd-size
+_VOLUME = r"""
+$ErrorActionPreference = 'Stop'
+$entries = @(Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
+    Where-Object { $_.GetValue('DistributionName') -eq $env:WSL_DISTRO_NAME })
+if ($entries.Count -ne 1 -or $entries[0].GetValue('Version') -ne 2) { exit 1 }
+$entry = $entries[0]
+$disk = [IO.Path]::Combine($entry.GetValue('BasePath'), $entry.GetValue('VhdFileName', 'ext4.vhdx'))
+if ($disk.StartsWith('\\?\')) { $disk = $disk.Substring(4) }
+if ($disk -notmatch '^[a-z]:\\' -or -not [IO.File]::Exists($disk)) { exit 1 }
+(Get-Volume -FilePath $disk).DriveLetter
+"""
+
+
+def wsl_host_drive():
+    error = 'Mount the Windows volume holding the WSL disk and set BASEBALL_WSL_HOST_DRIVE to its Linux mount point.'
+    configured = os.environ.get('BASEBALL_WSL_HOST_DRIVE')
+    if configured is not None:
+        path = Path(configured)
+    else:
+        # Pass the distribution name as data. Never splice it into shell code,
+        # forward unrelated WSLENV entries or log the private disk path.
+        if not os.environ.get('WSL_DISTRO_NAME'):
+            raise SystemExit(error)
+        env = {k:os.environ[k] for k in ('PATH','WSL_INTEROP','WSL_DISTRO_NAME') if k in os.environ}
+        env['WSLENV'] = 'WSL_DISTRO_NAME/w'
+        try:
+            result = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',_VOLUME],
+                                    env=env, timeout=20, check=True, capture_output=True)
+            drive = result.stdout.strip().decode('ascii')
+            if len(drive)!=1 or not drive.isalpha():
+                raise SystemExit(error)
+            mount = subprocess.run(['wslpath','-u',drive+':\\'], env=env, timeout=5, check=True,
+                                   capture_output=True, text=True)
+            path = Path(mount.stdout.strip())
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            raise SystemExit(error) from None
+    if not path.is_absolute() or path == Path('/') or not path.is_mount():
+        raise SystemExit(error)
+    return path
+
+
 def check_space():
     paths = [Path.cwd(), Path(tempfile.gettempdir())]
     if 'microsoft' in os.uname().release.lower():
         # A dynamically sized WSL filesystem can report more space than its host.
-        host = Path(os.environ.get('BASEBALL_WSL_HOST_DRIVE', '/mnt/c'))
-        if not host.is_mount():
-            raise SystemExit('Mount the Windows drive holding the WSL disk and set BASEBALL_WSL_HOST_DRIVE.')
-        paths.append(host)
+        paths.append(wsl_host_drive())
     for path in paths:
         free = shutil.disk_usage(path).free
         print(f'{path} · {free/GIB:.2f} GiB free', flush=True)
