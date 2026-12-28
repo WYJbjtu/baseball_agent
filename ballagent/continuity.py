@@ -1,7 +1,7 @@
 """Bounded conversation history. Only current, rechecked tN handles are evidence candidates."""
 import re
 
-from .artifacts import size
+from .artifacts import ARCHIVE_BYTES, ARCHIVE_REFS, size
 from .providers import processing
 
 
@@ -125,12 +125,38 @@ def invalid_origins(run,entries):
     return invalid
 
 
+def reviewed_packet(run,packet):
+    """Apply newly scoped withdrawals before any read, including offline children.
+
+    Retain the original operand for provenance and permission checks, never as
+    standalone support. Excerpts from before a retraction cannot be certified at
+    column granularity.
+    """
+    from .contributions import closures, restrict
+    tables=packet['native_tables']
+    for event in run.events:
+        if event['event']!='invalid_prior_columns':continue
+        for ref,table in tables.items():
+            if positions:=event['origins'].get(origin(packet,ref)):
+                if tables is packet['native_tables']:tables=tables.copy()
+                tables[ref]=restrict(table,positions)
+    if tables is not packet['native_tables']:
+        packet={**packet,'native_tables':tables}
+        if packet['analytical_focus']['request']!=run.id:packet['decision']=None
+    return packet, closures(tables)[0]
+
+
 def archive(history,run,question,prior):
     """Keep actual closures and assessments independently of the automatic projection."""
     memo=run.memory or {}
     focus=memo.get('analytical_focus',{})
     refs=[v['ref'] for v in focus.get('tables',()) if v['ref'] in memo.get('native_tables',{})]
     entries=[]
+    if len(refs)>ARCHIVE_REFS:
+        # Do not discard a whole packet because its focus would exhaust all
+        # addresses. Actual dependencies remain attached for revalidation.
+        keep=set([k for k in memo['native_tables'] if k in refs][:ARCHIVE_REFS])
+        refs=[k for k in refs if k in keep]
     if refs or run.context.editorial_decision:
         record={'analytical_focus':{'request':run.id,'assessment':focus.get('assessment'),
                                      'usage':{k:v for k,v in focus.get('usage',{}).items() if k in refs},
@@ -141,14 +167,15 @@ def archive(history,run,question,prior):
         entries.append(record)
     entries.extend(history)
     invalid=invalid_origins(run,entries)
-    saved=[];used=0;count=0
+    saved=[];used=2;count=0  # enclosing list
     for packet in entries:
+        packet,_=reviewed_packet(run,packet)
         refs=packet['analytical_focus']['tables']
         revoked={key:packet['invalid'].get(key,run.id) for ref in packet['native_tables']
                  if (key:=origin(packet,ref)) in invalid}
         item={**packet,'invalid':revoked}
-        n=size(item)
-        if used+n>4_000_000 or count+len(refs)>32:continue
+        n=size(item)+int(bool(saved))
+        if used+n>ARCHIVE_BYTES or count+len(refs)>ARCHIVE_REFS:continue
         saved.append(item)
         count+=len(refs);used+=n
         if len(saved)>=12:break
@@ -162,19 +189,36 @@ def inventory(run):
     retrieval moves material into the live context or permissions narrow.
     """
     from .lab import reusable_tables
-    index={};blocked={};i=0
+    index={};blocked={};i=0;dependencies=[];annotated=set()
     rejected=invalid_origins(run,run.context.history)
     for age,packet in enumerate(run.context.history,1):
+        packet,quarantined=reviewed_packet(run,packet)
         allowed=reusable_tables(run,packet) if packet['processing']==processing() else {}
+        for ref in quarantined:
+            allowed.pop(ref,None)
+            blocked[origin(packet,ref)]='withdrawn contribution or dependent calculation'
         focus=packet['analytical_focus']
+        direct={view['ref'] for view in focus['tables']}
+        # Retained operands already accompany exact derivatives. Provide
+        # direct, permission-checked access after all ordinary focus handles.
+        for ref in packet['native_tables']:
+            if ref not in direct:dependencies.append((packet,age,ref,allowed))
         for view in focus['tables']:
             ref=view['ref'];key=origin(packet,ref);handle=f'h{i}';i+=1
-            if key in rejected:
+            if key in rejected or ref in quarantined:
                 blocked[key]='invalidated finding or ancestor'
             elif ref not in allowed:
                 blocked[key]='source or processing permission'
-            elif key not in index or 'retained_from' not in packet['native_tables'][ref]['version']:
+            elif key not in index or (key not in annotated and 'retained_from' not in packet['native_tables'][ref]['version']):
                 index[key]=(handle,packet,ref,age)
+                if packet['native_tables'][ref].get('annotations'):annotated.add(key)
+    for packet,age,ref,allowed in dependencies:
+        if i>=ARCHIVE_REFS:break
+        key=origin(packet,ref)
+        handle=f'h{i}';i+=1
+        if key in rejected or key in blocked:continue
+        if ref not in allowed:blocked[key]='source or processing permission'
+        elif key not in index:index[key]=(handle,packet,ref,age)
     return index,blocked
 
 
@@ -187,6 +231,7 @@ def admitted_decisions(run):
     allowed={}
     rejected=invalid_origins(run,ctx.history)
     for packet in reversed(ctx.history):
+        packet,_=reviewed_packet(run,packet)
         if not packet.get('decision') or packet['processing']!=processing() or packet['invalid']:continue
         if (basis:=packet['decision'].get('order_basis')) and basis not in allowed:continue
         if any(k not in allowed for k in packet['decision'].get('disclosure_basis',())):continue
@@ -268,6 +313,9 @@ def description(packet,ref,age,brief=False):
           'columns':','.join(columns[:6])+(',…' if len(columns)>6 else ''),
           'scope':scope[:80]+('…' if len(scope)>80 else ''),
           'assessment':focus['usage'].get(ref,focus['assessment'] or 'native only')}
+    if t.get('annotations'):item['has_annotations']=True
+    if not any(v['ref']==ref for v in focus['tables']):
+        item.update(dependency_only=True,assessment='input only, reassess before use')
     if not brief:
         item['rows']=len(t['rows'])
         if t.get('inputs'):item['dependencies']=len(t['inputs'])
@@ -385,6 +433,11 @@ def trace_projection(run,role,data):
     """Record what survived context fitting separately from execution and citation."""
     offered=list(data.get('history_index',{}))
     refs={};methods=[]
+    for page in data.get('requested_context',{}).get('artifacts_untrusted',{}).values():
+        if not isinstance(page,dict) or (ref:=page.get('ref')) not in run.tables:continue
+        if page.get('rows') or page.get('structured_sample'):refs[ref]='values'
+        else:refs[ref]='metadata'
+        if page.get('method'):methods.append(ref)
     for step in data.get('recent_tools',()):
         result=step.get('result')
         pages=result.get('separate_results',[result]) if isinstance(result,dict) else result

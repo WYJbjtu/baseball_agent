@@ -61,6 +61,21 @@ class ToolError(ValueError):
     """Bounded feedback to Analytics, not a global replan."""
 
 
+class ResultBoundary(ToolError):
+    """Only static diagnostics cross the process boundary, never partial cells."""
+    remedies = {
+        'columns': 'use unique aliases for at most 40 outputs; project needed keys and measurements',
+        'scalar': 'expected bounded scalar cells; cast or reduce the incompatible expression',
+        'size': 'result too large; aggregate or request an explicit subset with stable ordering',
+        'python': 'return a smaller structured result with distinct names and finite JSON values',
+        'figure': 'reduce the figure dimensions or omit the figure and return the measured values',
+    }
+
+    def __init__(self, kind):
+        self.kind=kind
+        super().__init__('Execution completed, result not registered: '+self.remedies[kind])
+
+
 def derived_names(scope, known):
     """Track explicit derived outputs through stars. Never read a physical row."""
     from sqlglot import exp
@@ -184,13 +199,13 @@ def pg_field(k):return {'pitcher':'pitcher_id','batter':'batter_id'}.get(k,k)
 
 def result_table(cur, *, spatial_meta=None):
     cols=[d[0] for d in cur.description]
-    if not 0<len(cols)<=40 or len(set(cols))!=len(cols):raise ToolError('use unique aliases for at most 40 outputs')
+    if not 0<len(cols)<=40 or len(set(cols))!=len(cols):raise ResultBoundary('columns')
     def scalar(v):
         if isinstance(v,(date,datetime)):return v.isoformat()
         if isinstance(v,Decimal):v=float(v)
         if isinstance(v,float) and not math.isfinite(v):return None
         if v is None or type(v) in (bool,int,float) or isinstance(v,str) and len(v)<=300:return v
-        raise ToolError('expected bounded scalar cells')
+        raise ResultBoundary('scalar')
     if spatial_meta:
         from . import spatial
         keys=spatial_meta['groups']
@@ -199,7 +214,7 @@ def result_table(cur, *, spatial_meta=None):
         rows=[list(map(scalar,row[:-3]))+spatial.counts(*row[-3:]) for row in cur.fetchmany(MAX_ROWS+1)]
     else:
         rows=[list(map(scalar,row)) for row in cur.fetchmany(MAX_ROWS+1)]
-    if len(rows)>MAX_ROWS or len(json.dumps(rows))>512000:raise ToolError('result too large; aggregate or request an explicit subset')
+    if len(rows)>MAX_ROWS or len(json.dumps(rows))>512000:raise ResultBoundary('size')
     return {'columns':cols,'rows':rows}
 
 
@@ -453,11 +468,12 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     # shortlist. Not an identity inference from an alias or a membership
     # claim: the exact input and filter remain in the assessed method.
     from .assessment import defective_refs
+    from .observed_keys import player_keys
     bad=defective_refs(run)
     for ref in used.intersection(inputs):
         t=inputs[ref];v=t.get('version',{})
-        if ref in bad or t.get('local_only') or not v.get('identity_columns'):continue
-        for field in v['identity_columns']:
+        if ref in bad or t.get('local_only'):continue
+        for field in set(v.get('identity_columns',())) | player_keys(t):
             if field not in t['columns']:continue
             pos=t['columns'].index(field)
             known_ids.update(row[pos] for row in t['rows'] if type(row[pos]) is int and row[pos]>0)
@@ -631,6 +647,10 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             raise ToolError('No source group has both the qualifying count and statistic in a returned cell. '+pivot_check)
     if stamps:scope_info['partitions']=stamps
     if spans:scope_info['source_spans_not_census']=spans
+    if not (private_input or local or spatial_meta):
+        from .observed_keys import trace
+        if observed:=trace(tree,inputs,out,years):
+            scope_info['observed_keys']=observed
     if source=='parquet' and inputs and not (private_input or local or spatial_meta):
         from .sql_lineage import shortlist_binding
         if binding:=shortlist_binding(tree,inputs,out):

@@ -1,4 +1,4 @@
-"""Characterization probes for the current implementation. No proposed contract.
+"""Regression cases from the original lifecycle characterization.
 All measurements use invented inputs and the offline suite's temporary locations.
 """
 import asyncio
@@ -52,14 +52,14 @@ def test_position_lineage_across_equivalent_methods(linked, tmp_path, monkeypatc
     assert admit(run, *run.tables).refs == ['t0', 't1', 't2', 't3', 't4']
     assert run.task.status == 'supported'
     assert assignments.admitted_groups(run) == {
-        k:{'2B':[451], 'SS':[451]} for k in ('t0', 't1', 't2')}
+        k:{'2B':[451], 'SS':[451]} for k in run.tables}
     for ref in ('t3', 't4'):
         assert not run.tables[ref]['version'].get('statistical')
         assert presentation.table(run, ref)[0] == run.tables[ref]
-    print("fielding / same two rows, five admitted, three with recognized positions")
+    print("fielding / same two rows, five admitted, five with recognized positions")
 
 
-def test_alias_can_end_an_experience_constrained_order(desk):
+def test_alias_does_not_end_an_experience_constrained_order(desk):
     ids = list(range(880010,880019))
     rows = []
     for half, offset in [('Top', 100), ('Bot', 0)]:
@@ -104,7 +104,7 @@ def test_alias_can_end_an_experience_constrained_order(desk):
             assert name=='composer'
             if schema is editorial.OrderChoice:
                 groups_sent = data['presentation_options_not_evidence']['position_groups_to_check']
-                assert ('t2' in groups_sent) == (alias == 'pos')
+                assert groups_sent['t2'] == {'CF':[ids[6]],'RF':[ids[7]]}
                 return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),
                                             positions=[*assignments.FIELD,'DH']))
             return schema(answer='Positions reflect observed usage [2] [3].')
@@ -119,17 +119,13 @@ def test_alias_can_end_an_experience_constrained_order(desk):
         context = store.get('synthetic')['conversation_context']
         assert context['status'] == terminal['status'] and not context['obligations']
         assert store.artifact('synthetic',run.id,'t2')['rows'] == run.tables['t2']['rows']
-        if alias == 'lane':
-            assert not context.get('editorial_order')
-            assert 't2' not in admitted and 'No matched experience for CF' in article
-            assert 'Individual proposals' in article and '⑨' not in article
-            assert terminal['reason'] == 'lineup_incomplete' and terminal['status'] == 'partial'
-            assert calls[-2:] == [('composer','OrderChoice')]*2
-        else:
-            assert context['editorial_order']
-            assert admitted['t2'] == {'CF':[ids[6]],'RF':[ids[7]]}
-            assert terminal['status'] == 'supported' and '⑨' in article
-            assert calls[-2:] == [('composer','OrderChoice'),('composer','Article')]
+        assert context['editorial_order']
+        assert admitted['t2'] == {'CF':[ids[6]],'RF':[ids[7]]}
+        assert terminal['status'] == 'supported' and '⑨' in article
+        assert calls[-2:] == [('composer','OrderChoice'),('composer','Article')]
+        run.context.local_source='logs'
+        assert not assignments.admitted_groups(run)
+        assert not assignments.research_context(run)['position_refs']
         print(alias, run.assessment.refs, run.task.status, terminal['reason'], calls[-2:])
 
 
@@ -139,6 +135,11 @@ def test_worker_result_boundary(desk):
     with pytest.raises(sql_tools.ToolError, match='40 outputs'):
         sql(w,query)
     assert any(e['event']=='sql_execution' for e in w.run.events)
+    receipt,=[e for e in w.run.events if e['event']=='result_unregistered']
+    assert receipt['stage']=='normalization' and receipt['remedy']=='columns'
+    with pytest.raises(sql_tools.ToolError,match='not registered'):
+        sql(w,query)
+    assert sum(e['event']=='sql_execution' for e in w.run.events)==1
     assert not w.run.tables
     # Empty and private tables, in contrast, are registered.
     empty = sql(w,"SELECT pitcher, COUNT(*) AS n FROM pitches WHERE game_type='D' GROUP BY 1")
@@ -151,7 +152,10 @@ def test_worker_result_boundary(desk):
     assert admit(w.run, 't0','t1','t2').refs == ['t2']
     assert w.run.task.status == 'partial'
     assert list(w.run.memory['native_tables']) == ['t2']
-    print("normalization rejected / empty, private, reduced registered / only reduced retained")
+    projected=sql(w,'SELECT COUNT(*) AS n0, COUNT(*) AS n40 FROM pitches')
+    assert projected['rows']==[[7,7]]
+    assert projected['ref']=='t3' and 't3' not in w.run.assessment.refs
+    print("execution receipt, repeated operation suppressed, revised projection unassessed")
 
 
 def test_dependency_only_and_unselected_access(desk):
@@ -173,6 +177,7 @@ def test_dependency_only_and_unselected_access(desk):
     ctx = product_composer.context(run.task.question,run,True)
     assert [v['ref'] for v in ctx['analysis_tables']] == ['t1']
     assert [v['code'] for v in ctx['methods']] == [program,raw]
+    assert ctx['methods'][1]['dependency_only']
     assert knowledge_runtime.inspect_task(run,'t0','composer') is None
     assert knowledge_runtime.inspect_task(run,'t0','judge')['rows']==t0['rows']
     assert knowledge_runtime.inspect_task(run,'t2','composer') is None
@@ -184,7 +189,10 @@ def test_dependency_only_and_unselected_access(desk):
     other = workbench(desk)
     later = other.run
     later.context.history = store.get('synthetic')['research_archive']
-    assert len(continuity.inventory(later)[0])==1
+    assert len(continuity.inventory(later)[0])==2
+    catalog=continuity.project(later,'planner',{})['history_index']
+    assert catalog['h1']['dependency_only'] and not catalog['h0'].get('dependency_only')
+    assert continuity.authorized(later,{'history_index':catalog})
     assert knowledge_runtime.inspect_task(later,'h0','composer') is None
     sql(other,'SELECT COUNT(pitch_type) AS n FROM pitches')
     assert continuity.retrieve(later,'h0','planner')=='t2'
@@ -192,7 +200,13 @@ def test_dependency_only_and_unselected_access(desk):
     assert restored['inputs_in_original_code']=={'t0':'t1'}
     assert restored['method']==program and 'executed' not in restored
     assert later.tables['t1']['executed']==t0['executed']
-    print("long method paged / derived result admitted / parent method only for Composer / one hN with parent restored")
+    assert continuity.retrieve(later,'h1','planner')=='t1'
+    restricted=workbench(desk).run
+    restricted.context.history=later.context.history
+    restricted.context.local_source='logs'
+    assert not continuity.inventory(restricted)[0] and not continuity.retrieve(restricted,'h1','planner')
+    assert not restricted.tables
+    print("dependency-only method marked / separate historical parent handle / permissions rechecked")
 
 
 def test_artifact_level_withdrawal_and_independent_evidence(desk):
@@ -234,17 +248,31 @@ def test_closure_larger_than_retention_allowance(desk,monkeypatch):
         ctx = product_composer.context(run.task.question,run,True)
         projected = producer.project('composer', ctx | page, product_composer.Article)
         assert projected['inspection_complete']
-        if capacity==112000:
-            assert projected['requested_pages'][0]['rows'][0][1] == 1234
-        else:
-            assert not projected['requested_pages'] and projected['page_unavailable']
-            assert any(e['event']=='inspection_omitted' for e in run.events)
+        visible,=projected['requested_pages']
+        assert visible['offset']==1234 and visible['rows'][0][1]==1234
+        assert visible['rows']==run.tables['t5']['rows'][1234:visible['next_offset']]
+        assert dict(material.table_lines)['t5'] in projected['basis_lines']
+        assert artifacts.size(projected)<=capacity
+        if capacity==8192:
+            assert visible['projection_limited'] and not visible['complete']
+            assert any(e['event']=='inspection_reduced' for e in run.events)
     assert run.tables['t5']['rows'][1234][1] == 1234
-    assert list(run.memory['native_tables'])==['t0']
-    with pytest.raises(presentation.Rejected, match='not retained'):
-        presentation.table(run,'t5')
+    assert set(run.memory['native_tables'])==set(run.tables)
+    assert presentation.table(run,'t5')[0]['rows']==run.tables['t5']['rows']
     store = ConversationStore()
     store.commit('synthetic',run.task.question,run)
-    assert store.artifact('synthetic',run.id,'t5') is None
+    assert store.artifact('synthetic',run.id,'t5')['rows'][1234][1]==1234
     assert store.artifact('synthetic',run.id,'t0')['rows']==[[7]]
-    print("row 1234 / visible at 112000, inspection omitted at 8192 / no selector or thread page")
+    assert store.artifact('synthetic',run.id,'t1') is None
+    previous=store.get('synthetic')
+    assert list(previous['native_tables'])==['t0']
+    later=workbench(desk).run
+    later.context.history=previous['research_archive']
+    assert artifacts.size(later.context.history)<=4_000_000
+    handle=continuity.inventory(later)[0][run.id+':t5'][0]
+    assert continuity.retrieve(later,handle,'analytics')=='t5'
+    assert later.tables['t5']['rows'][1234][1]==1234 and len(later.tables)==6
+    assert not store.get('other')
+    store.forget('synthetic')
+    assert not store.artifact('synthetic',run.id,'t5') and not store.get('synthetic')
+    print("row 1234 / preserved at both capacities / browser page and on-demand complete closure")

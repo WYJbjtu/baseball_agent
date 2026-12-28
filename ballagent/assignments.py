@@ -28,7 +28,46 @@ def missing_positions(positions, rule):
     return missing
 
 
-def position_groups(tab, *, legacy_labels=False):
+def _observed(tab, groups, year):
+    """Use dimensions from the same native participant, never joined marginals."""
+    positions = {}
+    for group in groups:
+        fields = group['columns']
+        if len(set(fields.values()))!=len(fields):
+            continue
+        indices = {v:tab['columns'].index(k) for k,v in fields.items()}
+        rows = tab['rows']
+        if year is not None:
+            season = indices.get('season',indices.get('game_year'))
+            if season is not None:
+                rows = [r for r in rows if r[season]==year]
+            elif 'game_date' in indices:
+                rows = [r for r in rows if str(r[indices['game_date']]).startswith(str(year)+'-')]
+            elif group['years']!=[year]:
+                continue  # Pooled workload cannot identify a single season.
+        if group['relation']=='fielding' and 'player_id' in indices:
+            for row in rows:
+                pid = row[indices['player_id']]
+                if 'position' in indices:
+                    pos = row[indices['position']]
+                elif 'position_number' in indices:
+                    number = row[indices['position_number']]
+                    pos = BY_NUMBER.get(number) if type(number) is int else None
+                else:
+                    continue
+                if pos in POSITIONS and type(pid) is int and pid>0:
+                    positions.setdefault(pos,{})[pid] = None
+        elif group['relation']=='pitches':
+            for key,pos in PARTICIPANTS.items():
+                if key not in indices:
+                    continue
+                for row in rows:
+                    if type(pid:=row[indices[key]]) is int and pid>0:
+                        positions.setdefault(pos,{})[pid] = None
+    return {pos:list(players) for pos,players in positions.items()}
+
+
+def position_groups(tab, *, legacy_labels=False, year=None):
     """Find candidate pairs, even in a one-position supplemental cohort.
 
     Native results need unchanged identity and position lineage. Judge
@@ -36,7 +75,17 @@ def position_groups(tab, *, legacy_labels=False):
     Never interpret a numeric batting slot, rank, count or team as a position.
     """
     version = tab.get('version', {})
-    if tab.get('local_only') or 'dimensions' not in version or not tab.get('rows'):
+    if tab.get('local_only') or not tab.get('rows'):
+        return {}
+    if observed:=version.get('observed_keys'):
+        if positions:=_observed(tab,observed,year):
+            return positions
+        if year is not None and any({'position','position_number'} & set(g['columns'].values()) or
+                                    PARTICIPANTS.keys() & set(g['columns'].values()) for g in observed):
+            return {}
+    if year is not None and tab.get('years')!=[year]:
+        return {}
+    if 'dimensions' not in version:
         return {}
     columns = tab['columns']
     keys = id_columns(tab).intersection(columns)
@@ -75,29 +124,37 @@ def position_groups(tab, *, legacy_labels=False):
         values = [row[j] for row in tab['rows']]
         if not all(v is None or isinstance(v, str) and v in ROLES for v in values):
             continue
-        if col.lower() in ('position', 'pos', 'defensive_position', 'fielding_position') or len(set(values)-{None}) >= 6:
+        # Resolve a tagged UNION by its proven branch, independent of
+        # the output name or number of defensive roles in the cohort.
+        if 'variants' in version:
+            if all(col in branch['match'] for branch in version['variants']):
+                candidates.append(j)
+        elif legacy and (col.lower() in ('position', 'pos', 'defensive_position', 'fielding_position')
+                         or len(set(values)-{None}) >= 6):
             candidates.append(j)
-    if not direct and len(candidates) != 1:
+    if not direct and len(candidates) != 1 and 'variants' not in version:
         return {}
     i = columns.index(key)
     groups = {}
     for row in tab['rows']:
-        pos = direct or row[candidates[0]]
-        if not direct and grouped.get(columns[candidates[0]]) == 'position_number':
+        pos = direct or (row[candidates[0]] if candidates else None)
+        if not direct and candidates and grouped.get(columns[candidates[0]]) == 'position_number':
             pos = BY_NUMBER.get(pos) if type(pos) is int else None
         if 'variants' in version:
             # The constant used to discriminate two UNION branches can
             # disagree with the actual fielder column in one of them.
             origin = row_version(tab,dict(zip(columns,row))).get('identity_columns',{}).get(key)
-            if PARTICIPANTS.get(origin) != pos:
+            if candidates and PARTICIPANTS.get(origin) != pos:
                 continue
+            pos = PARTICIPANTS.get(origin)
         if pos in ROLES and type(row[i]) is int and row[i] > 0:
             groups.setdefault(pos, {})[row[i]] = None
     return {pos: list(ids) for pos, ids in groups.items()}
 
 
-def admitted_groups(run, refs=None):
+def admitted_groups(run, refs=None, *, year=None):
     from .presentation import table
+    from .observed_keys import retained
     groups = {}
     if not run.assessment:
         return groups
@@ -108,7 +165,9 @@ def admitted_groups(run, refs=None):
             tab, _ = table(run, ref)
         except (KeyError, ValueError, TypeError):
             continue
-        if pairs := position_groups(tab,legacy_labels=not playable(run)):
+        if not retained(run,ref,tab):
+            continue
+        if pairs := position_groups(tab,legacy_labels=not playable(run),year=year):
             groups[ref] = pairs
     return groups
 
@@ -157,8 +216,10 @@ def research_context(run):
     if run.tables:
         # A fresh review can include newly executed, as-yet-unassessed results.
         from .assessment import defective_refs
+        from .lab import input_restriction
         bad = defective_refs(run)
-        groups = {k: g for k, t in run.tables.items() if k not in bad and (g := position_groups(t))}
+        groups = {k: g for k, t in run.tables.items()
+                  if k not in bad and not input_restriction(run,t) and (g := position_groups(t))}
         info.update(coverage(groups, rule),
                     scope='Candidate labels across visible tables, before checking filters or batting eligibility. '
                           'Missing groups may reflect limited acquisition or projection. Inspect existing evidence '

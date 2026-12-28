@@ -8,6 +8,7 @@ from pydantic import Field
 
 from . import artifacts, assignments, comparison, decisions, editorial, knowledge_runtime, lineups, presentation
 from .answer import finish
+from . import recovery as recovery_state
 from .domain import Inspection, Strict
 from .role_settings import settings
 from .runtime import Stop
@@ -16,6 +17,7 @@ from .source_http import PROVIDERS
 
 class Article(Strict):
     answer: str = Field(default='',max_length=48000)
+    review: str | None = Field(default=None,pattern=r'^o([0-9]|1[0-5]) (scope|identity|method|measurement|source)$')
     inspect: Inspection = Field(default_factory=dict,max_length=2)
 
 
@@ -512,6 +514,7 @@ def partial_order(run, recovery, checked=()):
         candidates.append(row['name']+' ('+row['position']+')'+(f' [{citation}]' if citation else ''))
     if candidates and not (checked or run.restricted) and publishable(run,' '.join(candidates)):
         lines.append('Individual proposals to retain — '+' · '.join(candidates))
+    recovery_state.unresolved(run,recovery_state.Reconsider(None,'assignment'))
     run.event('lineup_incomplete',useful=bool(checked or len(lines)>1 or material.basis_lines))
     appendix='\n'.join(f'[{i+1}] {line}' for i,line in enumerate(material.lines)
                        if i in material.basis_lines or i in material.conflict_lines)
@@ -521,6 +524,16 @@ def partial_order(run, recovery, checked=()):
 
 async def compose(question,run,call):
     material=run.assessment
+    earlier=run.reconsideration
+    reuse_selection=False
+    if earlier and earlier.get('selection') is not None:
+        from .lab import input_restriction
+        reuse_selection=(not run.restricted and not material.unreviewed and not material.disputed
+                         and set(earlier['refs'])<=set(material.refs)
+                         and not any(input_restriction(run,run.tables[k]) for k in earlier['refs'] if k in run.tables))
+    if reuse_selection and set(material.refs)==set(earlier['refs']):
+        # No additional eligible basis. Never repeat the same failed selector.
+        return partial_order(run,earlier['selection'])
     # A rejected selection with no checked independent basis is not safe to
     # synthesize. A failed branch need not silence other admitted findings.
     rejected=(run.selection or {}).get('rejected')
@@ -666,6 +679,9 @@ If the latest question asks what slang means, give the likely referent (name the
         recovery={}
         playable=assignments.playable(run)
         expected=sum(v.get('count',1) for v in run.task.visuals if v['kind']=='lineup') or 1
+        if reuse_selection and earlier['selection']:
+            data['earlier_candidates_not_evidence']=[{key:r[key] for key in ('slot','player','position') if key in r}
+                for r in earlier['selection'].get('retained',())]
         if choice:=await editorial.select_order(run,data,call,recovery=recovery):
             locked,order=choice
             order_cards=presentation.order_card(run,locked)
@@ -703,6 +719,10 @@ historical claims or additional choices. Stop when the explanation is complete.'
             if (any(e['event']=='order_selection_unavailable' for e in run.events)
                     or run.finishing() or run.external_prerequisite or material.unreviewed
                     or not (run.explanation or material.refs)):
+                if (run.reconsideration_open and run.task.understanding.fielding=='experience'
+                        and not run.finishing() and not run.external_prerequisite and not run.restricted
+                        and not material.unreviewed and not run.explanation):
+                    raise recovery_state.Reconsider(None,'experience',recovery)
                 return partial_order(run,recovery)
             # Plural orders or a single remaining call. Let the existing
             # article carry the selectors, never accept a free-text nine.
@@ -725,6 +745,10 @@ historical claims or additional choices. Stop when the explanation is complete.'
                 prompt=article_prompt+' Give the hypothetical batting order once in plain text with nine distinct full names. Use real baseball players unless the request explicitly calls for invented identities. State that the illustrated order is unavailable. No selectors, statistics or historical claims. Limit discussion to the requested decisions.'
             else:
                 prompt+=' Use one compact, final order only if you can identify nine distinct eligible hitters. Use supplied IDs for missing labels. If eligibility cannot be established, give the supported candidates and the specific gap once, without placeholders or a draft nine.'
+        if grounded and run.reconsideration_open and not locked:
+            prompt+=' Only for a material missing research dependency, after considering INSPECT, you may instead return exactly REVIEW o0 scope (use the actual zero-based assessment ID and one of scope, identity, method, measurement, source). Never request a review for optional details, presentation or a decision you can already make.'
+        if earlier:
+            prompt+=' There is no further research window. Preserve supported findings and explicitly qualify any remaining gap.'
         draft=await call('composer',prompt,data,Article,run)
         if draft.inspect and grounded and not run.finishing() and edit_time(run)>12:
             with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'composer',draft.inspect)
@@ -734,6 +758,13 @@ historical claims or additional choices. Stop when the explanation is complete.'
                 extra={'inspection_complete':True,'requested_pages':[],'page_unavailable':'Use already supplied evidence only.'}
             data={**data,**extra}
             draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',data,Article,run)
+        if draft.review and not draft.answer and grounded:
+            label,issue=draft.review.split()
+            index=int(label[1:])
+            if index<len(run.task.requirements) and run.task.requirements[index].status!='context':
+                signal=recovery_state.Reconsider(index,issue)
+                if run.reconsideration_open:raise signal
+                recovery_state.unresolved(run,signal)
         body,suffix=presentation.split(draft.answer)
         text=article_text(body)
         # Some articles close a visual block and resume the analysis. Never

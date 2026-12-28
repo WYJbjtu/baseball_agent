@@ -15,6 +15,42 @@ def size(value):
     return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode())
 
 
+ARCHIVE_BYTES = 4_000_000
+PACKET_BYTES = ARCHIVE_BYTES - 65_536  # allow room for scope, use and decision metadata
+AUTOMATIC_BYTES = 2_000_000
+ARCHIVE_REFS = 32
+
+
+def fit_closures(tables, refs, budget, *, automatic=False):
+    """Select complete retained operands without copying or substituting rows.
+
+    Registry IDs are topological. Opaque ancestors (including private inputs
+    of a verified reduction) have no retained body. Preserve their IDs only.
+    """
+    saved={}
+    costs={}
+    remaining=budget-2  # enclosing object
+    for ref in refs:
+        pending={}
+        todo=[ref]
+        while todo:
+            key=todo.pop()
+            if key in saved or key in pending:continue
+            t=tables.get(key)
+            if not t or t.get('local_only'):continue
+            pending[key]=t
+            todo.extend(t['inputs'])
+            if key not in costs:
+                # Keep the original automatic memo's conservative ASCII JSON
+                # accounting. The archive and browser both use compact UTF-8.
+                costs[key]=len(json.dumps({key:t})) if automatic else size({key:t})-1
+        cost=sum(costs[k] for k in pending)
+        if cost<=remaining:
+            saved.update(pending)
+            remaining-=cost
+    return saved
+
+
 def text_blocks(text):
     """Lossless within normalized lines, including long tables and unpunctuated prose."""
     if len(text)<=650:
@@ -174,6 +210,9 @@ def bindings(version):
           'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','projected_arithmetic','groupings_sql','relations',
           'population_metrics','population_scales','source_spans_not_census','statistical','projection_of','designated_side','rank_order')
     result={k:version[k] for k in keys if version.get(k)}
+    if version.get('observed_keys') and not version.get('statistical'):
+        result['observed_dimensions_only']=[{k:group[k] for k in ('relation','columns','years')}
+                                            for group in version['observed_keys']]
     if grains:={k:GRAINS[k] for k in version.get('relations',()) if k in GRAINS}:result['source_grains']=grains
     return result
 
@@ -189,6 +228,14 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
                            access='local only; can use source=artifacts for dimension groups, counts and paired measured means')
         return private
     fields = tab['columns']
+    if positions:=version.get('withdrawn_outputs'):
+        # No mixed rows, summaries or selectable values. A specialist can
+        # recover a separate direct projection of the sound native columns.
+        return {'ref':ref,'source':tab['source'],'years':tab['years'],'total_rows':len(tab['rows']),
+                'withdrawn_outputs':[fields[i] for i in positions],
+                'columns_available_for_projection':[c for i,c in enumerate(fields) if i not in positions],
+                'access':'Mixed result withdrawn. Use a separate direct SQL projection of unaffected columns only.',
+                **({'method':tab['code']} if method else {})}
     where = where or {}
     columns = list(columns or fields)
     if not (set(columns) | set(where)) <= set(fields):
@@ -250,6 +297,54 @@ def inspect_page(ref,tab,**options):
                          ('partitions','inventory_ref','retained_from','years','population_checks',
                           'method_inputs','spatial','processing')}
     return view
+
+
+def reduce_page(page, budget):
+    """Fit only already released content. Keep offsets and whole cells exact."""
+    if size(page)<=budget:return page
+    if not isinstance(page,dict) or 'ref' not in page or 'access' in page:return
+    rows=page.get('rows',[])
+    structured=page.get('structured_sample')
+    columns=page.get('columns')
+    if not columns or not (rows or structured):return
+    # Never clip a program or silently invent the omitted tail of a page.
+    base={k:v for k,v in page.items() if k not in ('rows','structured_sample','next_offset','complete','computed_ratios')}
+    base.update(complete=False,projection_limited=True)
+    for field in ('','method','version'):
+        if field and field in base:
+            del base[field]
+            base[field+'_omitted']=True
+        room=budget-size(base)-80
+        if room<=0:continue
+        retained=[]
+        for row in rows:
+            room-=size(row)+1
+            if room<0:break
+            retained.append(row)
+        if retained:
+            item=dict(base,rows=retained)
+            if len(retained)<len(rows):item['next_offset']=base.get('offset',0)+len(retained)
+            elif 'next_offset' in page:item['next_offset']=page['next_offset']
+            else:item['complete']=page.get('complete',False)
+            return item
+        if structured:
+            sample={**structured,'path_values':[]}
+            room-=size(sample)
+            for entry in structured['path_values']:
+                room-=size(entry)+1
+                if room<0:break
+                sample['path_values'].append(entry)
+            if not sample['path_values']:continue
+            if len(sample['path_values'])<len(structured['path_values']):
+                sample['next_value_offset']=sample['offset']+sample.get('oversize_values_skipped',0)+len(sample['path_values'])
+            item=dict(base,rows=[],structured_sample=sample)
+            if size(item)<=budget:return item
+    # A complete row may be wider than the remaining context. Show only
+    # explicitly addressed values, never a partial row under the full schema.
+    if rows and len(columns)==len(rows[0]):
+        sample=structured_sample(columns,rows[0],budget-size(base)-128,0)
+        item=dict(base,rows=[],structured_sample=sample)
+        if sample['path_values'] and size(item)<=budget:return item
 
 
 def quotient(a,b):
@@ -528,7 +623,7 @@ def review_views(tables,budget,focus=()):
     room=budget-size(list(views.values()))
     for ref in order:
         t=tables[ref];old=views[ref]
-        if t.get('local_only'):continue
+        if old.get('access'):continue
         primary=ref in focus or not focus and ref not in parents
         if old.get('spatial'):
             page=location_view(t,old,size(old)+min(room,18000 if primary else 4000))
@@ -560,7 +655,7 @@ def evidence_views(tables, budget=24000, *, method=True):
     order = sorted(reversed(tables),key=lambda k:('retained_from' in tables[k].get('version',{}), len(tables[k]['rows'])))
     for ref in order:
         t = tables[ref]
-        if t.get('local_only'):continue
+        if views[ref].get('access'):continue
         remaining = budget + size(views[ref])
         # Large populations need coverage and extrema, not hundreds of raw
         # groups repeated at each review. Keep small comparisons intact. The
@@ -619,9 +714,12 @@ def methods(tables, refs, budget=14000, *, deduplicate=False):
         if original:=version.get('method_inputs'):
             item['inputs_in_original_code']=dict(zip(original,t['inputs'],strict=True))
         if spatial:=version.get('spatial'):item['spatial']=spatial
-        if ref not in selected:
+        if positions:=version.get('withdrawn_outputs'):
+            item.update(dependency_only=True, withdrawn_outputs=[t['columns'][i] for i in positions])
+        elif ref not in selected:
             # Preserve hidden input semantics for Python and SQL derivatives.
             # Direct evidence already has these bindings in the preview.
+            item['dependency_only']=True
             meaning=bindings(version)
             if meaning and size(meaning)<=budget:
                 item['native_bindings']=meaning;budget-=size(meaning)
@@ -645,6 +743,7 @@ def display(ref, tab, budget):
             return json.dumps(v,ensure_ascii=False,separators=(',',':'))
         return 'NULL' if v is None else str(v)
     v = preview(ref, tab, limit=48, budget=budget)
+    if v.get('access'):return f"{ref} · {v['access']}"
     data = [f"{ref} ({tab['source']}, years {tab['years']}, {v['total_rows']} result rows" +
             (f", inputs {', '.join(tab['inputs'])}" if tab['inputs'] else '') +
             (', PNG figure' if tab.get('png') else '') + f"): {', '.join(v['columns'])}"]

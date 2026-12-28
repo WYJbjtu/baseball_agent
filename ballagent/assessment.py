@@ -23,6 +23,18 @@ def review_notes(run, verdict, labels, passages):
             if ref not in attached:continue
         note=n.model_dump(exclude_none=True)
         if ref:note['ref']=ref
+        if n.status!='incorrect':
+            note.pop('defect',None)
+            note.pop('columns',None)
+        elif note.get('columns'):
+            from .contributions import isolated_outputs, restrict
+            table=run.tables.get(ref,{})
+            if positions:=isolated_outputs(table,note):
+                run.tables[ref]=restrict(table,positions)
+            else:
+                # A malformed target or unproven independence can never reduce
+                # the ordinary reach of an incorrect verdict.
+                note.pop('columns')
         new.append(note)
     revised={n['outcome'] for n in new}
     replaced={(n['outcome'],n.get('ref')) for n in new}
@@ -41,15 +53,17 @@ def review_notes(run, verdict, labels, passages):
     return new+retained
 
 
+def defects(run, notes=(), *, disputed=()):
+    """Prior artifact-wide judgments always dominate later scoped defects."""
+    from .contributions import closures
+    prior=(n for item in run.task.assessments for n in item.get('notes',()))
+    whole={n['ref'] for group in (prior, notes) for n in group if n['status']=='incorrect' and
+           not (n.get('columns') and run.tables.get(n['ref'],{}).get('version',{}).get('withdrawn_outputs'))}
+    return closures(run.tables,whole,disputed)
+
+
 def defective_refs(run, notes=(), *, disputed=()):
-    """A defect follows immutable inputs. A dispute only blocks derivatives while open."""
-    bad={n['ref'] for item in run.task.assessments for n in item.get('notes',()) if n['status']=='incorrect'}
-    bad.update(n['ref'] for n in notes if n['status']=='incorrect')
-    # Registration is topological. Irrelevance or incomplete coverage is NOT a defect.
-    for ref,tab in run.tables.items():
-        inputs=tab.get('inputs',())
-        if bad.intersection(inputs) or any(k in disputed for k in inputs):bad.add(ref)
-    return bad
+    return defects(run,notes,disputed=disputed)[0]
 
 
 def measurement_identity(table, fallback=None):

@@ -428,6 +428,9 @@ def outstanding(run):
 def terminal(run):
     """Separate evidence closure (often before composition) from overall delivery."""
     result = next((e for e in reversed(run.events) if e['event'] == 'objective_terminal'), {})
+    from .recovery import pending, with_obligation
+    if issue:=pending(run):
+        return with_obligation(result,issue)
     method = next((e.get('method') for e in reversed(run.events) if e['event']=='final'),None)
     if result.get('status') in ('supported','measured','explained') and any(
             e['event']=='lineup_incomplete' and e['useful'] for e in run.events):

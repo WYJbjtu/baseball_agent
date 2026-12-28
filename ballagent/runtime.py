@@ -158,6 +158,8 @@ class Run:
     restricted: bool = False
     memory: dict | None = None
     published: list[dict] = field(default_factory=list)
+    reconsideration_open: bool = False
+    reconsideration: dict | None = field(default=None,repr=False)
     presentation: dict | None = field(default=None, repr=False)  # this terminal only, never memory
     answer_links: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)

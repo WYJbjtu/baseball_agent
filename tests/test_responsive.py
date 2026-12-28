@@ -232,11 +232,12 @@ def test_cutoff_retains_completed_selector_but_not_partial_sibling(desk,monkeypa
     assert any(e['event']=='visual_skipped' and 'output limit' in e['reason'] for e in run.events)
 
 
-@pytest.mark.parametrize('case',['missing_usage','missing_done','refusal','hidden','inspect','length'])
+@pytest.mark.parametrize('case',['missing_usage','missing_done','refusal','hidden','inspect','review','length'])
 def test_stream_control_frames_do_not_become_findings(case,desk,monkeypatch):
     monkeypatch.setenv('DEEPSEEK_API_KEY','fixture');r=product.Limits().run();public=[];r.live=public.append
     def server(req):
         if case=='inspect':return streamed('IN','SPECT t0:0')
+        if case=='review':return streamed('R','EVIE','W o2 method')
         if case=='hidden':return streamed('<th','ink>hidden text ')
         if case=='refusal':return streamed(reason='content_filter')
         if case=='length':return streamed('A draft only ',reason='length')
@@ -244,10 +245,11 @@ def test_stream_control_frames_do_not_become_findings(case,desk,monkeypatch):
     wire(monkeypatch,server)
     call=model.complete('composer','Compose.',{},Article,r)
     if case=='inspect':assert asyncio.run(call).inspect=={'t0':0} and not public
+    elif case=='review':assert asyncio.run(call).review=='o2 method' and not public
     else:
         with pytest.raises(Stop):asyncio.run(call)
     assert 'hidden' not in str(public) and 'private reasoning' not in str(public)
-    assert product.status(r.limits,r.id)['turn']['unsettled']==int(case not in ('length','inspect'))
+    assert product.status(r.limits,r.id)['turn']['unsettled']==int(case not in ('length','inspect','review'))
     if case=='length':assert public[-1]['text']==''
 
 

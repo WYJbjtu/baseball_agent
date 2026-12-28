@@ -310,10 +310,31 @@ class AssessmentNote(Strict):
     outcome: OutcomeRef
     ref: Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')] | None = None
     status: Literal['supported','incomplete','incorrect','irrelevant','provisional']
+    defect: Literal['measurement','interpretation','population','method','identity','permission','artifact'] | None = None
+    columns: list[Annotated[str,Field(min_length=1,max_length=128)]] | None = Field(default=None,max_length=40)
     summary: Annotated[str,Field(min_length=1,max_length=300)]
 
 
+class Annotation(Strict):
+    ref: Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')]
+    topic: Annotated[str,Field(pattern=r'^[a-z][a-z_]{0,31}$')]
+    description: str = Field(min_length=1,max_length=240)
+    evidence: list[Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=6)
+    replace: bool = False
+
+    @field_validator('topic','description')
+    @classmethod
+    def plain_text(cls,value,info):
+        if info.field_name=='topic' and value in {'id','origin','version','digest','access','permission',
+                'source','provenance','processing','revision','verified','local_only','author','inputs'}:
+            raise ValueError('reserved runtime metadata')
+        if not value.strip() or not value.isprintable() or re.search(r'[<>{}`]|://',value):
+            raise ValueError('plain description only')
+        return value
+
+
 class TableReview(Strict):
+    annotations: list[Annotation] = Field(default_factory=list,max_length=6)
     @model_validator(mode='before')
     @classmethod
     def inspection_first(cls, value):
@@ -365,5 +386,6 @@ class Verdict(Strict):
 
 
 class ProductVerdict(Verdict):
+    annotations: list[Annotation] = Field(default_factory=list,max_length=6)
     notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
     repair: str | None = Field(default=None,max_length=480)

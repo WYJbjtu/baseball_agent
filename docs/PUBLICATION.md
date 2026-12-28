@@ -78,6 +78,10 @@ Start from public `cdeb82dfa28304176e4d59a2ef5bf2f890817730`. Reviewed additions
 
 Follow public `cc05fe134d72df2607d7f5038eef90a19244ac8e` with the [audit](engineering/ARTIFACT_LIFECYCLE_AND_CONTRACT_AUDIT.md), `tests/test_artifact_lifecycle_audit.py`, README link and this note. Preserve the separate development trailer. The tests create synthetic records in the existing offline harness. Exclude actual traces, operator investigations, model transcripts, local data, account material and private ancestry. No change to research contracts or runtime behavior.
 
+## Research desk, visual library and artifact lifecycle
+
+Start from public `9a077dccc8f424f9827d8786922eaf84e3fff18a`. Preserve the three stages and a separate exact development trailer on each public commit. The reviewed additions are `ballagent/{marks,contributions,enrichment,observed_keys,position_lookup,recovery}.py`, `tests/test_{library_adapters,marks,bounded_views,contributions,position_lookup,research_recovery}.py` and the [architecture report](engineering/ARTIFACT_ARCHITECTURE_IMPROVEMENTS.md). Other changes cover existing runtime, presentation, browser modules, offline tests and documentation. Exclude private artwork and rights registers, operator configuration, records, ledgers, review scripts, trace files, data editions, browser captures and local development parents. Synthetic swatches are generated inside tests.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

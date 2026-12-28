@@ -72,6 +72,7 @@ def main():
         def get(self,key,default=None):
             return self[key] if key in self else default
     bound={ref:Table(ref,value) for ref,value in req['inputs'].items()}
+    converting=False
     ns={'inputs':bound,**bound}  # t0 etc are the real tables, not preview copies
     try:
         import ast
@@ -102,6 +103,7 @@ def main():
                 figure=plt.gcf()
         if 'result' not in ns and figure is None:
             raise ValueError('Missing result. End the script with result = your_dataframe_or_summary, not print().')
+        converting=True
         value=ns.get('result',{'output':'figure'})
         if figure is not None:
             import base64, io
@@ -138,7 +140,7 @@ def main():
         encoded=json.dumps({'result':value},default=native,allow_nan=False,separators=(',',':'))
         if len(encoded)>512000:raise ValueError('result too large')
     except Exception as exc:
-        encoded=json.dumps({'error':type(exc).__name__+': '+str(exc)[:160]})
+        encoded=json.dumps({'boundary':'python'} if converting else {'error':type(exc).__name__+': '+str(exc)[:160]})
     sys.stdout.write(encoded)
 
 

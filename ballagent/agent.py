@@ -10,7 +10,7 @@ from . import analytics, archive, awareness, composer, knowledge, knowledge_runt
 from .answer import Assessed, assess, compose, finish, render, native_material, simple_measurement
 from .domain import Acquisitions, KnowledgeQuery, Part, Need, Observation, Plan, Ranking, Scope, Strict, Verdict, normal
 from .prompts import Prompts
-from . import semantic, visual_delivery
+from . import recovery, semantic, visual_delivery
 from .stores import MemoryService
 from .execution import Execution, record
 from .runtime import Passage, Run, Stop
@@ -202,6 +202,8 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             signals=await semantic.interpret(run,context,invoke)
         with run.timing('coordination_context'):
             payload=prompts.coordinate(phase,dict(research=web_gap,analytics=analysis_gap,ranking=run.rank_gap),room)
+        if run.reconsideration:
+            payload['decision_dependency_not_evidence']=run.reconsideration['guidance']
         try:
             if phase=='initialize' and run.product_meter is not None:
                 if signals:
@@ -488,6 +490,8 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
         elif run.product_meter is None:
             run.assessment=run.memory=None;run.published=[]
         payload=evidence(revisit=revisit)
+        if run.reconsideration:
+            payload['decision_dependency_not_evidence']=run.reconsideration['guidance']
         from .domain import TableReview, ProductVerdict
         table_only=run.tables and not results
         contract=TableReview if table_only else ProductVerdict if run.product_meter else Verdict
@@ -506,7 +510,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 prompt+=' Check the independent measurement separately. Do not admit it for a dependent outcome without the actual prerequisite. Retain valid independent findings even when a dependent result remains open.'
             if run.tables:
                 payload['visual_refs']=knowledge_runtime.visual_selection(run,'judge',{v['ref'] for v in payload['analysis_tables']})
-                prompt+=' Check extra counts and supplied captions against actual eligibility and grain. A false scope label will appear in the evidence appendix. Request a corrected result and mark the defective table incorrect.'
+                prompt+=' Check extra counts and supplied captions against actual eligibility and grain. A false scope label will appear in the evidence appendix. Mark the defective table incorrect. For an error confined to particular output columns of an otherwise sound calculation, supply defect="measurement" or "interpretation" and columns with exact affected names in the incorrect note. Independently assess projections of the sound fields. Shared population, method, identity, permission or unresolved dependency errors affect the full artifact. For an unsupported application of correct facts to one outcome use irrelevant or incomplete for that association.'
                 prompt+=' Check actual eligibility and samples before ranking. Starts and relief need separate outing populations for all role-specific measures. A player-level join or having some starts cannot partition season totals. Distinguish positional cameos, workload, observed opening defense and verified starts. A batting start or fielder ID alone cannot establish a defensive start or grade. A player rate difference cannot quantify a team outcome. Distinguish credited PA in logs from observed endings. Check source cutoffs, common periods and anomalous constant rates against both operands. For editorial selections admit adequate scoped candidates and comparisons. Composer decides among them. Never demand an optimized final order, optional role evidence or proof of a hypothetical assignment.'
                 if any(v.get('spatial') for v in payload['analysis_tables']) or run.task.visuals:
                     prompt+=' A spatial tN is a native plate chart input, NOT a missing PNG. Check zone, splits, coverage, located denominators and every spatial.filters restriction against the question. stand is batter side, p_throws pitcher hand. Reject an extra filter on the other side as incomplete coverage, ask for the right population. Retain the actual distribution or card-ready measured table in findings when valid, not just a derived summary. Totals alone are not a distribution. A missing required calculation or group is partial; formatting belongs to Composer, not another Python job.'
@@ -524,6 +528,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             if 'review_delta' in payload:
                 prompt+=' Review the changed evidence and open associations. Return only additions or corrections. Earlier findings remain unless withdrawn; inspect older refs before reassigning them. Do not repeat earlier notes or mark a resolved gap partial.'
             prompt+=' Reserve disputed for direct contradictory claims about the SAME fact, not an irrelevant result, non-answer or gap. Omit an unrelated passage rather than disputing it.'
+            prompt+=' Optional annotations may describe a supported ref: topic (scope, subjects, method, finding, assumptions, uncertainty or a concise custom topic), short plain description, evidence (additional admitted refs supporting the same outcome), replace:true only to supersede a prior same-topic interpretation. No provenance, grants, code or unverified measurements.'
             if revisit:
                 prompt+=' Recheck mapping gaps on existing results. Keep useful scoped findings even if they cannot close a requirement. Never relax a restriction, defect or missing identity. Review focus is a question, not evidence or direction to admit anything.'
                 if focus:payload['review_focus_not_evidence']=focus
@@ -566,6 +571,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             run.selection['rejected']=True;run.assessed_branch=None
         with run.timing('assessment'):
             material=assess(question,results,v,run,passages,web_gap,run.origins,work.followups,run.selection,dependency=work.fact_dependency)
+            recovery.reconsidered(run,v,revisit)
         work.refresh_sources()
         if analysis_gap and (run.product_meter is None or run.task.status!='supported'):material.lines.append('Analytical limitation: '+analysis_gap+'.')
         assessed_key=version()
@@ -856,7 +862,36 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             if run.product_meter and decision.action=='plan' and decision.focus:
                 strategy={'reason':decision.reason,'information_need_not_evidence':decision.focus}
             if run.product_meter is not None and decision.action=='finalize':
-                stop_reason=decision.reason;break
+                stop_reason=decision.reason
+                if (room and not run.reconsideration and run.assessment and run.task.status=='supported'
+                        and run.assessment.basis_lines and not run.assessment.unreviewed
+                        and not run.restricted and stop_reason=='sufficient_evidence'):
+                    # Start ordinary composition once. Only a material dependency
+                    # may return to coordination before publishing any article.
+                    run.task.close(stop_reason)
+                    run.reconsideration_open=True
+                    try:
+                        text=await composer.deliver_answer(question,run,invoke)
+                    except recovery.Reconsider as signal:
+                        recovery.unresolved(run,signal)
+                        run.reconsideration=signal.snapshot(run)
+                        run.task.terminal=None
+                        run.presentation=None
+                    else:
+                        terminal(stop_reason)
+                        return text
+                    finally:
+                        run.reconsideration_open=False
+                    if not revision_capacity() or run.restricted:break
+                    choice=await coordinate('material decision dependency',True)
+                    if choice.action=='assess':
+                        await judge(revisit=True,focus=choice.focus)
+                    elif choice.action=='plan' and revision_capacity():
+                        strategy={'reason':choice.reason,'information_need_not_evidence':choice.focus,
+                                  'decision_dependency':run.reconsideration['guidance']}
+                        run.event('continue',reason='material decision dependency')
+                        continue
+                break
             if decision.action=='clarify' and strategy=='needs_user_input' and clarification:
                 clarify=True;stop_reason=strategy;break
             # A cognitive proposal isn't a completion certificate. A changed
@@ -885,7 +920,9 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 run.event('unused_work',waiting=work.pending())
             if clarify:material.lines.append(clarification)
             terminal(stop_reason)
-            return await composer.deliver_answer(question,run,invoke)
+            result=await composer.deliver_answer(question,run,invoke)
+            recovery.resolve_after_delivery(run)
+            return result
         terminal(stop_reason)
         if prior_rank and not ids:run.rank_gap='no previously reported untied pitcher at the referenced rank'
         text=('Archive ranking unavailable: '+run.rank_gap if run.rank_gap else 'I could not verify this from the available sources: '+web_gap if web_gap else

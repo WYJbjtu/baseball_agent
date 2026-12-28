@@ -155,8 +155,13 @@ class Task:
             notes=[n for n in item.get('notes',()) if ref in (n['outcome'],n.get('ref'))]
             findings={k:v for k,v in item['requirements'].items() if k==ref or ref in v['refs'] or
                       ref in v['failed'] or ref in v['disputed'] or any(n['outcome']==k for n in notes)}
-            if findings:return {'id':item['id'],'requirements':findings,'notes':notes,
-                                'repair_suggestion':item.get('repair_suggestion')}
+            # A withdrawn derivative has no new positive attachment. Returning
+            # its previous supported finding here would conceal the retraction.
+            disposition=item.get('table_use',{}).get(ref)
+            if findings or disposition:
+                return {'id':item['id'],'requirements':findings,'notes':notes,
+                        **({'table_use':{ref:disposition}} if disposition else {}),
+                        'repair_suggestion':item.get('repair_suggestion')}
         return None
 
     def progress(self):

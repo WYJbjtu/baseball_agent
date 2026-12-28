@@ -16,7 +16,7 @@ POSITIONS='C SS 2B DH 3B RF LF 1B CF'.split()
 PICKS=[8,1,7,3,5,9,4,0,6]
 
 
-def selection():
+def selection(*,register=False):
     run=product.Limits().run()
     run.task.question='Propose a batting order.'
     run.task.understanding=Understanding(intent='Choose nine',outcome='Order',depth='Tradeoff',
@@ -29,9 +29,11 @@ def selection():
     run.tables=run.memory['native_tables']
     tab=run.tables['t0']
     tab.update(inputs=[],code=sql,labels={str(870000+i):f'Test Hitter {i}' for i in range(10)})
-    tab['version'].update(register_identity=True,source_relations=['player_seasons'])
+    tab['version'].update(source_relations=['player_seasons'])
     run.assessment.ref_citations={'t0':1}
-    run.event('register_identity')
+    if register:
+        tab['version']['register_identity']=True
+        run.event('register_identity')
     run.event('objective_terminal',status='supported',requirements=[])
     run.event('conversation_focus',reuse=False,changed=False,action='plan')
     return run
@@ -52,7 +54,7 @@ def continue_order(store):
 def test_measured_order_and_revisions_outlive_optional_display_only_with_authorization(monkeypatch,layout):
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','1')
     store=ConversationStore()
-    run=selection()
+    run=selection(register=True)
     calls=[]
     async def choose(role,prompt,data,schema,r):
         calls.append(schema)
@@ -109,6 +111,8 @@ def test_measured_order_and_revisions_outlive_optional_display_only_with_authori
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','0')
     assert not lineups.prior_choices(later) and not continuity.eligible_decisions(later)
     assert not continuity.authorized(later,dict(presentation_options_not_evidence=catalog))
+    with pytest.raises(presentation.Rejected,match='current permission'):
+        presentation.table(run,'t0')
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','1')
     later.event('invalid_prior_tables',origins=[run.id+':t0'])
     assert not lineups.prior_choices(later) and not continuity.eligible_decisions(later)
@@ -207,7 +211,7 @@ def test_markdown_and_optional_card_disagreement_preserves_supported_table_and_s
 def test_retracted_measured_proposal_does_not_reappear_through_selected_order(monkeypatch):
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','1')
     store=ConversationStore()
-    run=selection()
+    run=selection(register=True)
     item=editorial.bind_order(run,dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=POSITIONS,metrics=['h']))
     run.delivered_summary=editorial.order_text(item)
     decisions.remember_order(run,item,run.delivered_summary)
@@ -230,7 +234,7 @@ def test_explanation_inherits_disclosure_basis_and_recommendations_are_not_picks
     from ballagent import credits
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','1')
     store=ConversationStore()
-    run=selection()
+    run=selection(register=True)
     run.delivered_summary='Avoid Test Hitter 8 [1].'
     run.editorial_quote=('recommendation',run.delivered_summary)
     run.event('composition',inline_citations=[1])

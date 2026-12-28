@@ -1,7 +1,7 @@
 """Build the native assessment and appendix independently of Composer's interpretation."""
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
-from .assessment import check_local_identities, citation_targets, defective_refs, review_notes, table_dispositions
+from .assessment import check_local_identities, citation_targets, defects as assessed_defects, review_notes, table_dispositions
 from .domain import CitedSubject, EVENTS, MEASURES, Missing, Observation, Result, Scope, Verdict, mentioned, normal
 from .runtime import Run
 from .stores import MemoryService
@@ -182,6 +182,7 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         if run.task.add(part,'judge'):
             canonical=next(r.quote for r in run.task.requirements if label_key(r.quote)==label_key(part))
             findings.setdefault(canonical,[]).extend(f'{ref[0]}{int(ref[1:])}' for ref in ptrs)
+    prior_scoped={ref:t.get('version',{}).get('withdrawn_outputs') for ref,t in run.tables.items()}
     notes=review_notes(run,verdict,labels,passages) if run.product_meter else []
     bad=set();defects={}
     excluded={(labels[n['outcome']],n['ref']) for n in notes if n['status'] in ('irrelevant','provisional')}
@@ -201,10 +202,14 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     if run.product_meter is not None:
         if 'disputed' not in verdict.model_fields_set and prior.get('conflicts'):
             verdict=verdict.model_copy(update={'disputed':[int(p[1:]) for p in prior['conflicts']]})
-        bad=defective_refs(run,notes,disputed={f'p{i}' for i in verdict.disputed})
+        bad,scoped=assessed_defects(run,notes,disputed={f'p{i}' for i in verdict.disputed})
         # A later assessment can invalidate a retained measurement or any
         # derivative of it. Tell the conversation owner even on a failed turn.
-        if invalid:=[origin for ref in sorted(bad)
+        if columns:={origin:run.tables[ref]['version']['withdrawn_outputs'] for ref in scoped
+                     if prior_scoped[ref]!=run.tables[ref]['version']['withdrawn_outputs']
+                     and (origin:=run.tables[ref]['version'].get('retained_from'))}:
+            run.event('invalid_prior_columns',origins=columns)
+        if invalid:=[origin for ref in sorted(bad-scoped)
                      if (origin:=run.tables.get(ref,{}).get('version',{}).get('retained_from'))]:
             run.event('invalid_prior_tables',origins=invalid)
         # A correction can arrive with the defect report. Keep it distinct
@@ -658,6 +663,9 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     run.assessment=Assessed(lines,gaps,sorted(accepted_refs),disputed,conflict_lines,tuple(basis_lines),table_lines,
                             private_lines=private_lines,ref_citations=citations)
     if notes and not dependency:include_provisional(run,notes,bad,prior.get('tables_seen',0),provisional)
+    if getattr(verdict,'annotations',None):
+        from . import enrichment
+        enrichment.append(run,verdict)
     return run.assessment
 
 

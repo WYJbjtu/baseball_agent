@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import foundation_reader
-from .sql_tools import ToolError, result_table
+from .sql_tools import ResultBoundary, ToolError, result_table
 
 
 def query(command, root, years, relations, columns, inputs, spatial, disclose, seconds, logs_only=False):
@@ -61,6 +61,8 @@ def child(parent):
             raise SystemExit(1)
     try:
         reply={'result':query(**json.load(sys.stdin))}
+    except ResultBoundary as exc:
+        reply={'boundary':exc.kind}
     except ToolError as exc:
         reply={'error':str(exc)}
     json.dump(reply,sys.stdout,allow_nan=False)
@@ -101,6 +103,7 @@ def run_query(run, source, **job):
         run.event('sql_interrupted',reason='native exit',exit_code=proc.returncode)
         raise ToolError('DuckDB worker stopped without a result; simplify the operation or reuse earlier aggregates')
     reply=json.loads(raw)
+    if 'boundary' in reply:raise ResultBoundary(reply['boundary'])
     if 'error' in reply:raise ToolError(reply['error'])
     out,stamps,spans=reply['result']
     return out,{int(y):v for y,v in stamps.items()},{k:{int(y):v for y,v in values.items()} for k,values in spans.items()}

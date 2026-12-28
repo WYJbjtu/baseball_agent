@@ -33,7 +33,29 @@ def fit_evidence(run, role, data, capacity):
     packet[source_key]=[]
     if writing:packet['methods']=[]
     # A requested inspection takes priority over an automatic preview.
-    requested={v['ref'] for v in packet.get('requested_pages',())}
+    pages=packet.pop('requested_pages',None)
+    if pages is not None:
+        from .artifacts import reduce_page
+        # Reserve room for scope, citation and qualifications. Share the rest
+        # across inspections before spending any bytes on automatic previews.
+        room=max(0,(capacity-size(packet)-256)//2)
+        packet['requested_pages']=[]
+        deferred=[]
+        for i,page in enumerate(pages):
+            fitted=reduce_page(page,room//(len(pages)-i))
+            if fitted is None:
+                deferred.append({k:page[k] for k in ('ref','offset') if k in page})
+                continue
+            packet['requested_pages'].append(fitted)
+            room-=size(fitted)+1
+            if fitted.get('projection_limited'):
+                run.event('inspection_reduced',role=role,ref=fitted['ref'],offset=fitted.get('offset',0),
+                          rows=len(fitted.get('rows',())))
+        if deferred:
+            packet.update(inspection_complete=True,inspection_omitted=deferred,
+                          page_unavailable='Retrieved but omitted for context capacity. Inspect fewer rows or columns in research.')
+            run.event('inspection_omitted',role=role,reason='context_capacity',pages=deferred)
+    requested={v.get('ref') for v in packet.get('requested_pages',())}
     focus=set(run.analysis_focus) | requested
     primary={next(iter(run.task.supporting_refs(r) or r.refs),None) for r in run.task.requirements}
     views={v['ref']:v for v in data.get('analysis_tables',[]) if not v.get('access')}
@@ -47,13 +69,13 @@ def fit_evidence(run, role, data, capacity):
             sources.sort(key=lambda row:row['ref'] not in fresh)
     # Don't let a run of small tables crowd out every source defining the
     # subject. Reserve the actual cost of one fitting citation, not a quota.
-    reserve=next((size(row)+12 for row in sources if size(row)+12<=room),0)
+    reserve=next((size(row)+12 for row in sources if size(row)+12<=room and not requested),0)
     room-=reserve
     for ref in sorted(reversed(views),key=lambda k:(k not in requested,k not in focus,k not in primary)):
         old=views[ref];tab=run.tables[ref]
         # Even the compact version preserves measured n, filters and grouping
         # metadata. The full original query is not a model-authored summary.
-        view=preview(ref,tab,limit=3,budget=min(1600,max(0,room//3)))
+        view=preview(ref,tab,limit=0 if ref in requested else 3,budget=min(1600,max(0,room//3)))
         view.update({k:old[k] for k in ('citation','prior_turn') if k in old})
         if view.get('spatial'):view=location_view(tab,view,min(5000,room))
         if writing:
@@ -64,6 +86,13 @@ def fit_evidence(run, role, data, capacity):
             if size(tab['code'])+size(view)+32<=room:view['method']=tab['code']
             else:view['method_omitted']=True
         cost=size(view)+size(chain)+32
+        if ref in requested and cost>room:
+            # The requested page already contains the values. Preserve the
+            # citation even if the repeated binding or ancestor list won't fit.
+            view={k:view[k] for k in ('ref','source','years','citation','prior_turn') if k in view}
+            view.update(see_requested_page=True,method_chain_omitted=True)
+            chain=[]
+            cost=size(view)+32
         if cost>room or not (view.get('rows') or view.get('structured_sample') or view.get('location_summary') or ref in requested):continue
         packet['analysis_tables'].append(view);room-=cost
         if ref in data.get('visual_refs',()):packet['visual_refs'].append(ref)
@@ -84,7 +113,7 @@ def fit_evidence(run, role, data, capacity):
         choices=[s for s in catalog.get('compatible_selectors',()) if set(s.get('refs',[s.get('ref')]))<=refs]
         compact={'compatible_selectors':choices[:8]}
         if choices and size(compact)+64<=room:packet['presentation_options_not_evidence']=compact
-    elif not packet['analysis_tables'] and not packet[source_key] and not packet.get('results'):
+    elif not requested and not packet['analysis_tables'] and not packet[source_key] and not packet.get('results'):
         return data
     run.event('evidence_paged',role=role,tables=len(packet['analysis_tables']),other=len(packet[source_key]))
     return packet
@@ -411,12 +440,14 @@ class Prompts:
                     smaller[i]=location_view(self.run.tables[view['ref']],view,size(view)+room-size(smaller))
             data={**data,'analysis_tables':smaller};raw=encode(data)
         if (config and len(raw)>config.context_bytes and role in ('judge','composer') and
-                (data.get('analysis_tables') or data.get('passages') or data.get('evidence_lines'))):
+                (data.get('analysis_tables') or data.get('passages') or data.get('evidence_lines')
+                 or data.get('requested_pages'))):
             data=fit_evidence(self.run,role,data,config.context_bytes);raw=encode(data)
         if config and len(raw)>config.context_bytes and role in ('judge','composer') and original.get('requested_pages'):
-            self.run.event('inspection_omitted',role=role,reason='context_capacity')
+            omitted=[{k:v[k] for k in ('ref','offset') if k in v} for v in original['requested_pages']]
+            self.run.event('inspection_omitted',role=role,reason='context_capacity',pages=omitted)
             return self.project(role,{**original,'requested_pages':[],'inspection_complete':True,
-                'page_unavailable':'Oversize inspection. Use only the supplied evidence.'},schema)
+                'inspection_omitted':omitted,'page_unavailable':'Retrieved but omitted for context capacity. Use supplied evidence only.'},schema)
         if len(raw)>(config.context_bytes if config else 48000):
             if role!='semantic_interpreter':self.run.finalizing_for_capacity=True
             self.run.event('model_capacity_stop',role=role,reason='context_capacity',context_bytes=len(raw))
@@ -428,6 +459,25 @@ class Prompts:
             tables,pair_tokens=enrich(r,role,data['analysis_tables'],config.context_bytes-len(raw))
             data={**data,'analysis_tables':tables}
             raw=encode(data)
+        if config and schema.__name__ not in ('Proofread','VisualRepair'):
+            from .enrichment import visible
+            if notes:=visible(r,role,data):
+                enriched={**data,'judge_interpretations_not_evidence':notes}
+                if len(encoded:=encode(enriched))<=config.context_bytes:
+                    data,raw=enriched,encoded
+        if config and original.get('history_index') and 'history_index' not in data:
+            # Context fitting can leave enough space for some historical
+            # handles. Keep exact, reauthorizable descriptions and stable IDs.
+            subset={}
+            paged={**data,'history_index':subset,'history_access':original['history_access'],
+                   'history_projection_limited':True}
+            room=config.context_bytes-len(encode(paged))
+            for handle,description in original['history_index'].items():
+                cost=len(encode({handle:description}))
+                if cost<=room:
+                    subset[handle]=description
+                    room-=cost
+            if subset:data,raw=paged,encode(paged)
         if config and role in ('judge','composer') and schema.__name__ not in ('Proofread','VisualRepair'):
             catalog=data.get('presentation_options_not_evidence',{})
             from .presentation import selection

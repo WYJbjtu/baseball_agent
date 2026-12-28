@@ -68,7 +68,7 @@ async def article(response, run, allowed, output, *, expected=None):
             continue
         prose=stream_text(text)
         stripped=prose.lstrip()
-        if not stripped or 'INSPECT'.startswith(stripped) or stripped.startswith('INSPECT'):continue
+        if not stripped or any(marker.startswith(stripped) or stripped.startswith(marker) for marker in ('INSPECT','REVIEW')):continue
         if re.search(r'(?i)</?(?:think|reasoning)>',text):raise Stop('invalid_model_output')
         if first:
             run.event('answer_token');first=False

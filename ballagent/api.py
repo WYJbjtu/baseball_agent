@@ -66,12 +66,13 @@ def activity(run):
     # Fixed fields only: no diagnostics, private methods, queries or model messages.
     trace=[]
     for e in run.events:
-        if e['event'] not in ('analytics_tool','analysis_result','model_send','model_usage','model_completion','generation_recovery',
+        if e['event'] not in ('analytics_tool','analysis_result','result_unregistered','model_send','model_usage','model_completion','generation_recovery',
                               'model_end','web_end','research_tool','tool_request','assistance_delegated','phase_deadline',
                               'acquisition_stop','assessment','composition'):continue
         item={k:e[k] for k in ('ms','event','role','tool','ref','operation','stage','latency_ms','model','input_tokens','output_tokens',
                                'reasoning_tokens','cache_hit_tokens','ordinary_input_tokens','cache_write_tokens',
                                'finish_reason','reasoning_only','mode','caller','target') if k in e}
+        if e['event']=='result_unregistered':item['remedy']=e['remedy']
         if e['event']=='model_send':
             params=e.get('parameters',{})
             item.update(provider=e.get('provider'),effort=params.get('reasoning',{}).get('effort')

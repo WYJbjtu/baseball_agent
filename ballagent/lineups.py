@@ -299,6 +299,19 @@ def _one_complete_game(tab, year):
     return False
 
 
+def identity_pool(run, ref):
+    """Offer checked batter identities when the method has no metric adapter."""
+    from .observed_keys import batter_column, retained
+    from .presentation import table
+    from .statistical import _native
+    tab, source = table(run,ref)
+    column = batter_column(tab)
+    if column is None or 'statistical' in _order_table(tab)['version'] and _native(tab,run.memory['native_tables']):
+        return
+    if retained(run,ref,tab):
+        return tab, source, column
+
+
 def batting_order(view, run, *, offer=False):
     from .presentation import names, integer, require, Rejected
     recorded = view.mode == 'recorded'
@@ -323,6 +336,7 @@ def batting_order(view, run, *, offer=False):
     aliases = {}
     game = None
     counted=False
+    pools={}
     team = club(view.team,view.year) if view.team else None
     require(not team or view.year, 'club sample requires a season')
     for i,row in enumerate(rows):
@@ -353,7 +367,23 @@ def batting_order(view, run, *, offer=False):
                 # No candidate labels or register values in repair feedback.
                 raise Rejected(f'slot {slot}: {exc}') from None
         entry = {}
-        if binding.ref:
+        if binding.ref and view.mode=='proposed' and binding.ref not in pools:
+            pools[binding.ref]=identity_pool(run,binding.ref)
+        if pool:=pools.get(binding.ref):
+            require(not (view.team or view.year or view.vs or binding.metrics),
+                    'identity only: omit team, season, matchup and measures')
+            tab, source, column = pool
+            pid = integer(tab['rows'][row][column],1)
+            require(not chosen or chosen[0]==pid,'batter identity mismatch')
+            name = names(tab,'batter',pid,{},tab['version'])
+            if name == f'MLBAM {pid}':
+                name = identity.directory()[0].get(f'player:{pid}', [name])[0]
+            # Preserve the cited row dependency without inventing a year,
+            # denominator, formula or verified value for this ranking.
+            entry['measurement']=dict(source=source, sourceRow=f'{binding.ref}:{row}',
+                years=[], year=None, grain='Batter identity only', metrics={}, scope={},
+                group=f'MLBAM {pid}', clauses=[])
+        elif binding.ref:
             scope, measurement, tab = _row(run,binding,row)
             grain = measurement['grain']
             pid,code = _batter(scope,tab['version']['statistical'],dict(zip(tab['columns'],tab['rows'][row],strict=True)))
@@ -410,7 +440,7 @@ def batting_order(view, run, *, offer=False):
     experience = complete and run.task.understanding.fielding == 'experience'
     assignments.validate([row for _,row in picks], complete=complete,
                          rule=assignments.ninth(run) if complete else None,
-                         experience=assignments.admitted_groups(run) if experience else None)
+                         experience=assignments.admitted_groups(run,year=view.year) if experience else None)
     records = dict(picks)
     refs = sorted(records,key=lambda k:records[k]['slot'])
     require([records[k]['slot'] for k in refs] == list(range(1,10)), 'invalid batting slots')

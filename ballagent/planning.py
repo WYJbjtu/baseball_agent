@@ -149,6 +149,12 @@ def table_index(run):
                     use.get(k) not in ('incorrect','defective or disputed lineage') and (sample:=lab.candidate_sample(t))):
                 info['sample_keys_not_eligibility']=sample
             if v.get('variants'):info['multiple_scopes']=True
+            if v.get('observed_keys') and not v.get('statistical'):
+                from .observed_keys import player_keys
+                info['observed_player_keys_only']=sorted(player_keys(t))
+            if v.get('withdrawn_outputs'):
+                info['withdrawn_outputs']=[t['columns'][i] for i in v['withdrawn_outputs']]
+                info['recovery']='Project independent columns directly for fresh assessment.'
             if checks:=v.get('population_checks'):info['scope_checks']=checks
             if spatial:=v.get('spatial'):info['native_locations']=spatial['zone']
         out[k]=info
@@ -199,6 +205,7 @@ def separate_assignment(plan,proposal,work):
 
 
 def brief(work,initial,remaining,direction,web_gap,analysis_gap):
+    from .recovery import diagnostics
     run=work.run;ctx=run.context
     catalog,fields=capabilities(run,work)
     data={'question':run.task.question,'requirements':run.task.view(),'objective_status':run.task.status,
@@ -227,6 +234,7 @@ def brief(work,initial,remaining,direction,web_gap,analysis_gap):
                 'A paired external assignment remains separate. Do not guess dependent identities, dates or eligibility.')
     if run.established_subject:data['established_subject']=run.established_subject
     if direction:data['coordination']=direction
+    if hints:=diagnostics(run):data['recovery_not_evidence']=hints
     if waiting:=work.pending():data['waiting']=waiting
     if run.task.assessments:data['assessment_not_evidence']=summaries(run)
     if ctx.revisions:
@@ -279,14 +287,22 @@ def attempt(rev):
     return result
 
 
-def fit_details(details,room):
-    """Omit an oversized optional item as a unit, never slice a row, scope or source."""
+def fit_details(details,room,*,pages=False):
+    """Reserve room for requested operands. Never clip individual cells or sources."""
+    from .artifacts import reduce_page
     fitted={}
-    for key,value in details.items():
-        if size(fitted)+size(value)+len(key)+8<=room:
+    order=sorted(details,key=lambda key:key!='artifacts_untrusted')
+    for i,key in enumerate(order):
+        value=details[key]
+        available=room-size(fitted)-len(key)-8
+        if pages and isinstance(value,dict) and 'ref' in value:
+            reduced=reduce_page(value,available//(len(order)-i))
+            fitted[key]=reduced or {**{k:value[k] for k in ('ref','offset') if k in value},
+                                   'inspection_omitted':'Retrieved but too large. Inspect fewer columns in Analytics.'}
+        elif size(value)<=available:
             fitted[key]=value
         elif key in ('artifacts_untrusted','assessments_not_evidence'):
-            fitted[key]=fit_details(value,room-size(fitted)-len(key)-8)
+            fitted[key]=fit_details(value,available,pages=key=='artifacts_untrusted')
         else:fitted[key]='detail too large; request fewer or narrower references'
     return fitted
 

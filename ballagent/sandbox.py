@@ -11,7 +11,7 @@ import sys
 import sysconfig
 import tempfile
 
-from .sql_tools import ToolError
+from .sql_tools import ResultBoundary, ToolError
 
 PACKAGES=('numpy','numpy.libs','pandas','pytz','dateutil','six.py','scipy','scipy.libs','matplotlib','cycler','kiwisolver','contourpy','fontTools','PIL','pillow.libs','packaging','pyparsing')
 LIBS='libc.so.6 libm.so.6 libz.so.1 libexpat.so.1 libffi.so.8 libseccomp.so.2 libgcc_s.so.1 libstdc++.so.6 libquadmath.so.0 libbz2.so.1.0 liblzma.so.5 libcrypto.so.3 libssl.so.3 libuuid.so.1 libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libatomic.so.1'.split()
@@ -85,5 +85,6 @@ def execute(code,inputs,timeout):
         out.seek(0)
         try:response=json.loads(out.read(512100))
         except (ValueError,RecursionError):raise ToolError('Python returned invalid or oversized JSON; assign result, do not print') from None
+        if response=={'boundary':'python'}:raise ResultBoundary('python')
         if not isinstance(response,dict) or 'result' not in response:raise ToolError(str(response.get('error','missing result'))[:180] if isinstance(response,dict) else 'missing result')
         return response['result']

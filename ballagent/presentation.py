@@ -611,12 +611,17 @@ def drawing(view, question):
 
 def table(run, ref):
     """Only an admitted, cited, inspectable native table from this terminal."""
+    from .lab import input_restriction
     memo = run.memory or {}
     if run.assessment and ref in run.assessment.unreviewed and run.task.terminal != 'native_measurement':
         raise Rejected('provisional measurement not admitted for visuals')
     t = memo.get('native_tables', {}).get(ref)
     require(t is not None, 'table not retained for this turn')
     require(not t.get('local_only'), 'local-only table')
+    # Product grants also apply to already admitted rows during composition.
+    # Standalone rendering has no product processing policy or live registry.
+    if run.product_meter is not None or ref in run.tables:
+        require(not input_restriction(run,t), 'table outside current permission')
     citation = dict(run.assessment.table_lines).get(ref)
     require(citation and citation - 1 in run.assessment.basis_lines, 'missing basis citation')
     require(ref in run.assessment.refs or run.task.terminal == 'native_measurement' and ref in run.assessment.unreviewed,

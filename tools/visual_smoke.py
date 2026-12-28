@@ -29,8 +29,9 @@ def visual_packet():
     """Compile synthetic comparisons and a possible ground-ball turn, not a live result."""
     run=product.Limits().run()
     run.assessment=Assessed(['fixture'],[],['t0'],[],basis_lines=(0,),table_lines=(('t0',1),))
-    grid=dict(source='postgres',years=[2025],columns=['inning',*spatial.COLUMNS],
-              version={'spatial':dict(schema='plate-grid-1',zone='personal',groups=['inning'],filters={})},
+    grid=dict(source='parquet',years=[2025],columns=['inning',*spatial.COLUMNS],
+              version={'processing':'research','source_relations':['pitches'],
+                       'spatial':dict(schema='plate-grid-1',zone='personal',groups=['inning'],filters={})},
               rows=[[i,*spatial.counts(24,20,[0]*15+[i]+[0]*92)] for i in range(1,9)])
     run.memory={'native_tables':{'t0':grid},'analytical_focus':{'tables':[dict(ref='t0',citation=1)]}}
     run.event('visual_request',required={'field':1,'density':8})
@@ -552,10 +553,11 @@ def adapter_controls(browser):
     run=product.Limits().run()
     run.assessment=Assessed(['fixture'],[],['t0'],[],basis_lines=(0,),table_lines=(('t0',1),))
     table=dict(source='parquet',years=[2025],columns=['cell','seen'],rows=[[2,16],[12,15],[None,3]],
-               version=sql_tools.display_bindings(tree))
+               version=dict(sql_tools.display_bindings(tree),processing='research',source_relations=['pitches']))
     run.memory={'native_tables':{'t0':table},'analytical_focus':{'tables':[dict(ref='t0',citation=1)]}}
     selector=dict(kind='chart',ref='t0',display='bars',metrics=['seen'])
     packet=presentation.compile_views(run,json.dumps(selector),'Group pitches')
+    assert packet['items'], 'Expected an authorized measured chart'
     for width in (1280,320):
         page=browser.new_page(viewport={'width':width,'height':850})
         page.set_default_timeout(5000)

@@ -426,6 +426,9 @@ async def complete(role, instructions, data, schema, run: Run):
                         request={k:int(v) for k,v in re.findall(r'(t\d+):(\d+)',content)}
                         run.event('model_operation',role=role,operation='inspect')
                         return schema(inspect=request)
+                    if signal:=re.fullmatch(r'REVIEW (o(?:[0-9]|1[0-5])) (scope|identity|method|measurement|source)',content.strip()):
+                        run.event('model_operation',role=role,operation='review')
+                        return schema(review=signal[1]+' '+signal[2])
                     if run.diagnostics:
                         from hashlib import sha256
                         run.event('role_decision',role=role,decision={'answer_sha256':sha256(content.encode()).hexdigest(),'characters':len(content)})

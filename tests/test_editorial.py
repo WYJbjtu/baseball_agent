@@ -272,6 +272,9 @@ def test_failed_transport_keeps_authenticated_starters_with_visible_partial_noti
     from ballagent import visual_delivery
     from ballagent.runtime import Stop
     from test_lineups import recorded
+    # The isolated synthetic game must have a live Logs grant at composition.
+    monkeypatch.setenv('BASEBALL_WEB_ENABLED','1')
+    monkeypatch.setenv('BASEBALL_FOUNDATION_LOGS','1')
     sample=recorded()
     r=product.Limits().run()
     r.memory,r.assessment=sample.memory,sample.assessment

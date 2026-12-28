@@ -315,6 +315,14 @@ async def select_order(run,data,call,*,recovery=None):
         run.event('order_selection_unavailable')
         return
     choices=[v for v in choices if (v.get('mode')=='recorded')==recorded]
+    if not recorded:
+        for view in data.get('analysis_tables',()):
+            ref=view.get('ref')
+            try:pool=lineups.identity_pool(run,ref)
+            except (ValueError,KeyError,TypeError):continue
+            if pool:
+                choices.append(dict(kind='lineup',mode='proposed',ref=ref,metrics=[],
+                                    identity_only=True))
     identity_pool=(assignments.playable(run) and run.assessment.refs and
                    sum(k.startswith('player:') for k in catalog.get('identity_options',{}))>=9)
     if not run.explanation and (not (choices or (identity_pool or positions or catalog.get('prior_proposal')) and not recorded)
@@ -348,6 +356,13 @@ async def select_order(run,data,call,*,recovery=None):
         for ref in tables:
             try:
                 tab,_=presentation.table(run,ref)
+                if pool:=lineups.identity_pool(run,ref):
+                    matches=[[i,pid,tab.get('labels',{}).get(str(pid))]
+                             for i,row in enumerate(tab['rows']) if type(pid:=row[pool[2]]) is int
+                             and pid>0 and (pid in wanted or len(tab['rows'])<=32)]
+                    if matches and len(matches)<=512:index[ref]=dict(columns=['row','player_id','label'],
+                        rows=matches,available_metrics=[])
+                    continue
                 tab=lineups._order_table(tab)
                 if not _native(tab,run.memory['native_tables']):continue
                 binding=tab['version']['statistical']
@@ -377,6 +392,8 @@ async def select_order(run,data,call,*,recovery=None):
         if lookups:options['matching_rows_by_position']=lookups
     packet={**data,'presentation_options_not_evidence':options,'selecting_order':True}
     prompt=CHOOSE+lineups.GUIDE.removeprefix(lineups.CLUB_GUIDE)+lineups.MEASURED
+    if any(v.get('identity_only') for v in choices):
+        prompt+=' An identity_only option permits proposed ref and rows or individual picks. Omit the identity_only flag, metrics, team, year and vs. Explain any reviewed results in prose using actual evidence.'
     if not recorded:
         prompt+=' Separate who plays, where each can realistically play, and sequencing. Weigh starts and workload more heavily than cameos for typical roles. Consider whether exposing a scarce defender elsewhere costs a better fit. Balance reaching base, damage and likely extra trips near the top with the adjacent hitters and any relevant matchup.'
     fantasy=run.explanation and not (prior or fielding or recorded or 'defense' in scope(run))

@@ -81,6 +81,25 @@ class WorkingContext:
 
 class MemoryService:
     @staticmethod
+    def automatic(memo):
+        """Bound automatic reuse separately from the session's research archive."""
+        from .artifacts import fit_closures, AUTOMATIC_BYTES
+        focus=memo.get('analytical_focus')
+        if not focus:return memo
+        source=memo['native_tables']
+        selected={v['ref'] for v in focus['tables']}
+        # The worker orders entries by delivery priority. Preserve the original
+        # citation order among the bundles that fit.
+        tables=fit_closures(source,(k for k in source if k in selected),AUTOMATIC_BYTES,automatic=True)
+        if tables.keys()==source.keys():return memo
+        result={k:v for k,v in memo.items() if k not in ('analytical_focus','native_tables')}
+        if tables:
+            result.update(native_tables=tables, analytical_focus={**focus,
+                'tables':[view for view in focus['tables'] if view['ref'] in tables],
+                'usage':{k:v for k,v in focus.get('usage',{}).items() if k in tables}})
+        return result
+
+    @staticmethod
     def continue_measurements(run, previous):
         """Keep bounded operands separately from the latest conversational referent.
 
@@ -90,9 +109,9 @@ class MemoryService:
         """
         from .artifacts import size
         old=MemoryService.retrieve(previous)
-        rejected={origin for e in run.events if e['event']=='invalid_prior_tables' for origin in e['origins']}
+        rejected={origin for e in run.events if e['event'] in ('invalid_prior_tables','invalid_prior_columns') for origin in e['origins']}
         if not run.memory and not rejected:return old
-        latest=run.next_turn()
+        latest=MemoryService.automatic(run.next_turn())
         active={e['prior'] for e in run.events if e['event']=='reuse_table'}-rejected
         if not active:return latest
         seen={t['version'].get('retained_from') for t in latest.get('native_tables',{}).values()}
@@ -280,7 +299,7 @@ class ConversationStore:
                         not any(e['event']=='prior_scope_excluded' for e in run.events) and
                         (pending or focus.get('reuse') or focus.get('resumed')))
         self.memory[k]=(MemoryService.continue_measurements(run,self.memory[k])
-                        if continuing and k in self.memory else run.next_turn())
+                        if continuing and k in self.memory else MemoryService.automatic(run.next_turn()))
         originals={**prior.get('originals',{}),run.id:q};due=[];unresolved=[]
         for item in term.get('requirements',[]):
             if item['status'] in ('supported','context','measured'):continue
@@ -318,6 +337,20 @@ class ConversationStore:
         if run.product_meter:
             from . import continuity
             continuity.capture(run)
+            if any(e['event'] in ('invalid_prior_tables','invalid_prior_columns') for e in run.events):
+                history=self.archives.get(k,[])
+                rejected=continuity.invalid_origins(run,history)
+                for packet in history:
+                    packet,blocked=continuity.reviewed_packet(run,packet)
+                    rejected.update(continuity.origin(packet,ref) for ref in blocked)
+                checkable={packet['analytical_focus']['request'] for packet in history}
+                for request,items in self.pages.get(k,{}).items():
+                    for ref,t in list(items.items()):
+                        # A small derived page can outlive its archived operands.
+                        # After a retraction, keep it only with a checkable chain.
+                        orphaned=request!=run.id and request not in checkable and t.get('inputs')
+                        if orphaned or t['version'].get('retained_from',request+':'+ref) in rejected:
+                            del items[ref]
             self.archives[k]=continuity.archive(self.archives.get(k,[]),run,q,prior if continuing else {})
             ctx=self.context[k]
             ctx['subject_request']=prior.get('subject_request',run.id) if continuing else run.id
