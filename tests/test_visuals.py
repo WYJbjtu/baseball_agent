@@ -32,7 +32,10 @@ def test_gallery_does_not_open_api_ledger_or_private_storage(monkeypatch):
             assert (await c.post('/api/ask')).status_code==404
             for path in ('/assets/portraits/.env','/assets/fonts/missing','/assets/../api.py','/assets/unknown.json'):
                 assert (await c.get(path)).status_code==404
-            for path in ('/visuals.js','/assets/templates.json','/assets/parks.json','/assets/identities.json',
+            for path in ('/visuals.js','/assets/club-eras.json',
+                         *('/'+stem+suffix for stem in ('field','pitch','scorecards')
+                           for suffix in ('.js','.css','-examples.js')),
+                         '/assets/templates.json','/assets/parks.json','/assets/identities.json',
                          '/assets/affiliations.json','/assets/season-clubs.json','/assets/fixtures.json','/assets/ball.svg'):
                 assert (await c.get(path)).status_code==200
                 assert (await c.get(path,headers={'Host':'other.example'})).status_code==403
@@ -91,3 +94,19 @@ def test_template_frames_and_club_links():
         assert (url.startswith('https://www.mlb.com/player/') and url.endswith(pid) or
                 url.startswith('https://en.wikipedia.org/w/index.php?oldid=') and url.split('=')[-1].isdecimal())
         assert all(code in {c['code'] for c in teams} and start<=end for code,start,end in entry['seasons'])
+
+
+def test_gallery_directory_matches_every_supported_season_and_mark_contrast():
+    from tools.prepare_clubs import periods
+    eras = json.loads((ASSETS / 'club-eras.json').read_text())
+    atlas = json.loads((ASSETS / 'parks.json').read_text())['teams']
+    assert eras == periods()
+    assert len(eras) == len({t['id'] for t in atlas}) == 30
+    for team in atlas:
+        assert eras[team['code']][-1][2:] == [team['code'], team['name']]
+        # White text on primary, and primary as text on the off-white card.
+        def luminance(rgb):
+            values = [v/255 for v in bytes.fromhex(rgb[1:])]
+            return sum(w * (v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4)
+                       for v, w in zip(values, (.2126, .7152, .0722)))
+        assert (luminance('#fffefa')+.05)/(luminance(team['color'])+.05) >= 4.5

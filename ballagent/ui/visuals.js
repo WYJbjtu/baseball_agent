@@ -22,7 +22,9 @@ globalThis.Scorebook=(()=>{
   }
   let pending;
   function load(){
-    return pending??=Promise.all(['players','identities','affiliations','season-clubs','parks','templates'].map(async key=>{
+    const files=['players','identities','affiliations','season-clubs','parks','templates'];
+    if(globalThis.ScorecardViews)files.push('club-eras');
+    return pending??=Promise.all(files.map(async key=>{
       try{catalog[key]=await read(key);}catch{catalog[key]={};}
     })).then(()=>catalog);
   }
@@ -162,6 +164,20 @@ globalThis.Scorebook=(()=>{
     // if any two independently selected photos disagree.
     selected.set(id,selected.has(id) && selected.get(id)!==photo?null:photo);
   }
+  // Keep accent colors off text. Contrast against the actual primary fill.
+  function monogram(t,abbr=t.code){
+    const mark=el('strong','monogram',abbr),fill=color(t.color);
+    const linear=fill.slice(1).match(/../g).map(hex=>{
+      const s=parseInt(hex,16)/255;
+      return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;
+    });
+    const luminance=linear[0]*.2126+linear[1]*.7152+linear[2]*.0722;
+    mark.style.backgroundColor=fill;
+    mark.style.color=luminance>.179?'#000':'#fff';
+    mark.style.borderBottomColor=color(t.accent);
+    mark.title='Editorial monogram · club ID '+t.id;
+    return mark;
+  }
   function identities(data,refs,selectedPhotos){
     const group=el('div','identities'),credits=photoCredits();
     for(const [i,d] of data.entries()){
@@ -170,8 +186,7 @@ globalThis.Scorebook=(()=>{
       if(d.team){
         const t=club(d.team);
         requireValue(t && refs[i]==='team:'+t.code && !d.player && t.name===d.name);
-        const code=el('strong','monogram',t.code);
-        code.style.backgroundColor=color(t.color);code.style.borderBottomColor=color(t.accent);
+        const code=monogram(t);
         card.style.setProperty('--club',color(t.color));card.append(code);
         bio.append(el('div','kicker','Club'),el('h3','',d.name));
       }else{
@@ -357,9 +372,17 @@ globalThis.Scorebook=(()=>{
     const subtitle=(lines || bars)?(metrics.length===1?label(metrics[0]):title(metrics[0])):`y: ${label(metrics[1])}  /  x: ${label(metrics[0])}`;
     caption.append(el('div','kicker',lines?'Season comparison':bars?'Group comparison':'Group relationship'),
       el('strong','',subtitle),el('div','scope',[spec.grain.replaceAll('_',' '),`source years: ${years}`,tags(spec.scope),selected].filter(Boolean).join(' · ')));
+    if(spec.subject?.name){
+      const who=el('div','chart-subject',spec.subject.name);
+      const team=spec.subject.year && club(spec.subject.team);
+      if(team && team.season===spec.subject.year)who.prepend(monogram(team));
+      caption.prepend(who);
+    }
     fig.append(caption);
     const points=data.flatMap(d=>d.values.map((v,i)=>({d,v,i,name:[group(d),tags(metrics[i].split)].filter(Boolean).join(' · ')})));
-    const values=points.filter(p=>p.v.value!=null).map(p=>p.v.value);
+    const interval=v=>lines && spec.interval && Number.isFinite(v.low) && Number.isFinite(v.high)
+      && v.value!=null && v.low<=v.value && v.high>=v.value;
+    const values=points.filter(p=>p.v.value!=null).flatMap(({v})=>interval(v)?[v.value,v.low,v.high]:[v.value]);
     requireValue(values.length>=2);
     const inks=['#172f50','#ad3729','#267361','#845387','#926116','#3972a3'];
     let gaps=false;
@@ -416,6 +439,11 @@ globalThis.Scorebook=(()=>{
             if(previous && d.year>previous.year+1)gaps=true;
             if(previous)plot.append(Boards.svg('line',{x1:previous.x,y1:previous.y,x2:x,y2:y,stroke:ink,'stroke-width':2.8,
               ...(d.year>previous.year+1?{'stroke-dasharray':'5 5'}:{})}));
+            if(interval(v)){
+              const a=Y(v.high),b=Y(v.low);
+              plot.append(Boards.svg('path',{d:`M${x} ${a}V${b} M${x-6} ${a}h12 M${x-6} ${b}h12`,
+                stroke:ink,'stroke-width':2}));
+            }
             dot(x,y,ink,`${d.year} ${name}: ${full(v)}`);previous={x,y,year:d.year};
           }
         }
@@ -428,14 +456,14 @@ globalThis.Scorebook=(()=>{
     for(const [i,d] of data.entries()){
       const row=el('tr'),src=sources[spec.refs[i].split(':')[0]];
       requireValue(short(src));
-      row.append(el('td','',scope(d)),...d.values.map(v=>el('td','',[v.value??'—',sample(v)].filter(s=>s!=='').join(' · '))),el('td','',src));table.append(row);
+      row.append(el('td','',scope(d)),...d.values.map(v=>el('td','',[v.value??'—',sample(v),interval(v)?`[${v.low}, ${v.high}]`:''].filter(s=>s!=='').join(' · '))),el('td','',src));table.append(row);
     }
     details.append(el('summary','','Values, samples & definitions'),table);
     for(const m of metrics)details.append(el('small','',`${m.column}: ${m.definition}`));
     for(const clause of spec.clauses)details.append(el('small','',clause));
     const spans=Object.values(spec.coverage||{});
     if(spans.length)details.append(el('small','',`Observed regular-season source spans, not a census: ${spans.map(s=>s.join(' – ')).join(', ')}`));
-    const note=[...Object.values(sources),gaps && 'Dashed: intervening seasons not shown',values.length<points.length && '—: missing measurement'].filter(Boolean).join(' · ');
+    const note=[...Object.values(sources),points.some(p=>interval(p.v)) && spec.interval,gaps && 'Dashed: intervening seasons not shown',points.some(p=>p.v.value==null) && '—: missing measurement'].filter(Boolean).join(' · ');
     fig.append(el('div','attribution',note),details);return fig;
   }
   function axes(art,heat,personal){
@@ -471,7 +499,7 @@ globalThis.Scorebook=(()=>{
     const name={heat:'Zone grid',density:'Location density',scatter:'Binned scatter'}[display];
     const frame=zone==='fixed'?'Fixed reference · 1.5–3.5 ft high':'Personalized · each pitch’s recorded bottom to top';
     const page=spec.pages?` · ${spec.page}/${spec.pages}`:'';
-    fig.append(el('div','kicker',`${name}${page}  /  Measured centers · catcher’s view`),el('h3','',frame));
+    fig.append(el('div','kicker',`${name}${page}  /  ${spec.synthetic?'Synthetic counts':'Measured centers'} · catcher’s view`),el('h3','',frame));
     for(const d of data){
       const panel=el('section'), title=el('h4','',d.label);
       const spec={v:1,view:'zone',mode:'measured',title:d.label};
@@ -536,8 +564,7 @@ globalThis.Scorebook=(()=>{
     const p=venue(spec.venue),team=club(p.team);
     requireValue(team && spec.team===team.id && team.venue===p.id && (spec.season==null || spec.season===p.season));
     const box=el('section','park-profile'),panel=el('div','park-text');
-    const clubLine=el('div','team'),code=el('strong','monogram',team.code);
-    code.style.backgroundColor=color(team.color);code.style.borderBottomColor=color(team.accent);
+    const clubLine=el('div','team'),code=monogram(team);
     const bio=el('div');bio.append(el('div','kicker',p.period),el('h3','',team.name));clubLine.append(code,bio);
     panel.append(clubLine,el('h2','',p.name),el('div','city',p.city),el('p','',p.feature));
     const dims=el('dl','dimensions');
@@ -555,10 +582,7 @@ globalThis.Scorebook=(()=>{
     requireValue(t && d.teamId===t.id && short(d.name,90) && /^[A-Z]{2,3}$/.test(d.abbreviation) &&
       (d.year==null?t.name===d.name:positive(d.year)));
     const header=el('div',badge?'club-heading badge':'club-heading');
-    const mark=el('strong','monogram',d.abbreviation);
-    mark.style.backgroundColor=color(t.color);mark.style.borderBottomColor=color(t.accent);
-    mark.title='Editorial monogram · club ID '+d.teamId;
-    header.append(mark);
+    header.append(monogram(t,d.abbreviation));
     const who=el('div','bio');
     if(!badge)who.append(el('div','kicker',[d.year,'Club '+d.teamId].filter(Boolean).join(' · ')));
     who.append(el(badge?'strong':'h3','',[d.name,badge && d.year].filter(Boolean).join(' · ')));
@@ -680,6 +704,15 @@ globalThis.Scorebook=(()=>{
     for(const [id,photo] of photos)rememberPhoto(selectedPhotos,id,photo);
     return box;
   }
+  // Optional browser implementations. Only the gallery loads these modules.
+  // Server selectors, reviewed records and request-bound placement stay independent.
+  let extensions;
+  function library(){
+    const helpers={el,catalog,number,color,pitchNames,render,club,clubHeader,monogram,affiliation,
+      photoCredits,identityPhoto,resolvePortrait,measures,requireValue};
+    return extensions??=Object.assign(Object.create(null),...[globalThis.ScorecardViews,
+      globalThis.FieldViews,globalThis.PitchViews].filter(Boolean).map(create=>create(helpers)));
+  }
   function render(spec,artifacts={},selectedPhotos=new Map()){
     try{
       requireValue(spec?.v===1);
@@ -694,7 +727,11 @@ globalThis.Scorebook=(()=>{
       if(spec.kind==='chart')return statistical(data,spec);
       if(spec.kind==='mix')return mix(data[0]);
       if(spec.kind==='trend')return trend(data,spec.metric);
-      requireValue(spec.kind==='players');
+      if(spec.kind!=='players'){
+        const view=library()[spec.kind];
+        requireValue(typeof view==='function');
+        return view(spec,data);
+      }
       const group=el('div',spec.compact && !spec.profile?'lineup compact':'lineup');
       const credits=photoCredits(),photos=new Map();
       if(spec.profile){
@@ -778,7 +815,7 @@ globalThis.Scorebook=(()=>{
         const refs=['identity','players','locations'].includes(spec.kind)?spec.refs:null;
         const count=spec.kind==='chart'?spec.units??1:refs?.length??1;
         card.onVisual?.(kind,count,null,refs,index);
-        if(['identity','players','lineup'].includes(spec.kind))portraits(card,view);
+        if(['identity','players','lineup','profile','scoreboard','orders','changes'].includes(spec.kind))portraits(card,view);
       }catch{card.onVisual?.(kind,0,'invalid binding or placement');}
     }
   }

@@ -27,6 +27,8 @@
       subhead('Fastest four-seam averages'),el('p','caption','Top three · 2022 regular season · at least 1,000 measured four-seamers per pitcher.'),
       widgets('players',['rank0','rank1','rank2'],{compact:true,metrics:['pitch_speed']}));
     const search=el('input');search.type='search';search.placeholder='Name, MLBAM ID, club or photo date';search.setAttribute('aria-label','Find a portrait');
+    const count=el('div','scope');
+    count.setAttribute('role','status');
     const shelf=el('div','shelf'), photos=Object.entries(catalog.players.players||{}).flatMap(([id,who])=>
       who.assets.map(key=>[id,{...who,...catalog.players.assets[key]}]));
     const normalize=s=>s.normalize('NFKD').replace(/\p{Mark}/gu,'').toLowerCase();
@@ -41,9 +43,9 @@
         credits.appendTo(box);
         shelf.append(box);
       }
-      if(!shelf.children.length)shelf.append(el('p','','No matching local portraits.'));
+      count.textContent=shelf.children.length?shelf.children.length+' matching photos':'No matching local portraits.';
     }
-    exhibit.append(subhead('Portrait index'),el('p','caption',`${photos.length} photos · ${Object.keys(catalog.players.players || {}).length} players. Club and date describe the image, not a roster.`),search,shelf);find();search.oninput=find;
+    exhibit.append(subhead('Portrait index'),el('p','caption',`${photos.length} photos · ${Object.keys(catalog.players.players || {}).length} players. Club and date describe the image, not a roster.`),search,count,shelf);find();search.oninput=find;
   }
   function parks(){
     const {teams,parks,asOf}=catalog.parks;
@@ -100,7 +102,7 @@
     exhibit.append(row(defense,running),subhead('At the plate'),row(sequence,heat));
   }
   function answer(){
-    intro('Inside an answer','Written example · measured 2022 archive summaries. No live research or provider response.');
+    intro('Inside an answer','Authored examples · measured 2022 archive summaries and a 2025 game. No live research or provider response.');
     exhibit.append(report);report.className='sample-report';report.replaceChildren();
     entry('You','2022 赛季，弗里德和斯内尔是如何使用四缝线快速球的？');
     const card=entry('Baseball Agent','## One leaned on the fastball. The other mixed it in.\n**Blake Snell** threw a four-seamer on more than half his pitches. **Max Fried** used it less than a third of the time, but he also had a sinker. Counting only four-seamers misses part of Fried’s approach.\n\n## How much of the gap is the sinker?\nAdd Fried’s sinkers to his four-seamers and the pair accounts for **45.85%** of his pitches. That’s still below Snell’s four-seam share, but the contrast is much smaller.\n\n| Pitch | Fried | Snell |\n| --- | ---: | ---: |\n| Four-seam | 31.44% | 55.53% |\n| Slider | 18.42% | 24.31% |\n| Curveball | 21.50% | 15.12% |\n\n**解读**　弗里德更频繁地搭配使用伸卡球和曲球。球种占比反映的是投球选择，不能单凭这些数据判断哪位投手更强。\n\nEvidence:\nRegular season, 2022 · MLBAM 608331 and 605483. Usage divides pitch-type rows by all scoped rows. Speed and spin each use their own non-null count. Rounded to two decimals; archive counts are not official totals.');
@@ -109,6 +111,13 @@
     card.answerBody.children[4].after(widgets('mix',['friedMix']));
     sources(card,[{title:'Statcast CSV field definitions',url:'https://baseballsavant.mlb.com/csv-docs',local_record:true}]);
     showActivity(card,{completed_model_calls:{},observed_rows:2,acquired_passages:0,assessments:0});
+    if(examples.games && examples.events){
+      entry('You','Who won at Fenway on June 13, 2025? Show me a double play from that game.');
+      const recap=entry('Baseball Agent','Boston won 2–1 in ten innings. Carlos Narváez drove in the winning run.\n\nOn a ground ball by Jasson Domínguez, Boston turned a 4–6–3 double play. The scoring sequence identifies the fielders. Their routes are unknown.');
+      const request='gallery-game';
+      const items=[examples.games[1],examples.events[0]].map(({spec,records},i)=>({after:i+1,spec,records}));
+      Scorebook.place(recap,{request,presentation:{v:1,request,items}});
+    }
   }
   function states(){
     intro('While the desk works','Simulated stream and missing-data fixtures. No model calls, measurements or fees.');
@@ -128,13 +137,39 @@
     button.onclick=play;play();
   }
   const sections={players,parks,boards,report:answer,states};
+  const pages={
+    games:['Scoreboards','A game at Fenway Park, a compact result and a hypothetical matchup. No live score feed.'],
+    clubs:['Club directory','All 30 clubs · original editorial monograms. Colors are approximations. Historical labels follow the season shown.'],
+    profiles:['Player cards','Archive portraits carry their own credits. Club labels describe the stated season or scenario.'],
+    orders:['Batting orders','Compare recorded starters with proposals. A batting slot alone says nothing about defensive experience.'],
+    changes:['Selection changes','Synthetic examples · compare players, assignments and batting slots independently.'],
+    defense:['Defensive alignments','Position assignments on a schematic diamond. Workload measures exposure, not defensive quality.'],
+    events:['Plays at the park','Recorded participants, measured points and illustrative actions carry separate labels.'],
+    spray:['Batted-ball distributions','Read the coordinate frame and population on each panel. Chart coordinates do not establish landing distances.'],
+    pitch:['Pitch locations','Synthetic examples · individual plate crossings and categorical Gameday regions.'],
+    sequences:['Pitch sequences & movement','Synthetic examples · follow one plate appearance or compare movement in a common reference frame.'],
+    charts:['Statistical comparisons','Synthetic groups and samples · expand the tables for values, definitions and scope.']
+  };
+  const examples={...globalThis.scorecardExamples?.(catalog,results),...globalThis.fieldExamples?.(),...globalThis.pitchExamples?.()};
+  for(const [id,heading] of Object.entries(pages))sections[id]=()=>{
+    intro(...heading);
+    if(!examples[id])exhibit.append(el('p','caption','Examples unavailable. Check the local gallery files.'));
+    for(const {title,caption,spec,records} of examples[id] || []){
+      if(title)exhibit.append(subhead(title));
+      if(caption)exhibit.append(el('p','caption',caption));
+      const slot=el('div','native library-example');
+      slot.dataset.kind=spec.kind;
+      slot.append(render(spec,records));exhibit.append(slot);
+    }
+  };
   function select(){
     clearInterval(replay);exhibit.replaceChildren();
-    const id=location.hash.slice(1),current=Object.hasOwn(sections,id)?id:'players';
+    const id=location.hash.slice(1),current=Object.hasOwn(sections,id)?id:'games';
     for(const a of node('sections').children)a.setAttribute('aria-current',a.hash==='#'+current?'page':'false');
     node('atlas').setAttribute('aria-current',current==='parks'?'page':'false');
     node('library').setAttribute('aria-current',current==='parks'?'false':'page');
     sections[current]();window.scrollTo(0,0);
   }
+  node('to-sections').onclick=()=>node('sections').querySelector('[aria-current=page]').focus();
   window.addEventListener('hashchange',select);select();
 })().catch(()=>{node('exhibit').textContent='The example library could not be opened. Check the local asset files.';});

@@ -1,0 +1,290 @@
+{
+  "ARI": [
+    [
+      1998,
+      2026,
+      "ARI",
+      "Arizona Diamondbacks"
+    ]
+  ],
+  "ATL": [
+    [
+      1977,
+      2026,
+      "ATL",
+      "Atlanta Braves"
+    ]
+  ],
+  "BAL": [
+    [
+      1977,
+      2026,
+      "BAL",
+      "Baltimore Orioles"
+    ]
+  ],
+  "BOS": [
+    [
+      1977,
+      2026,
+      "BOS",
+      "Boston Red Sox"
+    ]
+  ],
+  "CHC": [
+    [
+      1977,
+      2026,
+      "CHC",
+      "Chicago Cubs"
+    ]
+  ],
+  "CWS": [
+    [
+      1977,
+      2026,
+      "CWS",
+      "Chicago White Sox"
+    ]
+  ],
+  "CIN": [
+    [
+      1977,
+      2026,
+      "CIN",
+      "Cincinnati Reds"
+    ]
+  ],
+  "CLE": [
+    [
+      1915,
+      2021,
+      "CLE",
+      "Cleveland Indians"
+    ],
+    [
+      2022,
+      2026,
+      "CLE",
+      "Cleveland Guardians"
+    ]
+  ],
+  "COL": [
+    [
+      1993,
+      2026,
+      "COL",
+      "Colorado Rockies"
+    ]
+  ],
+  "DET": [
+    [
+      1977,
+      2026,
+      "DET",
+      "Detroit Tigers"
+    ]
+  ],
+  "HOU": [
+    [
+      1977,
+      2026,
+      "HOU",
+      "Houston Astros"
+    ]
+  ],
+  "KC": [
+    [
+      1977,
+      2026,
+      "KC",
+      "Kansas City Royals"
+    ]
+  ],
+  "LAA": [
+    [
+      1977,
+      1996,
+      "CAL",
+      "California Angels"
+    ],
+    [
+      1997,
+      2004,
+      "ANA",
+      "Anaheim Angels"
+    ],
+    [
+      2005,
+      2015,
+      "LAA",
+      "Los Angeles Angels of Anaheim"
+    ],
+    [
+      2016,
+      2026,
+      "LAA",
+      "Los Angeles Angels"
+    ]
+  ],
+  "LAD": [
+    [
+      1977,
+      2026,
+      "LAD",
+      "Los Angeles Dodgers"
+    ]
+  ],
+  "MIA": [
+    [
+      1993,
+      2011,
+      "FLA",
+      "Florida Marlins"
+    ],
+    [
+      2012,
+      2026,
+      "MIA",
+      "Miami Marlins"
+    ]
+  ],
+  "MIL": [
+    [
+      1977,
+      2026,
+      "MIL",
+      "Milwaukee Brewers"
+    ]
+  ],
+  "MIN": [
+    [
+      1977,
+      2026,
+      "MIN",
+      "Minnesota Twins"
+    ]
+  ],
+  "NYM": [
+    [
+      1977,
+      2026,
+      "NYM",
+      "New York Mets"
+    ]
+  ],
+  "NYY": [
+    [
+      1977,
+      2026,
+      "NYY",
+      "New York Yankees"
+    ]
+  ],
+  "ATH": [
+    [
+      1968,
+      2024,
+      "OAK",
+      "Oakland Athletics"
+    ],
+    [
+      2025,
+      2026,
+      "ATH",
+      "Athletics"
+    ]
+  ],
+  "PHI": [
+    [
+      1977,
+      2026,
+      "PHI",
+      "Philadelphia Phillies"
+    ]
+  ],
+  "PIT": [
+    [
+      1977,
+      2026,
+      "PIT",
+      "Pittsburgh Pirates"
+    ]
+  ],
+  "SD": [
+    [
+      1977,
+      2026,
+      "SD",
+      "San Diego Padres"
+    ]
+  ],
+  "SF": [
+    [
+      1977,
+      2026,
+      "SF",
+      "San Francisco Giants"
+    ]
+  ],
+  "SEA": [
+    [
+      1977,
+      2026,
+      "SEA",
+      "Seattle Mariners"
+    ]
+  ],
+  "STL": [
+    [
+      1977,
+      2026,
+      "STL",
+      "St. Louis Cardinals"
+    ]
+  ],
+  "TB": [
+    [
+      1998,
+      2007,
+      "TB",
+      "Tampa Bay Devil Rays"
+    ],
+    [
+      2008,
+      2026,
+      "TB",
+      "Tampa Bay Rays"
+    ]
+  ],
+  "TEX": [
+    [
+      1977,
+      2026,
+      "TEX",
+      "Texas Rangers"
+    ]
+  ],
+  "TOR": [
+    [
+      1977,
+      2026,
+      "TOR",
+      "Toronto Blue Jays"
+    ]
+  ],
+  "WSH": [
+    [
+      1977,
+      2004,
+      "MON",
+      "Montreal Expos"
+    ],
+    [
+      2005,
+      2026,
+      "WSH",
+      "Washington Nationals"
+    ]
+  ]
+}

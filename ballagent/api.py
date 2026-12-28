@@ -354,9 +354,13 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
             '/examples':('examples.html','text/html'),'/style.css':('style.css','text/css'),
             '/assets/affiliations.json':('wiki_assets/affiliations.json','application/json'),
             '/assets/identities.json':('wiki_assets/players.json','application/json')}
-    for name in ('client','visuals','boards','gallery','desk'):
+    library = ('scorecards','field','pitch')
+    scripts = (*library, *(name+'-examples' for name in library), 'gallery')
+    for name in library:
+        assets['/'+name+'.css']=(name+'.css','text/css')
+    for name in ('client','visuals','boards','desk',*scripts):
         assets['/'+name+'.js']=(name+'.js','text/javascript')
-    for name in ('players.json','parks.json','season-clubs.json','fixtures.json','templates.json','park.svg','ball.svg'):
+    for name in ('players.json','parks.json','club-eras.json','season-clubs.json','fixtures.json','templates.json','park.svg','ball.svg'):
         assets['/assets/'+name]=('assets/'+name,'image/svg+xml' if name.endswith('.svg') else 'application/json')
     for name in ('newsreader-latin-standard-normal','newsreader-latin-standard-italic',
                  'source-sans-3-latin-wght-normal','barlow-condensed-latin-600-normal'):
@@ -397,7 +401,10 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         if name=='index.html':
             gallery=preview or req.url.path=='/gallery'
             content=content.replace(b'{{page}}',b'gallery' if gallery else b'desk').replace(b'{{home}}',b'/gallery' if preview else b'/')
-            if gallery:content=content.replace(b'<script defer src="/desk.js">',b'<script defer src="/gallery.js">')
+            if gallery:
+                styles = ''.join(f'<link rel="stylesheet" href="/{name}.css">' for name in library)
+                preview_scripts = ''.join(f'<script defer src="/{name}.js"></script>' for name in scripts)
+                content=content.replace(b'<script defer src="/desk.js"></script>',(styles+preview_scripts).encode())
             from .role_settings import catalog
             label = ' / '.join(sorted({{'deepseek':'DeepSeek','openai':'OpenAI'}[v['provider']]
                                     for v in catalog().values()})) if configured() else ''

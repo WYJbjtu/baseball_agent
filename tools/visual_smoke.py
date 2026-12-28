@@ -189,6 +189,98 @@ def credit_controls(browser):
     print('Shared source notices, copy, links, credited PNG, print and reset passed at 1280/390/320')
 
 
+def gallery_controls(page, capture, width):
+    """Exercise the shipped packets, controls and gallery-only registration."""
+    for key, count in [('games',3),('clubs',3),('profiles',4),('orders',5),('changes',4),
+                       ('defense',2),('events',3),('spray',2),('pitch',5),('sequences',5),('charts',4)]:
+        page.click(f'#sections a[href="#{key}"]')
+        page.wait_for_selector(f'#sections a[href="#{key}"][aria-current=page]')
+        assert page.locator('.library-example').count()==count,key
+        assert page.evaluate('''()=>[...document.querySelectorAll('.library-example svg')].every(
+            svg=>!/NaN|Infinity/.test(svg.outerHTML))'''),key
+        capture(f'{key}-{width}')
+        text=page.inner_text('#exhibit')
+        if key=='games':
+            assert page.locator('.game-runs').all_text_contents()==['1','2','1','2']
+            assert page.locator('.innings tr').count()==3 and page.locator('.order-row').count()==18
+            assert 'Hypothetical' in text and 'Montreal Expos' in text and 'Oakland Athletics' in text
+            assert not page.locator('.game-board').last.locator('.game-runs,.innings').count()
+        if key=='clubs':
+            assert page.locator('.club-grid .monogram').count()==30
+            assert page.evaluate(r'''()=>[...document.querySelectorAll('.club-grid .monogram')].every(m=>{
+              const rgb=getComputedStyle(m).backgroundColor.match(/\d+/g).map(v=>v/255)
+              const lum=rgb.reduce((s,c,i)=>s+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4),0);
+              return getComputedStyle(m).color==='rgb(255, 255, 255)' && 1.05/(lum+.05)>=4.5;
+            })''')
+        if key=='profiles':
+            mixed=page.locator('.player-files').nth(1)
+            assert mixed.locator('.monogram').all_text_contents()==['WSH','SD']
+            assert not mixed.locator('img').count() and 'n = 885' in text and 'n = 886' in text
+        if key=='orders':
+            assert page.locator('.order-row').count()==36
+            assert page.locator('.batting-order .batter').count()==9
+            assert 'Identity unresolved' in text and 'Proposed' in text
+        if key=='changes':
+            assert page.locator('.change-set').last.locator('.change-column').count()==0
+            assert page.locator('.order-diff tr.revised').count()==4
+            assert 'Unchanged' in text and 'No. 1 · CF → No. 2 · LF' in text
+            fallback=page.evaluate('''()=>{
+              const view=Scorebook.render({v:1,kind:'changes',refs:['x'],display:'order'},{x:{
+                mode:'proposed',before:[{key:'a',name:'A',position:'CF'},{key:'b',name:'B'}],
+                after:[{key:'a',name:'A'},{key:'b',name:'B'}]}});
+              return view.textContent;
+            }''')
+            assert 'Slot comparison unavailable' in fallback and 'Retained · A' in fallback
+            assert 'Unchanged · B' in fallback and '→' not in fallback
+        if key=='defense':
+            assert 'CONFLICT' in text.upper() and 'OPEN' in text.upper() and 'Generic field' in text
+        if key=='events':
+            assert 'Fenway Park' in text and not page.locator('.field-card').first.locator('.field-step').count()
+            assert page.locator('.field-step').count()==4
+            assert page.evaluate('''()=>{
+              const {spec,records}=fieldExamples().events[0], view=()=>Scorebook.render(spec,records);
+              const original=view().querySelector('.board').textContent;
+              records.play.steps=[{action:'throw',points:['SS','1B']}];
+              records.play.participants[0].at=[9,7];
+              if(view().querySelector('.field-step') || original!==view().querySelector('.board').textContent)return false;
+              records.play.mode='measured';records.play.frame='chart';records.play.points=[{x:5,y:5}];
+              return view().className==='unavailable';
+            }''')
+        if key=='spray':
+            assert '17 of 18' in text
+            page.select_option('.field-filter select','Ground ball')
+            assert '6 of 7' in page.inner_text('#exhibit')
+        if key=='pitch':
+            assert 'BINNED SCATTER' in text.upper() and '40 of 62 located' in text
+            first, sample=page.locator('.pv').nth(0),page.locator('.pv').nth(1)
+            first.get_by_text('Switch to pitcher view').click()
+            assert 'Pitcher view' in first.inner_text()
+            sample.locator('.pv-list button').nth(1).click()
+            assert 'Zone bounds unavailable' in sample.inner_text()
+            sample.locator('.pv-list button').nth(2).click()
+            assert 'Location unavailable' in sample.inner_text()
+            zones=page.locator('.pv').nth(2)
+            values=zones.locator('.pv-value')
+            assert values.count()==13 and values.nth(10).text_content()=='—'
+            for metric in ('count','share','swing','contact','change','whiff'):
+                zones.locator('select').select_option(metric)
+                assert values.count()==13
+                if metric=='count':assert values.nth(10).text_content()=='4'
+                if metric=='share':assert '4 / 163' in zones.inner_text()
+                if metric=='change':assert 'percentage points' in zones.inner_text()
+            assert page.locator('.pv-small .pv-value').nth(9).text_content()=='0'
+        if key=='sequences':
+            assert 'Missing #2' in text and 'Truncated sequence' in text and '3 of 4 plotted' in text
+        if key=='charts':
+            assert page.locator('.lines svg circle').count()==8 and 'Whiskers' in text
+            assert page.locator('.group-bar').count()==9 and page.locator('.scatter svg circle').count()==7
+            page.locator('.lines summary').click()
+            assert '91.2' in page.inner_text('.lines table')
+        assert page.evaluate('document.body.scrollWidth<=innerWidth'),key
+    page.click('#to-sections')
+    assert page.evaluate("document.activeElement.hash==='#charts'")
+
+
 def smoke(browser, out, cancelled, prior):
     preferences(browser)
     credit_controls(browser)
@@ -216,6 +308,7 @@ def smoke(browser, out, cancelled, prior):
 
     page.goto(URL+'/')
     capture('desk')
+    assert page.evaluate("typeof globalThis.ScorecardViews==='undefined' && typeof globalThis.PitchViews==='undefined' && typeof globalThis.FieldViews==='undefined'")
     page.click('#sources');page.click('#connect');page.keyboard.press('Escape')
     page.click('#ideas button:first-of-type')
     assert 'Fried' in page.input_value('#question')
@@ -262,6 +355,7 @@ def smoke(browser, out, cancelled, prior):
         assert page.locator('.player').count()==7 and page.locator('.trend svg').count()==1
         if width in [390,1400]:capture('players'+mobile,False)
         page.fill('.wrap input[type=search]','大谷翔平');assert page.locator('.shelf figure').count()>=2
+        gallery_controls(page,capture,width)
         page.click('#sections a[href="#parks"]')
         page.wait_for_selector('.park-profile .board')
         if width in [390,1400]:capture('parks'+mobile)
@@ -277,6 +371,8 @@ def smoke(browser, out, cancelled, prior):
         assert page.locator('.diagram:last-child').last.inner_text().count('598')==1
         if width==1400:capture('tactics')
         page.click('#sections a[href="#report"]');page.wait_for_selector('.analysis .player')
+        page.wait_for_selector('.analysis .game-board')
+        assert page.locator('.analysis .field-card').count()==1
         assert '四缝线' in page.inner_text('.question') and '解读' in page.inner_text('.analysis')
         wait('Array.from(document.querySelectorAll(".portrait img")).every(i=>i.naturalWidth>0)')
         if width in [390,1400]:capture('answer'+mobile)
@@ -399,6 +495,7 @@ def smoke(browser, out, cancelled, prior):
     }''',packet)
     assert not errors,errors
     photo_controls(browser)
+    print('Gallery packets, scoreboards, changes, field views, pitch controls, zone metrics and statistical charts passed')
     print('All 30 venues at 320/390/768/1400, gallery navigation, fallback, CJK, measured & schematic validation passed')
 
 

@@ -12,7 +12,7 @@
  <nav aria-label="Main">
   <a href="{{home}}" id="home">Research desk</a>
   <a href="/gallery#parks" id="atlas">Ballpark atlas</a>
-  <a href="/gallery#players" id="library">Visual library</a>
+  <a href="/gallery" id="library">Visual library</a>
  </nav>
  <button type="button" id="new" class="outline desk-only"><span aria-hidden="true">＋</span> New conversation</button>
  <span class="gallery-only kicker">Local preview</span>
@@ -81,9 +81,15 @@
 </main>
 <main class="wrap" id="gallery" hidden>
  <div class="section-head"><div class="kicker rule">Visual library &nbsp; / &nbsp; no model calls</div>
- <h1 id="section-title"></h1><p id="section-caption"></p></div>
- <nav id="sections" aria-label="Gallery sections"><a href="#players">Players</a><a href="#parks">Ballparks</a><a href="#boards">Tactics &amp; pitches</a><a href="#report">Research answer</a><a href="#states">Live states</a></nav>
- <div id="exhibit" aria-live="polite"></div>
+ <h1 id="section-title" aria-live="polite"></h1><p id="section-caption"></p></div>
+ <nav id="sections" aria-label="Gallery sections">
+  <a href="#games">Scoreboards</a><a href="#clubs">Clubs</a><a href="#profiles">Player cards</a><a href="#orders">Lineups</a><a href="#changes">Changes</a>
+  <a href="#defense">Defense</a><a href="#events">Plays</a><a href="#spray">Spray charts</a>
+  <a href="#pitch">Pitch locations</a><a href="#sequences">Sequences &amp; movement</a><a href="#charts">Comparisons</a>
+  <a href="#players">Portraits &amp; stats</a><a href="#parks">Ballparks</a><a href="#boards">Tactics</a><a href="#report">Research answer</a><a href="#states">Live states</a>
+ </nav>
+ <div id="exhibit"></div>
+ <button type="button" class="subtle" id="to-sections">↑ Back to sections</button>
 </main>
 <dialog id="inventory"><form method="dialog"><button class="close" aria-label="Close">×</button></form><div class="kicker">Research desk</div><h2>Sources &amp; usage</h2>
  <p id="connection">{{model_status}}</p><small id="resources"></small><p id="capabilities"></p>

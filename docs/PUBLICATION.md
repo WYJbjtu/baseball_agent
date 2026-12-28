@@ -70,6 +70,10 @@ The reviewed sync starts on public `84763dd5e80d0b3a83617f06d636d119efbe0e4a`. A
 
 Start from public `aadf0bb9a009c1404502202ea7dad4028754b053`. The reviewed additions are `ballagent/{assignments,foundation_fielding,savant_catalog,savant_defense}.py`, `ballagent/wiki_assets/baseball.json`, `tools/check_fielding.py`, synthetic `tests/test_{assignments,baseball_guidance,fielding,savant_defense}.py`, the [engineering report](engineering/DEFENSIVE_DATA_AND_BASEBALL_KNOWLEDGE.md) and the [authorized import guide](engineering/SAVANT_DEFENSE.md). Other changes update existing product code, reference assets, synthetic tests and documentation. Publish only reviewed source and aggregate checks. Keep archives, manifests, registers, verified data, indexes, private probes, serving selections, comparisons, permissions and account records local. Use the separate public parent with a single `Development-Revision:` trailer.
 
+## Offline component library
+
+Start from public `cdeb82dfa28304176e4d59a2ef5bf2f890817730`. Reviewed additions are the three browser modules `scorecards`, `field` and `pitch` in `ballagent/ui`, their matching CSS and `-examples.js` files, `ui/assets/club-eras.json` within the package, `tools/prepare_clubs.py` and the [component guide](visual/COMPONENT_LIBRARY.md). Other changes cover existing browser assets, the loopback asset allowlist, documentation and offline checks. Examples use selected public game facts, existing project assets and synthetic data. No new images, official marks, private records, individual tracking rows, screenshots or investigation material. Use the separate public parent and one exact development trailer.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
