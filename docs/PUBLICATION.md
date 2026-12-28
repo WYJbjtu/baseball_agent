@@ -62,6 +62,10 @@ This update starts on public `6fb1869d1545e2c39db7e1b5927f583f25bdab6d`. New sha
 
 Start from public `4e558d07f05d9382294b321bd7e4a4786a8b1ffd`. The reviewed additions are `ballagent/interactive.py`, `ballagent/continuity.py`, `tools/offline_tests.py`, synthetic tests in `tests/test_{accounting_isolation,bound_delivery,conversation_archive,independent_analysis,interactive,measurement_recovery,scheduler_isolation}.py` and the [integration report](engineering/INTERACTIVE_MODELS_AND_ARTIFACT_CONTINUITY.md). Other changes cover existing public code, client, smoke and study tools, README and this procedure. Include the operator configuration code only. Exclude private configuration, permissions, paths, accounting data, data editions, local checks, responses, screenshots, traces and private ancestry. Use the exact source trailer for each public commit.
 
+## Research efficiency and baseball decision quality
+
+The reviewed sync starts on public `84763dd5e80d0b3a83617f06d636d119efbe0e4a`. Add only `ballagent/{credits,decisions}.py`, synthetic `tests/test_{data_credits,decisions,offline_tests,research_efficiency}.py` and the [engineering report](engineering/RESEARCH_EFFICIENCY_AND_DECISION_QUALITY.md) alongside reviewed changes to existing product code, playbook, tests, tools and documentation. The comparison includes aggregate totals and synthetic measurements only. Exclude private revisions as parents, credentials, operator settings, usage files, prompts and responses from investigations, replay payloads, evaluation material, source archives, captures, local test environments and generated assets. Preserve the separate changes on the public parent with one exact `Development-Revision:` trailer per commit.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
