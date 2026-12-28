@@ -1,5 +1,5 @@
 {
-  "edition": "analytical-playbook-2",
+  "edition": "analytical-playbook-3",
   "methods": [
     {
       "id": "grain",
@@ -200,6 +200,26 @@
       "method": "Where supplied, delta_run_exp is a pitch change; delta_home_win_exp is the home-side change across a PA. Audit non-null rows and repeated or zero values within game_pk,at_bat_number before counting the PA change once. Never add expectancy levels across pitches. home_win_exp and bat_win_exp have different perspectives. Verify scale before expressing probability changes in percentage points and bind the batting side before reversing signs. Check delta_pitcher_run_exp independently; do not assume an exact negative. For rates specify pitches or trips and missing n. Without these fields a late-inning split alone is not a value model.",
       "check": "Check PA duplication, pitch vs trip grain, sign for home vs offense vs pitcher, measurement scale and missing coverage. A realized change is not pre-event leverage.",
       "meaning": "Label the team perspective and opportunity. Expectancy changes describe context-dependent results, not credited runs, individual causation or a leverage index."
+    },
+    {
+      "id": "selection",
+      "title": "Role fit and strategic alternatives",
+      "aliases": ["player selection", "replacement", "substitution", "role fit", "tradeoff", "roster construction", "playing time", "position eligibility", "positional experience", "替换", "选人", "选手选择", "位置适应性"],
+      "signals": [],
+      "direction": "Compare feasible alternatives for the same job. Identify the constraint or assumption most likely to reverse the choice.",
+      "method": "Compare usage distributions in relevant periods before inferring a regular role. Separate pitching starts from relief at the outing level and batting starts (logs.lineup_order=1) from defensive positions. Pre-pitch fielder IDs support distinct games and recorded decisions at a position. Contrast those with other positions for the same player. First observed defense is a proxy if earlier plays may be missing. Consider what a move costs elsewhere, such as losing cover at a scarce position. Check the runner-up under a plausible workload or matchup if the choice hinges on it. Small selected splits may overstate differences.",
+      "check": "Do comparable roles, samples and periods support the claimed advantage? Separate appearances, starts, workload, defensive performance and availability. Identify assumptions behind unconventional assignments.",
+      "meaning": "Explain the tradeoff against a plausible alternative and what might reverse it. State any projected assignment conditionally. Usage alone cannot establish defensive quality."
+    },
+    {
+      "id": "sequencing",
+      "title": "Batting order and lineup interactions",
+      "aliases": ["lineup", "batting order", "leadoff", "cleanup hitter", "order the hitters", "reorder", "打序", "棒次", "打线", "打線", "先发阵容"],
+      "signals": [],
+      "direction": "Distinguish personnel, defensive coverage and batting sequence. Identify what the requested change leaves fixed.",
+      "method": "Consider who reaches base ahead of damage, the extra trips earlier hitters may get, contact with runners aboard and relevant baserunning or platoon constraints. Compare alternate arrangements if a tradeoff matters. When replacing personnel, reconsider the order only within the requested scope. Measure the same opportunities for both options. An unweighted mean describes the typical hitter, pooling counts weights historical opportunities, and neither predicts the new lineup. If modeling runs, specify how runners advance, outs accumulate, the next hitter carries between innings and opposing pitchers and substitutions enter. Report model assumptions and uncertainty. Only claim an optimum within a search actually performed.",
+      "check": "Did the requested change preserve locked choices? Distinguish differences between hitters from descriptive lineup aggregates and modeled scoring. Matchups need comparable samples.",
+      "meaning": "Explain how hitters interact in this order. A higher individual rate need not produce an equivalent run or win gain. A proposal is a judgment unless a stated model actually evaluated it."
     },
     {
       "id": "defense",

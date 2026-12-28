@@ -163,6 +163,17 @@ class Prompts:
                 if labels:=badge_options(self.run.task.question):
                     data={**data,'dated_club_display_vocabulary_not_evidence':labels[:6]}
             return self.project(role,data,schema)
+        routine=bool(role=='analytics' and self.run.analytical_feedback and data.get('recent_tools')
+                     and not data.get('recovery') and not data.get('format_errors'))
+        selecting=role=='web_research' and schema.__name__ in ('SelectPassages','SelectOriginal')
+        if selecting:
+            # Closed selection has no search action. Retain current text,
+            # competing claims, identities and source constraints.
+            data={k:v for k,v in data.items() if k not in ('source_guide_not_evidence','recent_windows',
+                  'prior_navigation_not_evidence','last_acquisition','older_passages_for_compare','strategy_note')}
+            if schema.__name__=='SelectPassages':
+                data.update(index_metadata_not_evidence=[],searches=[],
+                            documents=[d for d in data.get('documents',()) if d['read']==data.get('document')])
         if self.run.product_meter:
             data={**data,**semantic.projection(self.run,role)}
             if role in ('planner','orchestrator','composer') and self.run.context.deliverable:
@@ -177,7 +188,7 @@ class Prompts:
                 data={**data,'built_in_team_display_labels':labels,
                       'label_scope':'A dated club badge or card using these exact names and years can go directly to explain. No research needed just for identity labels. Keep independent facts, verification, sources and statistics as research.'}
         orders={'batting_order','recorded_order'} & set(data.get('reading_not_evidence',{}).get('deliverables') or ())
-        if self.run.product_meter and (orders or any(v['kind']=='lineup' for v in (self.run.task.visuals or data.get('requested_graphics',())))) and role in (
+        if self.run.product_meter and not routine and not selecting and (orders or any(v['kind']=='lineup' for v in (self.run.task.visuals or data.get('requested_graphics',())))) and role in (
                 'planner','analytics','judge','orchestrator','web_research'):
             from .foundation_reader import logs_allowed
             from .lineups import BRIEF, LOGS
@@ -245,7 +256,8 @@ class Prompts:
             if role in ('planner','web_research') and self.run.entity_candidates:
                 data={**data,'player_candidates_not_membership':{k:v for k,v in list(self.run.entity_candidates.items())[-12:] if v}}
             if ctx.assistance:data={**data,'specialist_requests_not_evidence':ctx.assistance[-4:]}
-            if ctx.logical_fields and role!='analytics':data={**data,'observed_logical_fields':ctx.logical_fields}
+            if ctx.logical_fields and role!='analytics' and not selecting:
+                data={**data,'observed_logical_fields':{k:' '.join(v) for k,v in ctx.logical_fields.items()}}
             if ctx.analysis_feedback:data={**data,'recent_analytical_limitations':ctx.analysis_feedback[-4:]}
             if self.run.team_candidates:data={**data,'club_names_not_membership':self.run.team_candidates}
             if role=='analytics':
@@ -280,7 +292,7 @@ class Prompts:
                 q=' '.join([str(data.get('objective') or ''),q])
                 views=data.get('artifacts',[])[-3:]
             elif role=='composer':views=[*tables,*data.get('methods',[])]
-            guide=knowledge_runtime.analytical_hints(q,self.run,role,views=views)
+            guide=knowledge_runtime.analytical_hints(q,self.run,role,views=views,brief=routine)
             if guide:
                 recent={h['ref'] for step in data.get('recent_tools',[]) if step.get('tool')=='retrieve_context'
                         and isinstance(step.get('result'),list) for h in step['result'] if 'ref' in h}
@@ -295,7 +307,7 @@ class Prompts:
                     if isinstance(q,str):data['knowledge_guidance_not_evidence']=knowledge_runtime.hints(q,self.run,role,collection=self.run.context.required_collection)
             # Only methods, not new factual material, at assessment/composition. Never
             # reopen a rejected passage or use an unreviewed hit as a citation.
-            if (self.run.product_meter and role in ('analytics','judge','composer') and
+            if (self.run.product_meter and not routine and role in ('analytics','judge','composer') and
                     (role=='analytics' or data.get('analysis_tables') or self.run.explanation) and not self.run.context.required_collection):
                 q=data.get('objective')
                 if not q or q=='original question':q=self.run.task.question
@@ -308,9 +320,14 @@ class Prompts:
 
     def project(self,role,data,schema):
         config=settings(role) if self.run.product_meter else None
+        if config and role=='analytics' and data.get('recent_tools'):
+            latest=data['recent_tools'][-1]
+            if latest['tool']=='list_datasets' and 'possibilities_not_evidence' in latest.get('result',{}):
+                # The response contains that same catalog plus method affordances.
+                data={k:v for k,v in data.items() if k!='logical_schema'}
         if config and role in ('analytics','judge','composer'):
             data={**data,'image_slots':config.images}
-            if role=='analytics' or any('pitch_type' in self.run.tables.get(t.get('ref'),{}).get('version',{}).get('method_fields',())
+            if role=='analytics' and not self.run.analytical_feedback or any('pitch_type' in self.run.tables.get(t.get('ref'),{}).get('version',{}).get('method_fields',())
                                         for t in data.get('analysis_tables',())):
                 from .foundation_catalog import PITCH_LABELS
                 data['statcast_classification_not_coverage']=PITCH_LABELS

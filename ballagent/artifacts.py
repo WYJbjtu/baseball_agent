@@ -197,7 +197,8 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
     if where or columns != fields:
         select = [fields.index(k) for k in columns]
         filters = [(fields.index(k), v) for k,v in where.items()]
-        rows = [[r[i] for i in select] for r in rows if all(r[i] == v for i,v in filters)]
+        rows = [[r[i] for i in select] for r in rows
+                if all((r[i] in v if isinstance(v,list) else r[i]==v) for i,v in filters)]
     sample = []
     for row in rows[offset:offset+limit]:
         n=size(row)+1
@@ -238,6 +239,17 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
             out['runtime_filter']={name+('.season IN' if name in ('team_seasons','player_seasons') else '.game_date year IN'):tab['years']
                                    for name in relations}
     return out
+
+
+def inspect_page(ref,tab,**options):
+    """An exact method and page without local inventory tokens or duplicate lineage."""
+    view=preview(ref,tab,method=True,**options)
+    if 'version' in view:
+        meta=view['version']
+        view['version']={k:v for k,v in meta.items() if k not in
+                         ('partitions','inventory_ref','retained_from','years','population_checks',
+                          'method_inputs','spatial','processing')}
+    return view
 
 
 def quotient(a,b):

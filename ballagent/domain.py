@@ -251,6 +251,7 @@ class PlanningContext(Strict):
 
 class Assignment(Acquisitions):
     # Current assignment only; these are never user requirements or evidence.
+    use_history: list[Annotated[str,Field(pattern=r'^h[0-9]{1,3}$')]]=Field(default_factory=list,max_length=12)
     independent_outcome: Annotated[str,Field(pattern=r'^o[0-9]{1,2}$')] | None = None
     approach: str | None = Field(default=None,max_length=320)
     deliverable: str | None = Field(default=None,max_length=600)

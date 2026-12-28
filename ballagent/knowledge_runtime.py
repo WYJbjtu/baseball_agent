@@ -234,7 +234,7 @@ def method_allowed(run):
                 or ctx.verify_prior or run.required_publishers or os.getenv('BASEBALL_KNOWLEDGE_ENABLED')=='0'))
 
 
-def analytical_hints(q,run,caller,*,views=(),detail=False):
+def analytical_hints(q,run,caller,*,views=(),detail=False,brief=False):
     """No acquisition, evidence, transcript search or role-selected execution policy."""
     from .knowledge_query import methods
     projection={'planner':'direction','analytics':'method','judge':'check','composer':'meaning'}
@@ -248,7 +248,7 @@ def analytical_hints(q,run,caller,*,views=(),detail=False):
     start=monotonic()
     try:
         edition,rows=methods(q,field_sets=fields,limit=3 if detail else 2)
-        section='method' if detail else projection[caller]
+        section='method' if detail else 'direction' if brief else projection[caller]
         result=[{'ref':'playbook:'+r['id']+':'+edition.split(':')[-1],'title':r['title'],
                  'guidance':r[section]} for r in rows]
     except _UNAVAILABLE:return []  # optional context, never a prerequisite
@@ -335,13 +335,13 @@ def inspect_task(run,ref,caller,*,visual=False,offset=0):
         run.event('reference_inspect',caller=caller,purpose='visual',**meta)
         return meta,png
     if ref.startswith('t'):
-        from .artifacts import preview
+        from .artifacts import inspect_page
         if ref not in run.tables:return None
         run.event('reference_inspect',caller=caller,purpose='context',ref=ref,offset=offset)
         tab=run.tables[ref];budget=3200 if caller=='planner' else 16000
         if offset and not tab.get('local_only') and len(tab['rows'])==1 and any(isinstance(v,(list,dict)) for v in tab['rows'][0]):
-            return preview(ref,tab,nested_offset=offset,limit=1,method=True,budget=budget)
-        return preview(ref,tab,offset=offset,limit=12 if caller=='planner' else 64,method=True,budget=budget)
+            return inspect_page(ref,tab,nested_offset=offset,limit=1,budget=budget)
+        return inspect_page(ref,tab,offset=offset,limit=12 if caller=='planner' else 64,budget=budget)
     i=int(ref[1:]);store=run.passages if ref[0]=='p' else run.results
     if i>=len(store):return None
     row=store[i]
