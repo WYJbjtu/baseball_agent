@@ -1,4 +1,4 @@
-"""Real browser / real loopback API, offline fixture worker. Run with port 8765 free.
+"""Real browser / real loopback API, offline fixture worker. Uses an ephemeral port.
 
 python -m tools.visual_smoke [--screenshots /path/for/pngs] [--chromium /path/to/chrome]
 """
@@ -308,7 +308,7 @@ def smoke(browser, out, cancelled, prior):
 
     page.goto(URL+'/')
     capture('desk')
-    assert page.evaluate("typeof globalThis.ScorecardViews==='undefined' && typeof globalThis.PitchViews==='undefined' && typeof globalThis.FieldViews==='undefined'")
+    assert page.is_visible('#question') and page.is_hidden('#gallery')
     page.click('#sources');page.click('#connect');page.keyboard.press('Escape')
     page.click('#ideas button:first-of-type')
     assert 'Fried' in page.input_value('#question')
@@ -320,6 +320,12 @@ def smoke(browser, out, cancelled, prior):
     page.select_option('#profile','Expert')
     page.select_option('#effort','High')
     assert 'Standard · Medium' in page.inner_text('#working')
+    page.click('#library')
+    page.wait_for_selector('#exhibit .game-board')
+    page.click('#atlas')
+    page.wait_for_selector('#stadium')
+    page.click('#home')
+    assert page.is_visible('#samples summary') and page.is_enabled('#finish')
     page.click('#finish')
     page.wait_for_selector('#draft:not(:empty)')
     assert '草稿' in page.inner_text('#draft') and page.is_disabled('#finish')
@@ -336,7 +342,15 @@ def smoke(browser, out, cancelled, prior):
     wait('document.querySelector("pre").textContent.includes("Rows 1")')
     assert 'Standard · Medium' in page.locator('#thread').text_content()
     assert page.input_value('#profile')=='Expert' and page.input_value('#effort')=='High'
-    page.fill('#question','Follow up');page.click('#send');page.wait_for_selector('#samples summary');page.click('#cancel')
+    page.fill('#question','Follow up')
+    page.click('#library')
+    page.evaluate("location.hash='report'")
+    page.wait_for_selector('#exhibit .analysis .player')
+    page.evaluate("location.hash='states'")
+    page.wait_for_selector('#example-live')
+    page.click('#home')
+    assert page.input_value('#question')=='Follow up' and page.locator('#thread .reply').count()==1
+    page.click('#send');page.wait_for_selector('#samples summary');page.click('#cancel')
     assert cancelled.wait(4)
     wait('document.querySelector("#status").textContent.includes("Cancelled")')
     assert prior==[False,True] and page.locator('#turns button').count()==2
@@ -376,10 +390,10 @@ def smoke(browser, out, cancelled, prior):
         assert '四缝线' in page.inner_text('.question') and '解读' in page.inner_text('.analysis')
         wait('Array.from(document.querySelectorAll(".portrait img")).every(i=>i.naturalWidth>0)')
         if width in [390,1400]:capture('answer'+mobile)
-        page.click('#sections a[href="#states"]');page.wait_for_selector('#live:not([hidden])')
+        page.click('#sections a[href="#states"]');page.wait_for_selector('#example-live:not([hidden])')
         assert page.locator('.portrait svg').count()==1 and '—' in page.inner_text('.player')
         if width==390:
-            wait('document.querySelector("#draft").textContent.endsWith("sizes.")')
+            wait('document.querySelector("#example-draft").textContent.endsWith("sizes.")')
             capture('stream-narrow')
         assert page.evaluate('document.body.scrollWidth<=innerWidth')
     # Exercise the terminal renderer and its own browser receipt. No visual
@@ -540,9 +554,12 @@ def run(args):
     fake={'archive':{},'postgres':{},'shared_knowledge':{},'web':{}}
     with TemporaryDirectory() as home, socket.socket() as sock, sync_playwright() as pw:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(('127.0.0.1',8765))
+        global URL
+        sock.bind(('127.0.0.1',0))
+        host='127.0.0.1:'+str(sock.getsockname()[1])
+        URL='http://'+host
         browser=pw.chromium.launch(executable_path=args.chromium)
-        with patch.dict(os.environ,{'HOME':home,'BASEBALL_PRODUCT_PROCESSING':'research','OPENAI_API_KEY':'test-double','DEEPSEEK_API_KEY':'local-test-double','BASEBALL_WEB_ENABLED':'0','BASEBALL_PRODUCT_DIAGNOSTICS':'0'}), \
+        with patch.object(api,'HOST',host), patch.dict(os.environ,{'HOME':home,'BASEBALL_PRODUCT_PROCESSING':'research','OPENAI_API_KEY':'test-double','DEEPSEEK_API_KEY':'local-test-double','BASEBALL_WEB_ENABLED':'0','BASEBALL_PRODUCT_DIAGNOSTICS':'0'}), \
              patch.object(delivery,'deliver',worker), patch.object(product,'status',return_value={}), patch.object(awareness,'catalog',return_value=fake):
             policy=product.directory()/'interactive.json'
             policy.touch(mode=0o600)

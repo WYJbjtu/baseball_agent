@@ -2,17 +2,12 @@
 // This navigation is intentionally tab-local. Only the two preferences persist across sessions.
 (() => {
   const input=node('question'), turns=node('turns'), desk=node('desk');
-  node('home').setAttribute('aria-current','page');
-  for(const item of [node('home'),document.querySelector('.brand')])item.onclick=event=>{
-    event.preventDefault();window.scrollTo(0,0);
-  };
-  for(const link of [node('atlas'),node('library')]){
-    link.target='_blank';link.rel='noopener';link.title='Open in a new tab';
-  }
   const resize=()=>{
+    if(desk.hidden)return;
     input.style.height='auto';
     input.style.height=Math.min(180,input.scrollHeight)+'px';
   };
+  window.addEventListener('desk-open',resize);
   function show(element){element?.scrollIntoView({block:'start'});}
   function track(card,label,text){
     const lookup=label==='Archive measurement';

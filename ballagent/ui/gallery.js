@@ -1,12 +1,52 @@
 'use strict';
 // The gallery uses the desk's own answer, progress and illustration renderers.
 // Data never go to /api; changes here need no provider, key or local DB.
-(async()=>{
+(()=>{
+  const preview=node('home').getAttribute('href')==='/gallery';
+  node('home').hidden= preview;
+  document.querySelector('.gallery-only').hidden=!preview;
+  const previewStream=node('live').cloneNode(true);
+  let library, current, deskY=0;
+  function navigate(){
+    const gallery=preview || location.pathname==='/gallery';
+    const next=gallery ? location.hash || '#games' : '/';
+    if(next===current)return;
+    if(current==='/')deskY=scrollY;
+    current=next;
+    document.body.dataset.page=gallery?'gallery':'desk';
+    node('gallery').hidden=!gallery;
+    node('desk').hidden=gallery;
+    const active=!gallery?'home':next==='#parks'?'atlas':'library';
+    for(const id of ['home','atlas','library'])node(id).setAttribute('aria-current',active===id?'page':'false');
+    document.title=gallery?node(active).textContent+' · Baseball Agent':'Baseball Agent · Research desk';
+    if(gallery){
+      (library??=openLibrary()).then(view=>{if(current===next)view.select();})
+        .catch(()=>{library=null;node('exhibit').textContent='Check the local library files.';});
+    }else if(library){
+      library.then(view=>view.stop(),()=>{});
+      window.dispatchEvent(new Event('desk-open'));
+      window.scrollTo(0,deskY);
+    }
+  }
+  for(const link of document.querySelectorAll('.mast a'))link.onclick=event=>{
+    if(event.button || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey)return;
+    event.preventDefault();
+    if(link.href===location.href)return window.scrollTo(0,0);
+    history.pushState(null,'',link.href);navigate();
+  };
+  window.addEventListener('popstate',navigate);
+  window.addEventListener('hashchange',navigate);
+  navigate();
+
+  async function openLibrary(){
   const {read,el,render,load}=Scorebook, exhibit=node('exhibit');
-  const report=node('thread'), live=node('live');
-  node('gallery').hidden=false;node('desk').hidden=true;
-  if(node('home').getAttribute('href')==='/gallery')node('home').hidden=true;
-  document.title='Visual library · Baseball Agent';
+  // Fixtures must never reparent or mutate the active thread and stream.
+  const report=el('section'),live=previewStream;
+  live.id='example-live';
+  live.querySelector('details').open=false;
+  for(const part of live.querySelectorAll('[id]'))part.id='example-'+part.id;
+  const sampleNode=id=>live.id==='example-'+id?live:live.querySelector('#example-'+id);
+  const sampleEntry=(label,text)=>entry(label,text,null,report);
   const catalog=await load(), results=await read('fixtures');
   const widgets=(kind,refs,extra={})=>render({v:1,kind,refs,...extra},results);
   const intro=(title,caption)=>{node('section-title').textContent=title;node('section-caption').textContent=caption;};
@@ -104,16 +144,16 @@
   function answer(){
     intro('Inside an answer','Authored examples · measured 2022 archive summaries and a 2025 game. No live research or provider response.');
     exhibit.append(report);report.className='sample-report';report.replaceChildren();
-    entry('You','2022 赛季，弗里德和斯内尔是如何使用四缝线快速球的？');
-    const card=entry('Baseball Agent','## One leaned on the fastball. The other mixed it in.\n**Blake Snell** threw a four-seamer on more than half his pitches. **Max Fried** used it less than a third of the time, but he also had a sinker. Counting only four-seamers misses part of Fried’s approach.\n\n## How much of the gap is the sinker?\nAdd Fried’s sinkers to his four-seamers and the pair accounts for **45.85%** of his pitches. That’s still below Snell’s four-seam share, but the contrast is much smaller.\n\n| Pitch | Fried | Snell |\n| --- | ---: | ---: |\n| Four-seam | 31.44% | 55.53% |\n| Slider | 18.42% | 24.31% |\n| Curveball | 21.50% | 15.12% |\n\n**解读**　弗里德更频繁地搭配使用伸卡球和曲球。球种占比反映的是投球选择，不能单凭这些数据判断哪位投手更强。\n\nEvidence:\nRegular season, 2022 · MLBAM 608331 and 605483. Usage divides pitch-type rows by all scoped rows. Speed and spin each use their own non-null count. Rounded to two decimals; archive counts are not official totals.');
+    sampleEntry('You','2022 赛季，弗里德和斯内尔是如何使用四缝线快速球的？');
+    const card=sampleEntry('Baseball Agent','## One leaned on the fastball. The other mixed it in.\n**Blake Snell** threw a four-seamer on more than half his pitches. **Max Fried** used it less than a third of the time, but he also had a sinker. Counting only four-seamers misses part of Fried’s approach.\n\n## How much of the gap is the sinker?\nAdd Fried’s sinkers to his four-seamers and the pair accounts for **45.85%** of his pitches. That’s still below Snell’s four-seam share, but the contrast is much smaller.\n\n| Pitch | Fried | Snell |\n| --- | ---: | ---: |\n| Four-seam | 31.44% | 55.53% |\n| Slider | 18.42% | 24.31% |\n| Curveball | 21.50% | 15.12% |\n\n**解读**　弗里德更频繁地搭配使用伸卡球和曲球。球种占比反映的是投球选择，不能单凭这些数据判断哪位投手更强。\n\nEvidence:\nRegular season, 2022 · MLBAM 608331 and 605483. Usage divides pitch-type rows by all scoped rows. Speed and spin each use their own non-null count. Rounded to two decimals; archive counts are not official totals.');
     const clean={...results};for(const key of pair)clean[key]={...results[key],note:null};
     card.answerBody.children[1].after(render({v:1,kind:'players',refs:pair,metrics:['pitch_speed','usage_pct']},clean));
     card.answerBody.children[4].after(widgets('mix',['friedMix']));
     sources(card,[{title:'Statcast CSV field definitions',url:'https://baseballsavant.mlb.com/csv-docs',local_record:true}]);
     showActivity(card,{completed_model_calls:{},observed_rows:2,acquired_passages:0,assessments:0});
     if(examples.games && examples.events){
-      entry('You','Who won at Fenway on June 13, 2025? Show me a double play from that game.');
-      const recap=entry('Baseball Agent','Boston won 2–1 in ten innings. Carlos Narváez drove in the winning run.\n\nOn a ground ball by Jasson Domínguez, Boston turned a 4–6–3 double play. The scoring sequence identifies the fielders. Their routes are unknown.');
+      sampleEntry('You','Who won at Fenway on June 13, 2025? Show me a double play from that game.');
+      const recap=sampleEntry('Baseball Agent','Boston won 2–1 in ten innings. Carlos Narváez drove in the winning run.\n\nOn a ground ball by Jasson Domínguez, Boston turned a 4–6–3 double play. The scoring sequence identifies the fielders. Their routes are unknown.');
       const request='gallery-game';
       const items=[examples.games[1],examples.events[0]].map(({spec,records},i)=>({after:i+1,spec,records}));
       Scorebook.place(recap,{request,presentation:{v:1,request,items}});
@@ -126,13 +166,13 @@
     exhibit.append(button,live,subhead('Without a portrait or a value'),render({v:1,kind:'players',refs:['missing']},{missing}));
     function play(){
       clearInterval(replay);live.hidden=false;
-      for(const k of ['stage','draft','samples','trail'])node(k).replaceChildren();
+      for(const k of ['stage','draft','samples','trail'])sampleNode(k).replaceChildren();
       const frames=[{type:'progress',message:'Checking the season archive…'},
         {type:'progress',message:'Comparing pitch types…'},
         {type:'sample',source:'Synthetic example',years:[2022],total:2,rows:[{n:12},{n:26}]}];
       const text='Here is the first read. 在这个示例中，两位投手选择快速球的频率并不相同。 The final answer will include the source and sample sizes.';
       for(let i=0;i<text.length+6;i+=6)frames.push({type:'draft',text:text.slice(0,i)});
-      progress(frames.shift());replay=setInterval(()=>{progress(frames.shift());if(!frames.length)clearInterval(replay);},240);
+      progress(frames.shift(),sampleNode);replay=setInterval(()=>{progress(frames.shift(),sampleNode);if(!frames.length)clearInterval(replay);},240);
     }
     button.onclick=play;play();
   }
@@ -171,5 +211,6 @@
     sections[current]();window.scrollTo(0,0);
   }
   node('to-sections').onclick=()=>node('sections').querySelector('[aria-current=page]').focus();
-  window.addEventListener('hashchange',select);select();
-})().catch(()=>{node('exhibit').textContent='The example library could not be opened. Check the local asset files.';});
+  return {select,stop(){clearInterval(replay);exhibit.replaceChildren();}};
+  }
+})();

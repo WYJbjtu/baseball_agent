@@ -20,6 +20,10 @@ The [local photo library](docs/visual/PORTRAITS.md) contains **892 credited phot
 
 See the [comprehensive product audit](docs/engineering/V2_COMPREHENSIVE_AUDIT.md) for delivered-answer findings, verification and unresolved limits.
 
+## Start the research desk
+
+On a configured installation run `./start-local` and open [Research](http://127.0.0.1:8765/). Ballpark Atlas and Visual Library share this listener and keep the active desk in the tab. A reload starts a fresh browser conversation. Use the gallery-only option below for isolated preview development.
+
 ## Start with the offline gallery
 
 Use Python 3.11+ on Linux or WSL2. From the project root:

@@ -122,8 +122,8 @@ article{scroll-margin:1.5rem;overflow-wrap:anywhere}
 .reply{margin-bottom:2.4rem}
 .reply>h2{margin-bottom:.75rem;display:flex;gap:9px;align-items:center}
 .reply>h2:before{content:'';width:8px;height:8px;background:currentColor;transform:rotate(45deg)}
-article p,#draft{white-space:pre-wrap}
-.reply>p,.analysis,#draft{font-size:1.11rem;line-height:1.73}
+article p,:is(#draft,#example-draft){white-space:pre-wrap}
+.reply>p,.analysis,:is(#draft,#example-draft){font-size:1.11rem;line-height:1.73}
 .analysis p,.analysis ul,.analysis ol,.reply>p,.comparison,.analysis img,.native,.sources{margin-bottom:1.1rem}
 .analysis h3{margin:1.45rem 0 .48rem;line-height:1.2}
 .analysis h3:first-child{margin-top:0}
@@ -143,7 +143,7 @@ th{background:var(--faint);color:var(--ink);font-weight:650;border-top:1px solid
 #data-credits{margin:1rem 0;padding:.95rem 1.1rem;border-top:2px solid var(--ink);background:var(--white);font-size:.96rem;overflow-wrap:anywhere;break-inside:avoid}
 #data-credits p{margin-top:.4rem}
 .credit-link{display:inline-block;margin:0 0 .75rem;font-size:.9rem;font-weight:550}
-article details,#live details,.lookup{font-size:.91rem;border-top:1px solid var(--line)}
+article details,:is(#live,#example-live) details,.lookup{font-size:.91rem;border-top:1px solid var(--line)}
 summary{color:var(--ink);padding:.48rem 0;font-weight:570}
 article details p,.lookup p{margin:.5rem 0 .8rem}
 .research details p{border-left:2px solid var(--line);padding:.35rem .75rem;background:var(--white)}
@@ -152,17 +152,17 @@ article details p,.lookup p{margin:.5rem 0 .8rem}
 .reading #status{font-size:.8rem}
 .reading #question{min-height:2rem;height:2rem;margin-bottom:.5rem;font-size:1.02rem}
 .reading footer{margin-top:.5rem}
-#live{border-top:2px solid var(--ink);padding:1rem 0;margin:1.3rem 0}
+:is(#live,#example-live){border-top:2px solid var(--ink);padding:1rem 0;margin:1.3rem 0}
 .running{display:flex;align-items:center;gap:.6rem}
 .running img{background:var(--ink);border:1px solid var(--ink);border-radius:50%;animation:roll 2s linear infinite}
 @keyframes roll{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.running img{animation:none}}
-#stage{font:600 1.12rem/1.36 var(--sans);margin:.55rem 0;letter-spacing:0}
-#steps:not(:has(li)){display:none}
-#trail{color:var(--muted)}
-#samples{overflow-wrap:anywhere}
-#draft{max-height:40vh;overflow:auto;overflow-wrap:anywhere;margin-top:1rem}
-#draft:not(:empty):after{content:'▍';color:var(--brick)}
+:is(#stage,#example-stage){font:600 1.12rem/1.36 var(--sans);margin:.55rem 0;letter-spacing:0}
+:is(#steps,#example-steps):not(:has(li)){display:none}
+:is(#trail,#example-trail){color:var(--muted)}
+:is(#samples,#example-samples){overflow-wrap:anywhere}
+:is(#draft,#example-draft){max-height:40vh;overflow:auto;overflow-wrap:anywhere;margin-top:1rem}
+:is(#draft,#example-draft):not(:empty):after{content:'▍';color:var(--brick)}
 /* Dialogs */
 dialog{border:1px solid var(--rule);border-top:4px solid var(--ink);border-radius:4px;background:var(--white);color:var(--body);width:min(92%,34rem);padding:1.7rem}
 dialog::backdrop{background:rgba(8,25,44,.42)}
@@ -227,7 +227,7 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
 .identities .photo-credit{margin-top:-.45rem}
 @media print{
  #desk.reading{display:block}
- #desk #notebook,#dock,#live,.reply>details:not(.evidence),.mast nav,.mast button,footer{display:none!important}
+ #desk #notebook,#dock,:is(#live,#example-live),.reply>details:not(.evidence),.mast nav,.mast button,footer{display:none!important}
  .evidence::details-content{content-visibility:visible;display:block}
  #credit-register a::after,.sources a::after{content:" " attr(href)}
  .photo-credit::details-content{content-visibility:visible;display:block}
@@ -374,7 +374,7 @@ dt{font:600 .84rem/1.25 var(--cond);letter-spacing:.08em;text-transform:uppercas
  #ideas{margin-top:1.65rem}#ideas button{grid-template-columns:1fr 20px;gap:.38rem .6rem;padding:.8rem 0}
  #ideas button span{grid-column:1}#ideas button strong{grid-column:1;font-size:1.17rem}
  footer{display:block}footer a{display:block;margin-top:1rem}
- .question p{font-size:1.43rem}.reply>p,.analysis,#draft{font-size:1.06rem}
+ .question p{font-size:1.43rem}.reply>p,.analysis,:is(#draft,#example-draft){font-size:1.06rem}
  #gallery{margin-top:1.65rem}#sections{gap:.2rem 1rem;flex-wrap:wrap;margin:1rem 0}
  #sections a{font-size:.91rem;padding:.45rem 0 .2rem}
  .pair,.park-profile,.compact .player{grid-template-columns:1fr;gap:.9rem}

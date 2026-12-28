@@ -401,10 +401,10 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         if name=='index.html':
             gallery=preview or req.url.path=='/gallery'
             content=content.replace(b'{{page}}',b'gallery' if gallery else b'desk').replace(b'{{home}}',b'/gallery' if preview else b'/')
-            if gallery:
-                styles = ''.join(f'<link rel="stylesheet" href="/{name}.css">' for name in library)
-                preview_scripts = ''.join(f'<script defer src="/{name}.js"></script>' for name in scripts)
-                content=content.replace(b'<script defer src="/desk.js"></script>',(styles+preview_scripts).encode())
+            modules = scripts if preview else (*scripts, 'desk')
+            styles = ''.join(f'<link rel="stylesheet" href="/{name}.css">' for name in library)
+            tags = ''.join(f'<script defer src="/{name}.js"></script>' for name in modules)
+            content=content.replace(b'<script defer src="/desk.js"></script>',(styles+tags).encode())
             from .role_settings import catalog
             label = ' / '.join(sorted({{'deepseek':'DeepSeek','openai':'OpenAI'}[v['provider']]
                                     for v in catalog().values()})) if configured() else ''
@@ -415,7 +415,7 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
                     with suppress(Stop):
                         if product.openai_key():processors.append('OpenAI')
                 label=' / '.join(processors)
-            content=content.replace(b'{{selectors}}', b'' if selectable() and not gallery else b'hidden')
+            content=content.replace(b'{{selectors}}', b'' if selectable() and not preview else b'hidden')
             content=content.replace(b'{{processor}}',label.encode())
             content=content.replace(b'{{ask_state}}', b'' if configured() else b'disabled').replace(b'{{model_status}}',
                 b'Live model configured ('+label.encode()+b'). Ready for your question.' if configured() else

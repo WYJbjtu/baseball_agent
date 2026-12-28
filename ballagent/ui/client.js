@@ -89,7 +89,7 @@ document.addEventListener?.('copy',event=>{
   event.clipboardData.setData('text/plain',[selected,...notices].join('\n\n'));
   event.preventDefault();
 });
-function entry(label, text, credits) {
+function entry(label, text, credits, target=null) {
   const card = document.createElement('article');
   const heading = document.createElement('h2'); heading.textContent = label;
   card.className=label==='You'?'question':'reply';
@@ -104,8 +104,8 @@ function entry(label, text, credits) {
   if(split>=0){const appendix=document.createElement('details'), title=document.createElement('summary'), facts=document.createElement('p');
     appendix.className='evidence';
     title.textContent='Evidence and citations'; facts.textContent=text.slice(split+12); appendix.append(title,facts); card.append(appendix);}
-  node('thread').append(card);
-  globalThis.deskUI?.track(card,label,text);
+  (target || node('thread')).append(card);
+  if(!target)globalThis.deskUI?.track(card,label,text);
   return card;
 }
 function evidence(card, rows) {
@@ -436,6 +436,7 @@ async function checkStatus() {
 }
 node('connect').addEventListener('click',checkStatus);
 if(document.body?.dataset.page!=='gallery')checkStatus();
+else window.addEventListener('desk-open',checkStatus,{once:true});
 node('cancel').addEventListener('click',()=>controller?.abort());
 let active=null;
 node('finish').addEventListener('click', async()=>{
@@ -449,22 +450,22 @@ node('finish').addEventListener('click', async()=>{
     if(active===turn){node('finish').disabled=false;node('status').textContent='Could not request an early finish: '+error.message;}
   }
 });
-function progress(update) {
-  const stage=node('stage'), live=node('live');
+function progress(update, find=node) {
+  const stage=find('stage'), live=find('live');
   if(update.type==='start') {
-    active={thread:update.thread,request:update.request};node('finish').disabled=false;
-    node('status').textContent='Finish now uses completed work. Cancel stops without an answer.';
+    active={thread:update.thread,request:update.request};find('finish').disabled=false;
+    find('status').textContent='Finish now uses completed work. Cancel stops without an answer.';
     live.hidden=false;
   } else if(update.type==='progress') {
-    if(update.finalizing)node('finish').disabled=true;
+    if(update.finalizing && find===node)node('finish').disabled=true;
     if(stage.textContent===update.message)return;
     if(stage.textContent){
-      const trail=node('trail'),step=document.createElement('li');step.textContent=stage.textContent;trail.append(step);
+      const trail=find('trail'),step=document.createElement('li');step.textContent=stage.textContent;trail.append(step);
       if(trail.children.length>3)trail.firstChild.remove();
     }
     stage.textContent=update.message;live.hidden=false;
   } else if(update.type==='sample') {
-    const samples=node('samples'),sample=document.createElement('details'),label=document.createElement('summary');
+    const samples=find('samples'),sample=document.createElement('details'),label=document.createElement('summary');
     const count=update.rows.length && update.rows.length<update.total?`first ${update.rows.length} of ${update.total}`:update.total;
     label.textContent=`Provisional · ${update.source} ${update.years.join(', ')} · ${count} ${update.total===1?'row':'rows'}${update.figure?' · figure generated':''} · not a conclusion`;
     for(const other of samples.children)other.open=false;
@@ -475,10 +476,10 @@ function progress(update) {
     samples.append(sample);if(samples.children.length>3)samples.firstChild.remove();
     live.hidden=false;
   } else if(update.type==='draft') {
-    const draft=node('draft'), following=draft.scrollHeight-draft.scrollTop<=draft.clientHeight+24;
+    const draft=find('draft'), following=draft.scrollHeight-draft.scrollTop<=draft.clientHeight+24;
     stage.textContent='Writing the answer · draft';draft.textContent=update.text;live.hidden=false;
     if(following)draft.scrollTop=draft.scrollHeight;
-    node('finish').disabled=true;
+    if(find===node)node('finish').disabled=true;
   }
 }
 async function readTurn(body) {
