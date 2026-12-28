@@ -74,6 +74,10 @@ Start from public `aadf0bb9a009c1404502202ea7dad4028754b053`. The reviewed addit
 
 Start from public `cdeb82dfa28304176e4d59a2ef5bf2f890817730`. Reviewed additions are the three browser modules `scorecards`, `field` and `pitch` in `ballagent/ui`, their matching CSS and `-examples.js` files, `ui/assets/club-eras.json` within the package, `tools/prepare_clubs.py` and the [component guide](visual/COMPONENT_LIBRARY.md). Other changes cover existing browser assets, the loopback asset allowlist, documentation and offline checks. Examples use selected public game facts, existing project assets and synthetic data. No new images, official marks, private records, individual tracking rows, screenshots or investigation material. Use the separate public parent and one exact development trailer.
 
+## Read-only artifact lifecycle audit
+
+Follow public `cc05fe134d72df2607d7f5038eef90a19244ac8e` with the [audit](engineering/ARTIFACT_LIFECYCLE_AND_CONTRACT_AUDIT.md), `tests/test_artifact_lifecycle_audit.py`, README link and this note. Preserve the separate development trailer. The tests create synthetic records in the existing offline harness. Exclude actual traces, operator investigations, model transcripts, local data, account material and private ancestry. No change to research contracts or runtime behavior.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
