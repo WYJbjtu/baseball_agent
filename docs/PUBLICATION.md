@@ -82,6 +82,10 @@ Follow public `cc05fe134d72df2607d7f5038eef90a19244ac8e` with the [audit](engine
 
 Start from public `9a077dccc8f424f9827d8786922eaf84e3fff18a`. Preserve the three stages and a separate exact development trailer on each public commit. The reviewed additions are `ballagent/{marks,contributions,enrichment,observed_keys,position_lookup,recovery}.py`, `tests/test_{library_adapters,marks,bounded_views,contributions,position_lookup,research_recovery}.py` and the [architecture report](engineering/ARTIFACT_ARCHITECTURE_IMPROVEMENTS.md). Other changes cover existing runtime, presentation, browser modules, offline tests and documentation. Exclude private artwork and rights registers, operator configuration, records, ledgers, review scripts, trace files, data editions, browser captures and local development parents. Synthetic swatches are generated inside tests.
 
+## Persistent data mart and database dictionary
+
+Start from public `f2a5d1c6a724a9b9c3b82aa22de73c7135e2ee02`. Preserve four stages on that separate history with one exact `Development-Revision:` trailer per commit. The reviewed additions are `ballagent/{data_dictionary,mart,mart_build,mart_catalog,mart_check,mart_identity,mart_release,mart_schema,mart_sql}.py`, synthetic `tests/test_mart_{dictionary,serving,sql}.py`, the [operating guide](engineering/PERSISTENT_DATA_MART.md) and the [generated schema reference](engineering/DATA_DICTIONARY.md). Other changes cover existing runtime, tests and documentation. The documents include statistical definitions, aggregate verification findings and edition fingerprints. Keep private source archives, mappings, partitions, manifests, SQLite files, operational settings, receipts, temporary probes, ledgers, model requests and private ancestry out of the export.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

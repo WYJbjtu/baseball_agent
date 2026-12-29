@@ -14,6 +14,19 @@ Start with `python -m ballagent knowledge status`. This is a persistent **local 
 
 `Knowledge.inspect('metric:obp')` returns the active record; `inspect('metric:obp@<sha256>')` returns the immutable revision, including if superseded. The checksum names the **local representation**, not a hash of a live publisher page. `url` can be a publisher URL or `dataset:` locator. The latter is a citation into a local dataset, not a URL for a network tool to open. Source version, years, participant IDs, method, and structured attributes travel with the record. Git holds the authored sections and build code, not the archive, daily cache, active index, or evaluation keys.
 
+## Analytical database dictionary
+
+The [mart workflow](../engineering/PERSISTENT_DATA_MART.md) indexes the [reviewed dictionary](../engineering/DATA_DICTIONARY.md) in the existing `schema` collection. M1 has 16 table records and 465 column records under `dictionary-1`. Table records give grain, source, joins and coverage. Qualified field records give the observed type, meaning, units, derivation, aggregation and null behavior. Annual physical schemas and the active record revisions must agree before activation. Rebuild into a fresh index when definitions change.
+
+With `K` set to the absolute path of the selected private index, inspect a whole relation or a single field.
+
+```bash
+python3 -m ballagent knowledge --db "$K" inspect schema:player_fielding_seasons
+python3 -m ballagent knowledge --db "$K" inspect schema:player_pitching_seasons:era
+```
+
+Planner and Analytics receive compact descriptions for the active scope. They can inspect a field such as `player_pitching_seasons.era` on demand. The same scoped definitions can reach other roles through bounded knowledge guidance. The dictionary contains no private register and grants no additional source permissions.
+
 ## Analytical playbook
 
 [Profile of the inspected pitch and game-log editions](PITCH_DATA.md) · [Matched research checks](../engineering/ANALYTICAL_PLAYBOOK.md) · [Authored methods](../../ballagent/knowledge_assets/playbook.json)
@@ -26,7 +39,7 @@ python -m ballagent knowledge methods 'pfx_x and spin axis'
 python -m ballagent knowledge methods 'bat speed'
 ```
 
-As with the research source guide, this part of Shared Knowledge ships with the code. It is **method context**, never a Wiki evidence pack. It works without building a SQLite edition and cannot be acquired as a `pN` or used to satisfy a finding. No migration of an installed edition is needed. Index builds still use `fields.json` for private archive field definitions; old revisions are not rewritten. `calculable` on a Wiki definition describes the closed lookup interface only.
+As with the research source guide, this part of Shared Knowledge ships with the code. It is **method context**, never a Wiki evidence pack. It works without building a SQLite edition and cannot be acquired as a `pN` or used to satisfy a finding. No migration of an installed edition is needed. The logical dictionary complements the earlier archive definitions in `fields.json`. Old revisions remain intact. `calculable` on a Wiki definition describes the closed lookup interface only.
 
 Each entry has discovery terms, optional combinations of logical fields, a short research direction, a method, a review question and a reading of the metric. English and Chinese terms share the existing query normalization. `knowledge_query.methods` ranks the matched concepts and field combinations in individual visible methods; it does not search private cell values, match whole test questions, combine unrelated tables into one schema or select SQL. Vocabulary misses are possible. To add a method, edit the JSON with generalizable terms and relationships and test both an applicable and an inapplicable context. No role or tool registration is required. A method need not be listed to be valid.
 
@@ -50,7 +63,7 @@ python -m ballagent knowledge inspect 'method:fielding'
 python -m ballagent knowledge methods 'position eligibility'
 ```
 
-When a reviewed index is enabled, `knowledge_runtime.baseball_hints` searches its structured aliases using the task, relevant interpretation and, for Analytics, the objective. It considers only the `baseball-1` editorial reference sections. Semantic Interpreter, Planner, Analytics, Judge and Composer can receive up to two additional applicable notes within 1,200 UTF-8 bytes. Existing definition and method guidance can also be present. Routine analytical follow-ups, graphic repair and proofreading skip this automatic addition. Knowledge controls and context capacity override guidance. A local index miss cannot establish that a rule, observation or source is absent. The projection neither invokes another model nor chooses a research route.
+When a reviewed index is enabled, `knowledge_runtime.baseball_hints` searches its structured aliases using the task, relevant interpretation and, for Analytics, the objective. It considers the `baseball-1` editorial reference sections and scoped dictionary entries matching explicit logical identifiers. Semantic Interpreter, Planner, Analytics, Judge and Composer can receive up to two additional applicable notes within 1,200 UTF-8 bytes. Existing definition and method guidance can also be present. Routine analytical follow-ups, graphic repair and proofreading skip this automatic addition. Knowledge controls and context capacity override guidance. A local index miss cannot establish that a rule, observation or source is absent. The projection neither invokes another model nor chooses a research route.
 
 `baseball_guidance` records candidate refs and `prompt_context` identifies what fit. [Offline tests](../../tests/test_baseball_guidance.py) also inspect the serialized user message under a mock transport. They establish delivery to role requests. An answer still depends on the model's reading and evidence. Metric definitions confer no right to obtain or process tracking data. Check the permitted local catalog, actual coverage and workload before claiming any published value.
 

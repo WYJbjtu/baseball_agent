@@ -77,7 +77,9 @@ For subsequent starts run **`./start-local`**. The launcher preserves the privat
 
 ## Build a private baseball data edition
 
-The [data foundation guide](docs/engineering/DATA_FOUNDATION_UPGRADE.md) covers offline recovery, full daily corrections, multi-season verification, source permissions, measured research checks and operator-controlled rollback. The [defensive extension](docs/engineering/DEFENSIVE_DATA_AND_BASEBALL_KNOWLEDGE.md) selects `edition-20261228-d2` and `knowledge-20261228-d2.sqlite3` on the reference installation, with PostgreSQL disabled. It preserves all seven existing relations and 117 logical pitch fields. An eighth relation, `fielding`, supplies team-listed starting positions, defensive outs and fielding credits. No advanced Savant leaderboards are installed. **Neither the data nor an operator selection ships with the repository.** Statcast covers 2015 through **September 14, 2026**, not the whole season. Daily Logs through October 28 cannot supply missing pitches. The earlier 26-field sources remain a separate rollback option.
+The [persistent data mart guide](docs/engineering/PERSISTENT_DATA_MART.md) covers local builds, corrections, verification, activation and rollback. The reference installation pairs `edition-20261229-m1` with `knowledge-20261229-m1.sqlite3`. Eight materialized relations add identities, player and club seasons, game summaries and recorded starters to the eight [D2 relations](docs/engineering/DEFENSIVE_DATA_AND_BASEBALL_KNOWLEDGE.md). The [data dictionary](docs/engineering/DATA_DICTIONARY.md) describes all 465 fields, including 117 pitch fields.
+
+**Data and operator settings stay outside the repository.** Statcast covers 2015 through **September 14, 2026**. Retrosheet records extend through October 28 without supplying missing pitches. PostgreSQL is disabled and no advanced Savant leaderboards are installed. See the [data foundation guide](docs/engineering/DATA_FOUNDATION_UPGRADE.md) for source permissions, recovery and earlier editions.
 
 ## Build the Wiki without a model
 
