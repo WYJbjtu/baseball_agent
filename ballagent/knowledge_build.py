@@ -116,7 +116,16 @@ def _base(root,legacy,daily):
         seen[key]=r
     binding={}
     if root and (root/'catalog.json').exists() and (root/'READY').exists():
-        if 'defense' in json.loads((root/'catalog.json').read_bytes()):
+        catalog = json.loads((root/'catalog.json').read_bytes())
+        if 'mart' in catalog:
+            from . import data_dictionary
+            rows,binding['dictionary'] = data_dictionary.records(root)
+            if rows.keys() & seen.keys():
+                raise ValueError('duplicate schema record')
+            for record in rows.values():
+                validate(record)
+            seen.update(rows)
+        if 'defense' in catalog or 'mart' in catalog:
             binding['edition_seal']=(root/'READY').read_text()
     return seen, dict(**binding, partitions=files, daily_samples=extra, assets={p.name:sha(p) for p in DATA.glob('*.json')},
                       legacy_migration=migration, sources=sources, rejections=dict(counts))
@@ -143,6 +152,7 @@ def _wiki(select, with_logs):
 
 def fingerprint(m, refs):
     inputs = {k:m[k] for k in ('partitions','daily_samples','assets','legacy_migration')}
+    if 'dictionary' in m:inputs['dictionary']=m['dictionary']
     if 'edition_seal' in m:inputs['edition_seal']=m['edition_seal']
     if m['format']==FORMAT: inputs.update(wiki=m['wiki'], model_sha256=m['model_sha256'])
     elif m['format']!='baseball-kb-2': raise ValueError('unknown knowledge format')
@@ -173,11 +183,21 @@ def index(c, r, ref, idx, basis):
 
 
 @contextmanager
-def writer(path):
+def index_lock(path):
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     if path.is_symlink(): raise ValueError('invalid corpus location')
     with os.fdopen(os.open(str(path)+'.lock',os.O_CREAT|os.O_NOFOLLOW|os.O_RDWR,0o600),'a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+
+
+@contextmanager
+def writer(path):
+    with index_lock(path):
+        # Verified release paths are process-stable. Refresh a mart by
+        # selecting a fresh index path, including for restore and season edits.
+        if path.with_suffix('.verified.json').exists():
+            raise ValueError('verified serving index is immutable; choose a new index path')
         # A killed writer can leave a private, unpublished stage. Never resume its journal.
         prefix = '.'+path.name+'.stage-'
         pattern = re.compile(re.escape(prefix)+r'[a-z0-9_]{8}(?:-journal)?')

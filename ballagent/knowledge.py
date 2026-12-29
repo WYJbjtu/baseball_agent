@@ -406,7 +406,7 @@ class Knowledge:
             for r in rows:unique.setdefault(tuple(sorted({pid for pid,_ in r['people']})),r)
             return list(unique.values())[:10]
 
-    def search(self,q,k=5,*,collection=None,entity=None,club=None,year=None,as_of=None,source=None,metric=None,mode='hybrid',diagnostics=None,allow_sources=None,prefer_collection=None):
+    def search(self,q,k=5,*,collection=None,entity=None,club=None,year=None,as_of=None,source=None,metric=None,mode='hybrid',diagnostics=None,allow_sources=None,prefer_collection=None,allow_schema=None):
         if not isinstance(q,str) or not 1<=len(q.encode())<=2400 or not 1<=k<=10 or mode not in ('hybrid','lexical','dense','structured'):raise ValueError('invalid search')
         diag=diagnostics if diagnostics is not None else {};diag.update(mode=mode,support='candidate only; assessment required', leads=[], decision='no_match',status='no_match')
         if blocked(q):diag.update(status='source_limited',reason='requested original source required');return []
@@ -430,6 +430,15 @@ class Knowledge:
         where=[];args=[]
         if allow_sources is not None:
             where.append('a.source in ('+','.join('?' for _ in allow_sources)+')');args.extend(allow_sources)
+        if allow_schema is not None and collection in (None,'schema'):
+            # Apply the current workbench scope before ranking, including to
+            # related leads. Match the exact logical name, never an SQL LIKE.
+            clauses = ["a.id < 'schema:'", "a.id >= 'schema;'"]
+            if allow_schema:
+                marks = ','.join('?' for _ in allow_schema)
+                clauses.append(f"substr(a.id,8,instr(substr(a.id,8)||':',':')-1) in ({marks})")
+                args.extend(allow_schema)
+            where.append('('+' or '.join(clauses)+')')
         for col,val in [('a.collection',collection),('a.source',source),('a.id','metric:'+metric if metric else None)]:
             if val is not None:where.append(col+'=?');args.append(val)
         if entity is not None:where.append('exists(select 1 from person p where p.id=a.id and p.pid=?)');args.append(int(entity))
@@ -527,6 +536,10 @@ class Knowledge:
                 for i,key in enumerate(ids):fusion[key]+=weight[name]/(3+i+1)
             exact=c.execute('select a.id'+base+'join alias t on t.id=a.id where t.key=?'+cond+' order by a.id limit 11',[qnorm,*args]).fetchall() if mode in ('hybrid','structured') else []
             if len(exact)==1:fusion[exact[0][0]]+=2.
+            elif collection=='schema' and any(row[0]=='schema:'+qnorm for row in exact):
+                # A relation name can also be a column alias (e.g. games).
+                # Prefer the table to an arbitrary unqualified column.
+                fusion['schema:'+qnorm]+=2.
             if mode in ('structured','hybrid'):
                 # Distinctive multiword or non-Latin keys within this scope.
                 # For example a series name and a numbered game have different
@@ -570,6 +583,7 @@ class Knowledge:
                     (as_of and ys and body['attributes'].get('date')!=as_of) or (entity is not None and int(entity) not in people) or
                     (pid and int(pid[1]) not in people) or (inferred and not people.intersection(inferred) and not (body['source']=='retrosheet' and set(names).intersection(map(normal,body['aliases'])))) or (game and body['attributes'].get('game_pk')!=int(game[1])) or
                     (club is not None and club not in club_codes(body)) or
+                    (key.startswith('schema:') and allow_schema is not None and body['attributes']['table'] not in allow_schema) or
                     (source and body['source']!=source) or (allow_sources is not None and body['source'] not in allow_sources)):
                     raise ValueError('secondary index does not match source record')
                 gap='matched identifiers only; requested property not matched' if anchor_only(q,body,game=game,pid=pid,tokens=tokens) else None

@@ -40,12 +40,13 @@ def constrain_request(run,question):
     deny=r"(?:\b(?:do not|don't|don’t|not|never|no|without|avoid|skip|exclude|excluding|instead of|except|rather than)\s+(?:(?:use|using|consult|from|cite|read|access|the|any|your|our|local|on)\s+)*|(?:不要|不用|不能|不可|不许|禁止|排除|不含|别|別|勿)(?:用|使用|引用|查|访问|本地)*\s*)"
     if re.search(deny+r'(?:Retrosheet|daily logs?|本地|local\b|offline\b|packaged\b)',question,re.I):
         run.context.exclude_logs=True
+    from .mart_schema import FIELDS
     local=kb.local_limit(question)
     targets=list(kb._source_targets(question))
     mentions_logs=any(kb.local_target(label)=='logs' for label,_ in targets)
     other_source=kb.blocked(re.sub(r'\bRetrosheet\b','',question,flags=re.I))
     named=bool(not run.context.exclude_logs and (
-               local in ('logs','fielding') or (mentions_logs or re.search(r'\bRetrosheet\b',question,re.I))
+               local in ('logs','fielding',*FIELDS) or (mentions_logs or re.search(r'\bRetrosheet\b',question,re.I))
                and not other_source
                and not re.search(r'\b(?:website|online|exclusively|solely|only source|original (?:web|site|report|article|document|source))\b|网站|網頁|原文',question,re.I)))
     run.context.publisher_only |= kb.exclusive_publisher(question)
@@ -91,6 +92,26 @@ def source_contract(run):
             'access':'Local observations. Wiki exclusion does not exclude authorized SQL. No independent publisher read.'}
 
 
+def _dictionary_tables(run):
+    """Definitions cannot expand a processor's access to analytical metadata."""
+    from .foundation_reader import analytical_sources
+    from .providers import common
+    if run.knowledge_local:
+        return None
+    if (not run.product_meter or run.strict_campaign or run.rag_campaign or common()
+            or run.context.local_material_excluded or run.context.publisher_scope is not None
+            or run.required_publishers or run.context.verify_prior):
+        return ()
+    return tuple(sorted(analytical_sources(run)))
+
+
+def _permitted_definition(run,ref):
+    if not ref.startswith('schema:'):
+        return True
+    tables = _dictionary_tables(run)
+    return tables is None or ref.partition('@')[0].split(':')[1] in tables
+
+
 def source_allowed(run,passage):
     from .providers import common
     if common():
@@ -98,7 +119,8 @@ def source_allowed(run,passage):
         if run.knowledge_local or not run.product_meter:return False
         if not passage.knowledge and passage.fetched_from!=retrosheet.SOURCE:return False
     if passage.knowledge:
-        return ((run.knowledge_local or passage.knowledge['source'] in sources(run)) and
+        return (_permitted_definition(run,passage.knowledge.get('ref','')) and
+                (run.knowledge_local or passage.knowledge['source'] in sources(run)) and
                 not run.required_publishers and not run.context.local_material_excluded and
                 run.context.required_collection in (None,passage.knowledge['collection']))
     if run.context.required_collection:return False
@@ -194,7 +216,8 @@ _UNAVAILABLE=(OSError,ValueError,sqlite3.Error,ImportError,TypeError,KeyError,In
 
 def _search(store,run,q,k,**kw):
     run.remaining()
-    diag={};rows=store.search(q,k=k,diagnostics=diag,allow_sources=sources(run),**kw)
+    diag={};rows=store.search(q,k=k,diagnostics=diag,allow_sources=sources(run),
+                              allow_schema=_dictionary_tables(run),**kw)
     return rows,diag
 
 
@@ -246,7 +269,7 @@ def _concepts(run):
 def baseball_hints(run, caller, *, objective='', visible=()):
     """Two short instructional sections via the edition's existing alias index.
 
-    Only project-authored reference notes are eligible. No game, player or
+    Only project-authored notes and schema definitions are eligible. No game, player or
     historical observation can become evidence through this path.
     """
     from .knowledge_wiki import BASEBALL_VERSION
@@ -260,7 +283,7 @@ def baseball_hints(run, caller, *, objective='', visible=()):
     try:
         store=kb.Knowledge()
         st=store.path.stat()
-        key=(baseball_hints,terms,sources(run),st.st_dev,st.st_ino,st.st_mtime_ns)
+        key=(baseball_hints,terms,sources(run),_dictionary_tables(run),st.st_dev,st.st_ino,st.st_mtime_ns)
         cache=run.context.guidance_refs
         cached=key in cache
         if cached:
@@ -276,6 +299,12 @@ def baseball_hints(run, caller, *, objective='', visible=()):
                     group.sort(key=lambda r:-max(r['years'],default=9999))
                 groups.append(group)
             rows=[r for pair in zip_longest(*groups) for r in pair if r]
+            # Bounded lookup of explicit logical identifiers. This supplements
+            # the playbook without interpreting the task or choosing a method.
+            identifiers = set(re.findall(r'(?<![a-z0-9_])[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)?',terms))
+            if any('.' in i or '_' in i for i in identifiers):
+                definitions,_ = _search(store,run,terms,6,source='contract',collection='schema',mode='structured')
+                rows[:0] = [r for r in definitions if r['id'].startswith('schema:') and r['title'] in identifiers]
             # Share only the latest query across roles. An automatic lookup
             # must not consume the request's remaining explicit read capacity.
             for other in list(cache):
@@ -284,10 +313,14 @@ def baseball_hints(run, caller, *, objective='', visible=()):
         else:return []
         result=[]
         for r in rows:
-            if (not r or r['source']!='editorial' or r.get('pack')!='reference'
-                    or r['version']!=BASEBALL_VERSION or r['ref'] in visible):continue
+            if not r or r['ref'] in visible:continue
+            if r['source']=='contract' and r['collection']=='schema' and r['id'].startswith('schema:'):
+                kind='schema'
+            elif r['source']=='editorial' and r.get('pack')=='reference' and r['version']==BASEBALL_VERSION:
+                kind=r['attributes']['kind']
+            else:continue
             a=r['attributes']
-            note=dict(ref=r['ref'],kind=a['kind'],guidance=r['text'])
+            note=dict(ref=r['ref'],kind=kind,guidance=r['text'])
             if 'effective' in a:note['effective']=a['effective']
             if len(kb.canon([*result,note]).encode())<=1200:result.append(note)
             if len(result)==2:break
@@ -334,7 +367,7 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
     start=monotonic();result=[];cached=False;reads=0;status='no_match';diag={}
     try:
         store=kb.Knowledge();st=store.path.stat();run.remaining()
-        key=(q,caller,collection,tuple(sorted((filters or {}).items())),sources(run),st.st_dev,st.st_ino,st.st_mtime_ns)
+        key=(q,caller,collection,tuple(sorted((filters or {}).items())),sources(run),_dictionary_tables(run),st.st_dev,st.st_ino,st.st_mtime_ns)
         cache=run.context.guidance_refs
         if key not in cache and len(cache)>=16:
             for other in list(cache):
@@ -358,7 +391,7 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
                 found,diag=_search(store,run,terms,1 if len(groups)>1 else 2,collection=group,mode=mode,**(filters or {}));reads+=1
                 if method_only:found=[r for r in found if r['source'] in ('editorial','contract') and
                                       (group!='domain' or r['id'].startswith(('strategy:','term:'))) and
-                                      (not r['years'] or group=='schema' and kb.season_literals(q,None).intersection(r['years']))]
+                                      (not r['years'] or group=='schema' and (r['id'].startswith('schema:') or kb.season_literals(q,None).intersection(r['years'])))]
                 rows.extend(found);status=diag.get('status','no_match')
             cache[key]=tuple(r['ref'] for r in rows)
         for r in rows:
@@ -417,7 +450,7 @@ def inspect_task(run,ref,caller,*,visual=False,offset=0):
     row=store[i]
     if ref[0]=='p':
         from .source_http import PROVIDERS
-        if row.knowledge and (not ready(run) or sources(run) is not None and row.knowledge['source'] not in sources(run)):return None
+        if row.knowledge and (not ready(run) or not _permitted_definition(run,row.knowledge.get('ref','')) or sources(run) is not None and row.knowledge['source'] not in sources(run)):return None
         if (caller=='planner' or row.fetched_from in PROVIDERS) and not source_allowed(run,row):return None
     run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
     return row.native()
@@ -461,7 +494,9 @@ def planner_context(request, work, initial):
             except sql_tools.ToolError as exc:reply['dataset']=str(exc)
             except _UNAVAILABLE:reply['dataset']='unable to read selected logical metadata'
     if request.fields:
-        reply['definitions_not_availability']={k:sql_tools.DEFINITIONS.get(k,'no project definition') for k in request.fields}
+        reply['definitions_not_availability']={
+            k:lab.tool(lab.Action(tool='describe_field',query=k,years=request.years),work,{})
+            if '.' in k else sql_tools.DEFINITIONS.get(k,'no project definition') for k in request.fields}
     if request.artifacts:
         reply['artifacts_untrusted']={ref:inspect_task(run,ref,'planner',offset=offset) or 'unknown or unavailable'
                                       for ref,offset in request.artifacts.items()}

@@ -244,7 +244,7 @@ class PlanningContext(Strict):
     method: str | None = Field(default=None,min_length=1,max_length=320)
     dataset: Literal['parquet','postgres'] | None = None
     years: list[Annotated[int,Field(ge=1876,le=2100)]] = Field(default_factory=list,max_length=12)
-    fields: list[Annotated[str,Field(pattern=r'^[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)
+    fields: list[Annotated[str,Field(pattern=r'^(?:[a-z][a-z0-9_]{0,62}\.)?[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)
     artifacts: dict[Annotated[str,Field(pattern=r'^[hptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
     assessments: list[Annotated[str,Field(pattern=r'^[aoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
     conversation: bool = False

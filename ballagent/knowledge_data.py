@@ -92,6 +92,10 @@ def archive_records(root,manifest,counts):
             # Distinct source spellings with the same native ID are aliases, never merge two IDs by name.
             name=max(sorted(names),key=lambda n:max(names[n]));ys=sorted(set.union(*names.values()))
             yield rec(f'player:mlbam:{pid}','player',name,f'{name} is recorded as pitcher ID {pid} (MLBAM) in local archive seasons {", ".join(map(str,ys))}. Observed role only; no current-team or continuous career claim.',[*sorted(names),str(pid),f'MLBAM {pid}'],'archive',f'dataset:statcast-archive#pitcher={pid}',version,ys,[(pid,n) for n in sorted(names)],id_namespace='MLBAM',role='observed pitcher',name_seasons={k:sorted(v) for k,v in names.items()})
+        # The mart supplies a single richer contract per qualified logical
+        # field. Keep this legacy archive-only projection on older editions.
+        if (root/'catalog.json').is_file() and 'mart' in json.loads((root/'catalog.json').read_bytes()):
+            return
         for (name,typ),ys in sorted(fields.items()):
             label,aliases=semantics.get(name,('Observed field; additional semantics not verified.',[]))
             yield rec(f'field:parquet:{name}:{typ}','schema',f'Parquet {name}',label+f' Archive field type: {typ}. Column availability is not measurement completeness.',[name,*aliases],'archive',SAVANT+'#'+name,version,ys,field=name,type=typ,table='season Parquet')
