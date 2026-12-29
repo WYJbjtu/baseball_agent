@@ -348,6 +348,19 @@ function visualInspector(card,receipt,disposition){
     if(placed)card.checkVisuals();
   };
 }
+function modelFailure(step) {
+  const provider={deepseek:'DeepSeek',openai:'OpenAI'}[step.provider];
+  const reason={provider:'Provider error',connection:'Connection failure',timeout:'Timeout',transport:'Transport failure'}[step.kind];
+  const parts=['Model request failed',provider,step.role,step.model,reason];
+  if(Number.isInteger(step.http_status))parts.push('HTTP '+step.http_status);
+  else if(step.kind==='http')parts.push('HTTP error');
+  if(step.kind==='http' || step.kind==='provider'){
+    parts.push('provider code '+(step.provider_code || 'unavailable'));
+    if(step.provider_type)parts.push('provider type '+step.provider_type);
+  }
+  parts.push(`at ${step.ms} ms`);
+  return parts.filter(Boolean).join(' · ');
+}
 function showActivity(card, activity) {
   if (!activity) return;
   const line=document.createElement('small');
@@ -367,6 +380,12 @@ function showActivity(card, activity) {
   }
   const box=document.createElement('details'),label=document.createElement('summary');
   label.textContent='Execution and resources';box.append(label,line);
+  const trace=[];
+  for(const step of activity.trace || []){
+    if(step.event!=='model_failure'){trace.push(step);continue;}
+    // Keep errors out of the generic key/value dump. Only display the safe fields above.
+    const failure=document.createElement('small');failure.textContent=modelFailure(step);box.append(failure);
+  }
   if(m?.artifacts){
     const refs=document.createElement('details'), head=document.createElement('summary'), log=document.createElement('pre');
     head.textContent='Evidence references';log.textContent=JSON.stringify(m.artifacts,null,2);
@@ -377,8 +396,8 @@ function showActivity(card, activity) {
   for(const item of activity.source_http || []){
     const http=document.createElement('small');http.textContent=`${item.host} · ${item.stage} · HTTP ${item.status}`;box.append(http);
   }
-  if(activity.trace?.length){const log=document.createElement('pre');
-    log.textContent=activity.trace.map(step=>`${step.ms} ms · ${step.event} · `+Object.entries(step).filter(([k])=>k!=='ms' && k!=='event').map(([k,v])=>`${k}: ${v}`).join(' · ')).join('\n');box.append(log);}
+  if(trace.length){const log=document.createElement('pre');
+    log.textContent=trace.map(step=>`${step.ms} ms · ${step.event} · `+Object.entries(step).filter(([k])=>k!=='ms' && k!=='event').map(([k,v])=>`${k}: ${v}`).join(' · ')).join('\n');box.append(log);}
   card.append(box);return box;
 }
 function roleSummary(roles){

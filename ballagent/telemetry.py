@@ -3,7 +3,7 @@ from collections import Counter
 from hashlib import sha256
 import json
 import re
-from . import providers
+from . import model_errors, providers
 from datetime import timedelta
 
 
@@ -126,6 +126,7 @@ def artifact_usage(events):
     """Turn-local identifiers only. Projection, serialization and reference are separate observations."""
     by_role={}; retrievals=[]; unavailable=Counter(); operations={}; available=[]; answer={}
     inspection_counts=Counter()
+    local_only={}
     identity_refs=[]
     def refs(values):
         return [v for v in values if isinstance(v,str) and re.fullmatch(r'[thpr]\d{1,3}',v)][:32]
@@ -146,8 +147,10 @@ def artifact_usage(events):
             identity_refs.extend(refs([e['ref']]))
         elif kind=='decision_retained':
             answer['decision']={k:e[k] for k in ('decision_kind','slots','revision')}
-        elif kind=='analysis_result' and e.get('inputs'):
-            operations[e['ref']]=refs(e['inputs'])
+        elif kind=='analysis_result':
+            if e.get('inputs'):operations[e['ref']]=refs(e['inputs'])
+            if e.get('local_only') and refs([e['ref']]):
+                local_only[e['ref']]=e.get('local_reason','reason unavailable')
         elif kind=='article_references':
             answer.update(citations=refs(e['cited']),components=refs(e['component_tables']))
         elif kind in ('artifact_projection','verified_wire','assessment'):
@@ -167,7 +170,7 @@ def artifact_usage(events):
             if e.get('choices'):
                 groups['prior_entries']=sorted(set(groups.get('prior_entries',[])+e['choices']))[:12]
     result=dict(available=available,unavailable=dict(unavailable),retrieved=retrievals[:32],
-                inputs=operations,identity_operands=list(dict.fromkeys(identity_refs)),
+                inputs=operations,local_only=local_only,identity_operands=list(dict.fromkeys(identity_refs)),
                 roles={r:v for r,v in by_role.items() if v},**inspection_counts,**answer)
     return {k:v for k,v in result.items() if v}
 
@@ -199,8 +202,12 @@ def summary(run):
             for k in ('input_tokens','ordinary_input_tokens','output_tokens','reasoning_tokens','cache_hit_tokens','latency_ms',
                       'response_model','cache_write_tokens','finish_reason','final_characters','reasoning_only'):
                 if k in e:sends[-1][k]=e[k]
-        elif sends and kind in ('transport_error','http_status','model_refusal','model_interrupted','phase_deadline'):
-            sends[-1]['failure']=e.get('code',e.get('reason',kind))
+        elif sends and (failure:=model_errors.diagnostic(e)):
+            category=failure.pop('kind')
+            sends[-1].update(failure=category if kind=='transport_error' else e.get('code',kind),
+                             failure_kind=category, **failure)
+        elif sends and kind in ('model_refusal','model_interrupted','phase_deadline'):
+            sends[-1]['failure']=kind
         elif kind=='objective_terminal':
             from .visual_delivery import terminal
             result=terminal(run)

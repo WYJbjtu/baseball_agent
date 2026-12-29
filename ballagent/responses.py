@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 
 from .runtime import Stop
+from .model_errors import provider_fields
 from .providers import cost, matches_response, processing
 
 URL = 'https://api.openai.com/v1/responses'
@@ -129,6 +130,7 @@ async def stream_response(response, run, output):
                 if kind != 'response.'+final['status']:
                     raise Stop('invalid_model_stream')
             elif kind == 'error':
+                run.event('provider_error', role='composer', status=200, **provider_fields(event))
                 raise Stop('openai_stream_error')
     if pending.strip() or final is None:
         raise Stop('incomplete_model_stream')
@@ -186,23 +188,14 @@ def envelope(result, model, *, cache_enabled=False):
                            completion_tokens_details=usage.get('output_tokens_details')))
 
 
-async def failure(response):
-    """Log only closed error codes. The body can echo user inputs or key fragments."""
-    raw = bytearray()
-    async for block in response.aiter_raw(8192):
-        if len(raw)+len(block)>32768:
-            break
-        raw.extend(block)
-    try:
-        error = json.loads(raw)['error']
-        code = error.get('code') or error.get('type')
-        if code in ('invalid_api_key','insufficient_quota','rate_limit_exceeded','unsupported_country_region_territory'):
-            return 'api_'+code
-        if 'json' in str(error.get('message','')).lower() and 'input' in str(error.get('message','')).lower():
-            return 'api_json_input_error'
-        if code in ('model_not_found','invalid_json_schema','unsupported_parameter',
-                    'unsupported_value','invalid_request_error','context_length_exceeded'):
-            return 'api_'+code
-    except (ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return 'http_'+str(response.status_code)
+def failure(status, error):
+    """Existing OpenAI accounting and hold classification, separate from wire codes."""
+    code = error.get('code') or error.get('type')
+    if code in ('invalid_api_key','insufficient_quota','rate_limit_exceeded','unsupported_country_region_territory'):
+        return 'api_'+code
+    if 'json' in str(error.get('message','')).lower() and 'input' in str(error.get('message','')).lower():
+        return 'api_json_input_error'
+    if code in ('model_not_found','invalid_json_schema','unsupported_parameter',
+                'unsupported_value','invalid_request_error','context_length_exceeded'):
+        return 'api_'+code
+    return 'http_'+str(status)

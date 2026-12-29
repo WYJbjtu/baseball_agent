@@ -729,6 +729,29 @@ def _calculate(a,work,inputs,lineage):
     return dict(**out,code=code,executed=executed,source=source,years=years,version=version,inputs=list(inputs),digest=digest,lineage={s:sorted(ys) for s,ys in lineage.items() if ys})
 
 
+def local_reason(table):
+    """Classify the existing release decision without forwarding its detailed repair hint."""
+    if table['source']=='python':return 'Python used local-only inputs'
+    from . import sql_observation, sql_release
+    version=table['version']
+    if version.get('aggregate_input'):return 'native extract requires aggregation'
+    hint=version.get('release_feedback','')
+    for prefix,label in (
+        (sql_release.RAW, 'native rows were not aggregated'),
+        (sql_release.KEY, 'unverified grouping key'),
+        (sql_release.PROJECTION, 'ambiguous column lineage'),
+        (sql_release.SUBSET, 'row selection before aggregation'),
+        (sql_release.LATERAL, 'unverified outer reference'),
+        (sql_observation.HINT, 'single measured pitch'),
+        (sql_observation.UNVERIFIED, 'unverified pitch sample'),
+        ('Restricted extract:', 'unsupported aggregation of a restricted extract'),
+        ('Private input', 'unverified private input'),
+        ('Private extract:', 'insufficient aggregation of a private extract'),
+    ):
+        if hint.startswith(prefix):return label
+    return 'release check failed'
+
+
 def register(table,work,entities):
     run=work.run;ref=f't{len(run.tables)}';source=table['source']
     table['entities']={k:list(v) for k,v in entities.items() if v}
@@ -752,6 +775,7 @@ def register(table,work,entities):
     run.event('analysis_result',ref=ref,source=source,status='ok' if table['rows'] else 'empty result',years=table['years'],
               rows=len(table['rows']),columns=[] if private else table['columns'],inputs=table['inputs'],digest=table['digest'],
               figure=bool(table.get('png')),local_only=private,
+              **({'local_reason':local_reason(table)} if private else {}),
               spatial=None if private else table['version'].get('spatial',{}).get('zone'),
               **({'executed':table['executed']} if run.diagnostics and not private else {}))
     if run.live and run.limits.profile=='local':

@@ -94,6 +94,39 @@ test('inert analysis, compact comparison and one session image beside its citati
   assert.match(summary.textContent,/6 index hits \(0 eligible\).*241.2 s.*1 generation recovery attempt.*\$0.00350 \+ 1 unpriced/);
 });
 
+test('Execution and resources separates model failures from source HTTP and hides raw errors',()=>{
+  class Element {
+    children=[]; textContent='';
+    addEventListener(){}
+    append(...items){this.children.push(...items);}
+    set innerHTML(_){throw Error('unsafe HTML');}
+  }
+  const ctx=vm.createContext({document:{getElementById:()=>new Element(),createElement:()=>new Element()},
+    AbortSignal,AbortController,fetch:async()=>({ok:true,json:async()=>({capabilities:{archive:{},postgres:{}},web_routes:[]})})});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../ballagent/ui/client.js'),'utf8'),ctx);
+  const failure={event:'model_failure',ms:40,provider:'deepseek',model:'deepseek-pro',role:'judge',
+    message:'private message',body:'private evidence',headers:'private credential',exception:'private URL'};
+  const box=ctx.showActivity(new Element(),{completed_model_calls:{},acquired_passages:0,assessments:0,
+    source_http:[{host:'source.example',stage:'fetch',status:403}],trace:[
+      {event:'model_send',ms:10,role:'judge'},
+      {...failure,kind:'http',http_status:400,provider_code:'invalid_request_error',provider_type:'invalid_request'},
+      {...failure,kind:'http',http_status:502},
+      {...failure,kind:'provider',http_status:200,provider:'openai',model:'gpt-6.2-sol',provider_code:'server_error'},
+      {...failure,kind:'connection'},{...failure,kind:'timeout'},{...failure,kind:'transport'}]});
+  const lines=box.children.map(el=>el.textContent);
+  assert.equal(lines[0],'Execution and resources');
+  assert.match(lines[2],/DeepSeek · judge · deepseek-pro · HTTP 400 · provider code invalid_request_error · provider type invalid_request · at 40 ms/);
+  assert.match(lines[3],/HTTP 502 · provider code unavailable/);
+  assert.match(lines[4],/OpenAI · judge · gpt-6.2-sol · Provider error · HTTP 200 · provider code server_error/);
+  assert.match(lines[5],/Connection failure/);
+  assert.match(lines[6],/Timeout/);
+  assert.match(lines[7],/Transport failure/);
+  assert.doesNotMatch(lines.slice(5,8).join(' '),/HTTP|provider code/);
+  assert.equal(lines[8],'source.example · fetch · HTTP 403');
+  assert.equal(lines[9],'10 ms · model_send · role: judge');
+  assert.doesNotMatch(lines.join(' '),/private|model_failure/);
+});
+
 test('local research inspector is collapsed, text only, and exports just this receipt',async()=>{
   let blob,filename;
   class Element {

@@ -19,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import archive, awareness, credits, delivery, pg, product, serving, telemetry
+from . import archive, awareness, credits, delivery, model_errors, pg, product, serving, telemetry
 from .domain import Ranking, Scope, Strict
 from . import providers, role_settings, interactive
 from .runtime import Run, Stop
@@ -65,7 +65,15 @@ def activity(run):
     provider=sum(e.get('artifact_type')=='provider excerpt' for e in run.events)
     # Fixed fields only: no diagnostics, private methods, queries or model messages.
     trace=[]
+    send=None
     for e in run.events:
+        if e['event']=='model_send':send=e
+        if failure:=model_errors.diagnostic(e):
+            item=dict(event='model_failure',ms=e['ms'],role=e['role'],**failure)
+            if send and send['role']==e['role']:
+                item.update(provider=send.get('provider','deepseek'),model=send['model'])
+            trace.append(item)
+            continue
         if e['event'] not in ('analytics_tool','analysis_result','result_unregistered','model_send','model_usage','model_completion','generation_recovery',
                               'model_end','web_end','research_tool','tool_request','assistance_delegated','phase_deadline',
                               'acquisition_stop','assessment','composition'):continue
@@ -73,6 +81,9 @@ def activity(run):
                                'reasoning_tokens','cache_hit_tokens','ordinary_input_tokens','cache_write_tokens',
                                'finish_reason','reasoning_only','mode','caller','target') if k in e}
         if e['event']=='result_unregistered':item['remedy']=e['remedy']
+        if e['event']=='analysis_result' and e.get('local_only'):
+            item['access']='local only'
+            if e.get('local_reason'):item['reason']=e['local_reason']
         if e['event']=='model_send':
             params=e.get('parameters',{})
             item.update(provider=e.get('provider'),effort=params.get('reasoning',{}).get('effort')

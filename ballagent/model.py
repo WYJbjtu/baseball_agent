@@ -12,7 +12,7 @@ import httpx
 from pydantic import ValidationError
 
 from .runtime import Run, Stop
-from . import providers, responses
+from . import model_errors, providers, responses
 from .role_settings import invocation, settings
 
 URL = 'https://api.deepseek.com/chat/completions'
@@ -287,11 +287,14 @@ async def complete(role, instructions, data, schema, run: Run):
         run.role_calls[role]=run.role_calls.get(role,0)+1
         run.event('model_send', role=role, provider=provider, model=model_name, bytes=len(body), max_output=output,**navigation,
                   **({'parameters':parameters,'images':images,'input_bound':bound+512,'recovery':run.recovering_role==role} if config else {}))
+        status = None
+        paused = False
         try:
             async with wire_window(timer,run,role):
                 async with client.stream('POST', responses.URL if openai else URL, content=body,
                                          headers={'Authorization': 'Bearer '+key,'Content-Type':'application/json','Accept-Encoding':'identity'}) as resp:
-                    if openai and resp.status_code != 200:
+                    status = resp.status_code
+                    if openai and status != 200:
                         run.restricted = True  # an interrupted error body must not look like Finish Now
                         pause = resp.status_code in (401,402,403,407,451)
                         until = None
@@ -303,15 +306,14 @@ async def complete(role, instructions, data, schema, run: Run):
                             if until is not None:until = max(now+1,until)
                         if pause or until is not None:
                             product.note_openai_pause(until)
-                        code = await responses.failure(resp)
+                        code = await model_errors.record_http(run, role, resp, classify=responses.failure)
                         if code in ('api_insufficient_quota','api_invalid_api_key','api_unsupported_country_region_territory'):
                             pause = True
                         elif code=='api_rate_limit_exceeded' and until is None and not pause:
                             until = time()+60
                         product.failed(code,pause=pause,until=until)
-                        run.event('http_status',role=role,status=resp.status_code,code=code)
                         raise Stop('openai_'+code)
-                    if product and ('retry-after' in resp.headers or resp.status_code in (401,402,403,407,429,451)):
+                    if product and ('retry-after' in resp.headers or status in (401,402,403,407,429,451)):
                         from .tool_policy import retry_at
                         now=time()
                         until=(retry_at(resp.headers['retry-after'],now) if 'retry-after' in resp.headers else now+60)
@@ -321,11 +323,10 @@ async def complete(role, instructions, data, schema, run: Run):
                             # Model concurrency is not a standalone-tool quota. Never
                             # replay this send, or expire an explicit account stop.
                             product.failed('model_cooldown',until=max(now+1,until))
-                        run.event('http_status', role=role, status=resp.status_code)
-                        raise Stop('provider access paused')
-                    if resp.status_code != 200:
-                        run.event('http_status', role=role, status=resp.status_code)
-                        raise Stop('model_http_error')
+                        paused = True
+                    if paused or status != 200:
+                        await model_errors.record_http(run, role, resp)
+                        raise Stop('provider access paused' if paused else 'model_http_error')
                     if run.rag_campaign is not None and 'retry-after' in resp.headers:
                         raise Stop('model_pause_requested')
                     if resp.headers.get('content-encoding','identity') != 'identity':
@@ -345,6 +346,8 @@ async def complete(role, instructions, data, schema, run: Run):
                             raw.extend(chunk)
                         # Last-key-wins could erase a refusal or select a smaller usage count.
                         result = json.loads(raw, object_pairs_hook=unique_object)
+            if isinstance(result, dict) and (result.get('error') is not None or openai and result.get('status') == 'failed'):
+                run.event('provider_error', role=role, status=200, **model_errors.provider_fields(result.get('error')))
             if openai:
                 result = responses.envelope(result,model_name,cache_enabled=cache_key is not None)
             if not isinstance(result,dict) or result.get('error') is not None:
@@ -532,8 +535,7 @@ async def complete(role, instructions, data, schema, run: Run):
                 product.failed('cancelled')
                 run.restricted=True
             raise
-        except (TimeoutError, httpx.HTTPError) as failure:
-            run.event('transport_error',role=role,reason='timeout' if isinstance(failure,(TimeoutError,httpx.TimeoutException)) else 'http')
+        except (TimeoutError, ConnectionError, httpx.HTTPError) as failure:
             if product and role not in ('judge','composer') and timer.expired() and run.finishing() and not run.restricted:
                 product.failed('finish_now')
                 run.event('model_interrupted',role=role)
@@ -545,10 +547,17 @@ async def complete(role, instructions, data, schema, run: Run):
                 run.acquiring()
                 run.event('phase_deadline',role=role)
                 raise FinalizationReserve('finalization reserve') from None
+            # A wire deadline during the optional error read must not replace
+            # the HTTP error already recorded for this send.
+            if paused:
+                raise Stop('provider access paused') from None
+            if status in (None,200):
+                run.event('transport_error', role=role, reason=model_errors.transport_kind(failure), status=status)
+            reason = 'model_http_error' if status not in (None,200) and not openai else 'model_transport_failure'
             if product:
                 run.restricted = True
-                product.failed('model_transport_failure')
-            raise Stop('model_transport_failure') from None
+                product.failed(reason)
+            raise Stop(reason) from None
         except ValidationError as exc:
             # Only schema-defined labels, never a raw draft, unknown key, input or secret.
             issues = [{'field': [v if v in fields or type(v) is int else '?' for v in e['loc']][:4],

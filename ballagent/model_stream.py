@@ -4,6 +4,7 @@ import re
 from time import monotonic
 
 from .runtime import Stop
+from .model_errors import provider_fields
 
 
 async def events(response, limit):
@@ -35,7 +36,10 @@ async def article(response, run, allowed, output, *, expected=None):
     text='';last='';sent=0;first=True
     async for payload in events(response, max(1_000_000,output*1024)):
         chunk=json.loads(payload,object_pairs_hook=unique_object)
-        if not isinstance(chunk,dict) or chunk.get('error') is not None:raise Stop('invalid_model_envelope')
+        if not isinstance(chunk,dict):raise Stop('invalid_model_envelope')
+        if chunk.get('error') is not None:
+            run.event('provider_error', role='composer', status=200, **provider_fields(chunk['error']))
+            raise Stop('invalid_model_envelope')
         # Bind the stream before showing any preview. A later chunk may omit
         # the name, but cannot change or retract the original identity.
         if expected and chunk.get('model',name)!=expected:raise Stop('unexpected_response_model')
