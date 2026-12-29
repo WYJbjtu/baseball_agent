@@ -29,6 +29,8 @@ CONTEXT_GROUPS = {
     'methods': ('methods','analysis_methods','prior_methods_by_ref','input_methods','numeric_checks'),
     'evidence': ('artifacts','analysis_tables','analysis_inventory','requested_pages','native_rows','results',
                  'passages','evidence_lines','compare_passages','source_passages','requested_artifacts'),
+    'research': ('research_contributions','research_objectives_not_evidence','other_finding_refs',
+                 'reviewed_observations_not_evidence','judge_interpretations_not_evidence'),
     'feedback': ('recent_tools','format_errors','recovery','acquisition_feedback','recent_analytical_limitations',
                  'requested_context','review_delta','assessment_not_evidence'),
     'presentation': ('presentation_options_not_evidence','presentation_capabilities_not_evidence',
@@ -127,9 +129,15 @@ def artifact_usage(events):
     by_role={}; retrievals=[]; unavailable=Counter(); operations={}; available=[]; answer={}
     inspection_counts=Counter()
     local_only={}
+    findings={}
+    def finding(key,revision):
+        if (isinstance(key,str) and re.fullmatch(r'f[0-9]{1,3}',key)
+                and type(revision) is int and 1<=revision<=8):
+            return findings.setdefault(f'{key}@{revision}',{})
+        return {}
     identity_refs=[]
     def refs(values):
-        return [v for v in values if isinstance(v,str) and re.fullmatch(r'[thpr]\d{1,3}',v)][:32]
+        return [v for v in values if isinstance(v,str) and re.fullmatch(r'[thpr]\d{1,3}',v)][:128]
     for e in events:
         kind=e['event']
         if kind=='history_inventory':
@@ -151,6 +159,22 @@ def artifact_usage(events):
             if e.get('inputs'):operations[e['ref']]=refs(e['inputs'])
             if e.get('local_only') and refs([e['ref']]):
                 local_only[e['ref']]=e.get('local_reason','reason unavailable')
+        elif kind in ('research_update','research_import') and 'revision' in e:
+            record=finding(e.get('id',e.get('ref')),e['revision'])
+            record.update(evidence=refs(e.get('refs',[])),operation=e.get('op','import'))
+        elif kind=='research_projection':
+            for key,revision in e['revisions'].items():
+                record=finding(key,revision)
+                projected=record.setdefault('projected',[])
+                if e['role'] not in projected:projected.append(e['role'])
+            if e.get('discoverable'):
+                group=by_role.setdefault(e['role'],{})
+                group['finding_index']=list(dict.fromkeys([*group.get('finding_index',()),*e['discoverable']]))[:64]
+        elif kind=='research_review':
+            finding(e['ref'],e['revision'])['assessment']=e['status']
+        elif kind=='composition':
+            for key,revision in e.get('finding_citations',{}).items():
+                finding(key,revision)['citation_inserted']=True
         elif kind=='article_references':
             answer.update(citations=refs(e['cited']),components=refs(e['component_tables']))
         elif kind in ('artifact_projection','verified_wire','assessment'):
@@ -162,15 +186,19 @@ def artifact_usage(events):
             elif kind=='artifact_projection':
                 fields={'projected':e['tables'],'offered':e['discoverable'],'methods':e['methods']}
             else:
+                for key,revision in e.get('findings',{}).items():
+                    roles=finding(key,revision).setdefault('serialized',[])
+                    if role not in roles:roles.append(role)
                 fields={'serialized_values':e.get('tables',[]),'serialized_history':e.get('history',[]),
+                        'serialized_methods':e.get('methods',[]),'serialized_passages':e.get('passages',[]),
                         'serialized_index':e.get('discoverable',[]),'images':e.get('images',[])}
             for field,values in fields.items():
                 if ids:=refs(values):
-                    groups[field]=list(dict.fromkeys(groups.get(field,[])+ids))[:32]
+                    groups[field]=list(dict.fromkeys(groups.get(field,[])+ids))[:128]
             if e.get('choices'):
                 groups['prior_entries']=sorted(set(groups.get('prior_entries',[])+e['choices']))[:12]
     result=dict(available=available,unavailable=dict(unavailable),retrieved=retrievals[:32],
-                inputs=operations,local_only=local_only,identity_operands=list(dict.fromkeys(identity_refs)),
+                inputs=operations,local_only=local_only,findings=findings,identity_operands=list(dict.fromkeys(identity_refs)),
                 roles={r:v for r,v in by_role.items() if v},**inspection_counts,**answer)
     return {k:v for k,v in result.items() if v}
 
@@ -241,6 +269,12 @@ def summary(run):
             'search_hits':sum(e['hits'] for e in run.events if e['event']=='discovery_filter'),
             'eligible_hits':sum(e['eligible'] for e in run.events if e['event']=='discovery_filter'),
             'web_failures':counts['web_stop']+counts['read_stop'],'model_errors':sum(not s.get('settled') for s in sends),
+            'finding_updates':sum(e['event']=='research_update' and 'revision' in e for e in run.events),
+            'finding_rejections':sum(e['event']=='research_update' and 'error' in e for e in run.events),
+            'finding_reviews':counts['research_review'],'finding_projection_omissions':counts['research_projection_omitted'],
+            'review_skips':counts['research_review_skipped'],'unregistered_results':counts['result_unregistered'],
+            'omitted_inspections':counts['inspection_omitted'],'reduced_inspections':counts['inspection_reduced'],
+            'selection_failures':counts['order_selection_unavailable'],'binding_corrections':counts['order_binding_issue'],
             'schema_errors':counts['schema_error'],'assessment_unavailable':counts['assessment_unavailable'],
             'phase_deadlines':counts['phase_deadline'],
             'assistance_requests':counts['tool_request'],'assistance_delegations':counts['assistance_delegated'],

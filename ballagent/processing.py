@@ -179,7 +179,15 @@ def verify_wire(run,role,body,openai,instructions,content,images,*,cache_key=Non
     collect(data)
     methods.update(k for k,v in data.get('prior_methods_by_ref',{}).items() if v.get('method'))
     refs=sorted(tables)
+    findings={v['id']:v['revision'] for v in [*data.get('research_contributions',()),*data.get('requested_pages',())]
+              if 'revision' in v and 'id' in v}
+    passages=[v['ref'] for field in ('passages','source_passages','compare_passages','retained_passages','requested_pages')
+              for v in data.get(field,()) if v.get('ref','').startswith('p')]
+    if role=='composer' and run.assessment:
+        passages.extend(k for k,n in run.assessment.ref_citations.items()
+                        if k.startswith('p') and any(row['citation']==n for row in data.get('evidence_lines',())))
     run.event('verified_wire',role=role,processing=processing(),tables=refs,methods=sorted(methods),
+              findings=findings,passages=sorted(set(passages)),
               history=[k for k in refs if run.tables[k]['version'].get('retained_from')],
               discoverable=list(data.get('history_index',{})),
               choices=[v['prior_entry'] for v in data.get('prior_choices_not_evidence',())],

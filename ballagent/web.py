@@ -301,11 +301,12 @@ def readers(run):
 def channels(run):
     if 'web' not in available(run):return retrosheet.channel(run)
     options={**retrosheet.channel(run),'index':search.index() + (' with licensed supporting excerpts' if search.licensed() else ' general discovery; open eligible result IDs for original text')}
-    if (run.inspect_research and 'BASEBALL_WEB_PUBLISHERS' not in os.environ and
+    if (not research_policy() and run.inspect_research and 'BASEBALL_WEB_PUBLISHERS' not in os.environ and
             os.getenv('BASEBALL_DISCOVERY_ONLY')!='1' and find_spec('protego') is not None):
         options['originals']='Public HTTPS articles subject to source, robots and safety checks. publisher_origins are examples, not a whitelist.'
     if search.index()=='deepseek':
         options['index']='DeepSeek general discovery, not restricted to readers. 128 characters; site: for public index scope only, lang:, after: and before: publication filters'
+    if search.index()=='deepseek' and run.context.publisher_scope is None and not run.required_publishers:
         if deepseek_web.native_available(run):options['native_search']='Optional first discovery: Flash server search, permitted attributed snippets only; model token billing'
         if run.limits and run.limits.profile=='local' and (mode:=deepseek_web.search_use()):
             options['interactive_search']='Inspect attributed summaries and snippets for scoped facts, no quotation or original visit.'
@@ -324,6 +325,12 @@ def channels(run):
             elif find_spec('protego') is not None and deepseek_web.fetch_available(run):options['provider_fetch_only']={h:paths[h] for h in origins}
     if run.product_meter:
         readable=readers(run)
+        if research_policy():
+            # The shared processor grant is narrower than general discovery.
+            # Reflect origin holds and user scope before a specialist plans a read.
+            options['index']=search.index()+' metadata discovery only. Check document actions for separately permitted reads.'
+            options['reviewed_originals']={'eligible_hosts':readable,
+                                          'scope':'Only these HTML readers, subject to path, robots and source checks. No media inspection.'}
         for name,host in ARCHIVES.items():
             if host in readable:options[name]=host
     return options

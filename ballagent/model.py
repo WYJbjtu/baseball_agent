@@ -180,16 +180,14 @@ async def complete(role, instructions, data, schema, run: Run):
             if schema.__name__=='TableReview' and not data.get('passages'):
                 for k in ('referent','disputed'):spec['properties'].pop(k,None)
                 spec.get('$defs',{}).pop('CitedSubject',None)
-            if schema.__name__=='ProductVerdict' and not run.workspace.entries:
-                spec['properties'].pop('inspect',None)
-            elif data.get('inspection_complete') or data.get('format_errors'):
+            if data.get('inspection_complete') or data.get('format_errors'):
                 spec['properties'].pop('inspect',None)
                 instructions+=' The inspection opportunity is closed. Return findings now.'
             contract=json.dumps(spec,separators=(',',':'))
         if product:
             instructions+=' Omit unused optional fields. Use only the property names and enum spellings below. No prose, comments or code fences outside the JSON object.'
             if schema.__name__ in ('Navigate','SelectPassages'):
-                instructions+=' Optional updates:[{topic,text,evidence}] for concise findings, relevant contrasts or limitations in your own words. No quotes. Reference retained pN, measured tN, or wN for window ID N kept now. To revise your finding set op, target fN, base revision and basis.'
+                instructions+=' When you establish something material, publish it on this action in updates, e.g. [{"topic":"chronology","text":"The report establishes the order of events but leaves the reason open.","evidence":["w0"]}]. Write your actual finding, not the example. Distinguish corroboration from repetition, publication time from event date, a report from a link or a direct observation. Keep qualifiers and conflicts. No quotes. Reference retained pN, measured tN, or wN for window ID N kept now. To revise your finding set op, target fN, base revision and basis.'
             if schema.__name__=='Action':
                 if data.get('format_errors'):
                     instructions+=' For multiline SQL or Python the sql or code value may also be a JSON array of up to 512 source lines, joined with newline. Keep each line a JSON string. Prefer one simple operation.'
@@ -437,8 +435,8 @@ async def complete(role, instructions, data, schema, run: Run):
                     if reason!='stop' or not isinstance(content,str) or not content.strip():
                         raise ResponseSchemaError('model_output_incomplete')
                     if re.search(r'(?i)</?(?:think|reasoning)>',content):raise Stop('invalid_model_output')
-                    if re.fullmatch(r'INSPECT(?: [ft][0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
-                        request={k:int(v) for k,v in re.findall(r'([ft]\d+):(\d+)',content)}
+                    if re.fullmatch(r'INSPECT(?: [fpt][0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
+                        request={k:int(v) for k,v in re.findall(r'([fpt]\d+):(\d+)',content)}
                         run.event('model_operation',role=role,operation='inspect')
                         return schema(inspect=request)
                     if signal:=re.fullmatch(r'REVIEW (o(?:[0-9]|1[0-5])) (scope|identity|method|measurement|source)',content.strip()):

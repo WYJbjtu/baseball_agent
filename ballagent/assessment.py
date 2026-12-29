@@ -105,6 +105,7 @@ def review_tables(run, *, revisit=False):
     prior=run.task.assessments[-1]
     seen=prior.get('tables_seen',0)
     wanted=set(list(run.tables)[seen:])
+    wanted.update(run.workspace.pending_basis(run))
     for req in run.task.requirements:
         if req.status not in ('supported','context'):wanted.update(req.refs)
     # A new user anchor or source constraint may change applicability; a

@@ -59,6 +59,46 @@ class Workspace:
     local: dict = field(default_factory=dict)
     reviews: dict = field(default_factory=dict)
 
+    # Turn-local assignment context. Never part of a measurement or an archive.
+    objectives: dict = field(default_factory=dict,repr=False)
+
+    def associate(self, run, objective, refs):
+        if not run.product_meter or not isinstance(objective,str) or not objective.strip():return
+        for ref in refs:
+            if accessible(run,ref):
+                self.objectives.setdefault(ref,objective)
+
+    def pending_basis(self,run):
+        """Reopen older operands when a new interpretation links them."""
+        refs={}
+        for key,changes in reversed(self.entries.items()):
+            if (key,changes[-1]['revision']) in self.reviews:continue
+            if view:=self.read(run,'judge',key):
+                refs.update(dict.fromkeys(view['evidence']))
+        return tuple(refs)
+
+    def purposes(self,run,role,data,room):
+        if role not in ('judge','composer','analytics','web_research') or not self.objectives:return []
+        refs=[p['ref'] for field in ('requested_pages','analysis_tables','passages','source_passages',
+                                     'analysis_results','artifacts','retained_passages')
+              for p in data.get(field,()) if isinstance(p,dict) and 'ref' in p]
+        if role=='composer' and run.assessment:
+            refs.extend(k for k,c in run.assessment.ref_citations.items() if c in data.get('basis_lines',()))
+        groups={}
+        for ref in dict.fromkeys(refs):
+            if ref not in self.objectives or not accessible(run,ref):continue
+            if role=='composer' and (not run.assessment or
+                    run.assessment.ref_citations.get(ref) not in data.get('basis_lines',())):continue
+            objective=self.objectives[ref]
+            groups.setdefault(objective,[]).append(ref)
+        result=[]
+        for objective,group in groups.items():
+            row=dict(refs=group,assignment=objective if objective!=run.task.question else 'Original request')
+            if size(row)+1<=room:
+                result.append(row)
+                room-=size(row)+1
+        return result
+
     def lane(self, role):
         return self.local.setdefault(role,WorkingSet())
 
@@ -159,6 +199,7 @@ class Workspace:
         if review:view['assessment_basis']=review['basis']
         if role=='composer':
             view['citations']=[run.assessment.ref_citations[k] for k in row['evidence']]
+            view['citation_insert']='{{finding:'+key+':'+str(row['revision'])+'}}'
         return deepcopy(view)
 
     def project(self,run,role,data,room):
@@ -169,13 +210,36 @@ class Workspace:
         packet={}
         if lane.receipts:packet['update_receipts']=lane.receipts
         views=[];index=[]
-        room=min(7500,room)-size(packet)-100
+        room=min(18000 if role in ('judge','composer') else 9000,room)-size(packet)-100
+        if purposes:=self.purposes(run,role,data,min(4800,max(0,room//3))):
+            packet['research_objectives_not_evidence']=purposes
+            room-=size(purposes)+40
+        if role=='composer' and run.task.assessments and run.assessment:
+            # Positive notes are editorial context, never authority for a
+            # missing ref. Revalidate the current outcome and visible citation.
+            notes=[]
+            for note in run.task.assessments[-1].get('notes',()):
+                if note['status']!='supported' or not (ref:=note.get('ref')):continue
+                citation=run.assessment.ref_citations.get(ref)
+                if (citation not in data.get('basis_lines',()) or not accessible(run,ref)
+                        or ref not in run.task.assessments[-1]['requirements'][note['outcome']]['refs']):continue
+                item=dict(note,citation=citation)
+                if size(item)+size(notes)+60<=min(4000,room//3):notes.append(item)
+            if notes:
+                packet['reviewed_observations_not_evidence']=notes
+                room-=size(notes)+50
         # New and changed findings precede earlier material. An explicit read
         # has already taken priority in the caller's fitted context.
         requested={v.get('id') for v in data.get('requested_pages',())}
         requested.update(data.get('requested_artifacts',{}))
         requested.update(data.get('requested_context',{}).get('artifacts_untrusted',{}))
-        for key in reversed(self.entries):
+        # Preserve discovery even when several long findings share a basis.
+        # Put unassessed revisions first at review, including edits of older IDs.
+        keys=list(reversed(self.entries))
+        if role=='judge':
+            keys.sort(key=lambda k:(k,self.entries[k][-1]['revision']) in self.reviews)
+        room-=6*len(keys)
+        for key in keys:
             if key in requested:continue
             v=self.read(run,role,key,blocked=blocked)
             if not v:continue
@@ -191,12 +255,35 @@ class Workspace:
         if views:packet['research_contributions']=views
         if index:
             # Overflow can still be inspected by stable handle.
-            packet['other_finding_refs']=index[:max(0,(room+40)//6)]
+            packet['other_finding_refs']=index[:max(0,(room+6*len(keys)+40)//6)]
             if len(packet['other_finding_refs'])<len(index):packet['additional_findings_omitted']=True
         return packet
 
     def authorized(self,run,role,data):
         """Recheck authored projections, including explicit reads, before reservation."""
+        from .knowledge_runtime import passage_context
+        for page in data.get('requested_pages',()):
+            if role in ('judge','composer') and isinstance(page,dict) and str(page.get('ref','')).startswith('p'):
+                if role=='composer' and page.get('citation') not in data.get('basis_lines',()):return False
+                current=passage_context(run,role,page['ref'])
+                if current and page.get('neighbors_omitted') and current.pop('retained_neighbors',None):
+                    current['neighbors_omitted']=True
+                if current!=page:return False
+        for item in data.get('reviewed_observations_not_evidence',()):
+            ref=item.get('ref')
+            if (role!='composer' or not run.assessment or not run.task.assessments
+                    or not accessible(run,ref) or ref not in run.assessment.refs
+                    or item.get('citation') not in data.get('basis_lines',())
+                    or item['citation']!=run.assessment.ref_citations.get(ref)
+                    or {k:v for k,v in item.items() if k!='citation'} not in run.task.assessments[-1].get('notes',())):
+                return False
+        for group in data.get('research_objectives_not_evidence',()):
+            for ref in group['refs']:
+                if not accessible(run,ref) or ref not in self.objectives:return False
+                objective=self.objectives[ref]
+                if group['assignment']!=(objective if objective!=run.task.question else 'Original request'):return False
+                if role=='composer' and (not run.assessment or
+                        run.assessment.ref_citations.get(ref) not in data.get('basis_lines',())):return False
         rows=list(data.get('research_contributions',()))
         candidates=list(data.get('requested_pages',()))
         for section in (data.get('requested_artifacts',{}),
@@ -226,7 +313,9 @@ class Workspace:
         rows=data.get('research_contributions',[])
         rows=[*rows,*(v for v in data.get('requested_pages',[]) if 'id' in v and 'revision' in v)]
         lane.seen={v['id']:v['revision'] for v in rows}
-        if lane.seen:run.event('research_projection',role=role,revisions=lane.seen)
+        if lane.seen or data.get('other_finding_refs'):
+            run.event('research_projection',role=role,revisions=lane.seen,
+                      discoverable=data.get('other_finding_refs',[]))
 
     def checkpoint(self,run):
         """No free-text carryover when any exposure cannot be reauthorized."""

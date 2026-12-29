@@ -310,7 +310,7 @@ FindingLabel = Annotated[str,Field(min_length=1,max_length=600)]
 OutcomeRef = Annotated[str,Field(pattern=r'^o(?:[0-9]|1[0-5])$')]
 
 
-Inspection = dict[Annotated[str,Field(pattern=r'^[ft][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
+Inspection = dict[Annotated[str,Field(pattern=r'^[fpt][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
 
 
 class AssessmentNote(Strict):
@@ -373,7 +373,7 @@ class Contributor(Strict):
 
 
 class Reviewer(Strict):
-    inspect: dict[Annotated[str,Field(pattern=r'^[fht][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
+    inspect: dict[Annotated[str,Field(pattern=r'^[fhpt][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
     @model_validator(mode='before')
     @classmethod
     def inspection_first(cls, value):

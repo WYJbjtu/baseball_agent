@@ -304,6 +304,10 @@ def reduce_page(page, budget):
     """Fit only already released content. Keep offsets and whole cells exact."""
     if size(page)<=budget:return page
     if not isinstance(page,dict) or 'ref' not in page or 'access' in page:return
+    if page.get('retained_neighbors') and page['ref'].startswith('p'):
+        primary={k:v for k,v in page.items() if k!='retained_neighbors'}
+        primary['neighbors_omitted']=True
+        return primary if size(primary)<=budget else None
     rows=page.get('rows',[])
     structured=page.get('structured_sample')
     columns=page.get('columns')

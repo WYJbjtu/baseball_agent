@@ -502,7 +502,7 @@ def inspect_task(run,ref,caller,*,visual=False,offset=0):
     if ref[0]=='p':
         from .source_http import PROVIDERS
         if row.knowledge and (not ready(run) or not _permitted_definition(run,row.knowledge.get('ref','')) or sources(run) is not None and row.knowledge['source'] not in sources(run)):return None
-        if (caller in ('planner','analytics','web_research') or row.fetched_from in PROVIDERS) and not source_allowed(run,row):return None
+        if (run.product_meter or caller in ('planner','analytics','web_research') or row.fetched_from in PROVIDERS) and not source_allowed(run,row):return None
     run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
     return row.native()
 
@@ -572,15 +572,55 @@ def visual_selection(run,caller,refs):
             'retained_from' not in run.tables[ref].get('version',{})][:slots]
 
 
+def passage_context(run,caller,ref,offset=0):
+    # Only retained text. Keep different representations of one URL
+    # separate, even if their paragraph numbers happen to coincide.
+    from .workspace import accessible
+    if caller not in ('judge','composer') or offset or not accessible(run,ref):return
+    p=run.passages[int(ref[1:])]
+    if p.knowledge and not ready(run):return
+    if caller=='composer':
+        # A surrounding block may itself be disputed or unassessed. Only
+        # the approved citation, with the same attribution and copy limits.
+        from .product_composer import evidence_lines
+        if not run.assessment or ref not in run.assessment.refs:return
+        citation=run.assessment.ref_citations.get(ref)
+        return next((dict(row,ref=ref) for row in evidence_lines(run) if row['citation']==citation),None)
+    page=dict(p.native(),ref=ref)
+    if p.fetched_from and not p.knowledge:
+        context=[dict(ref=f'p{i}',paragraph=q.paragraph,text=q.text)
+                 for i,q in enumerate(run.passages)
+                 if (q.url,q.fetched_from,q.document,q.index_published)==
+                    (p.url,p.fetched_from,p.document,p.index_published)
+                 and abs(q.paragraph-p.paragraph)==1 and accessible(run,f'p{i}')]
+        if context:page['retained_neighbors']=context[:2]
+    return page
+
+
 def inspection(run,caller,requests):
     """One additional bounded page/visual view; cannot acquire or admit evidence."""
     pages=[];visuals=[]
     for ref,offset in requests.items():
-        page=inspect_task(run,ref,caller,offset=offset)
+        if ref.startswith('p'):
+            page=passage_context(run,caller,ref,offset)
+            if page:run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
+        else:
+            page=inspect_task(run,ref,caller,offset=offset)
         if not page or page.get('access'):continue
+        if (caller=='judge' and 'method' in page and
+                (table:=run.tables.get(page['ref'])) and table['source'] in ('parquet','artifacts')
+                and table.get('executed') and table['executed']!=page['method']):
+            # DuckDB's command references registered relations. Never expose
+            # server-side bindings or inline private operands from other engines.
+            if len(table['executed'].encode())<=24000:
+                page['executed_sql_including_runtime_checks']=table['executed']
+            else:page['compiled_command_omitted']=True
         pages.append(page)
         if page.get('figure'):visuals.append(page['ref'])
-    return {'requested_pages':pages,'visual_refs':visuals,'inspection_complete':True}
+    receipt={'requested_pages':pages,'visual_refs':visuals,'inspection_complete':True}
+    if len(pages)<len(requests):
+        receipt['page_unavailable']='One or more requested references are unavailable under the current scope. Use only supplied evidence.'
+    return receipt
 
 
 def gather(spec,run,question,subject=None,*,caller='planner',refs_out=None):

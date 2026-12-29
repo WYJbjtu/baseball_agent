@@ -34,9 +34,10 @@ Cite relevant results or sources by their 1-based citation numbers like [2] or [
 If an essential result is beyond a preview, or another figure is needed, you may instead output only INSPECT followed by up to two listed table refs with zero-based row offsets (e.g. INSPECT t2:0 t1:64). This also requests their images if enabled. A structured_sample contains exact path/value pairs, NOT full rows. For a single structured row, use next_value_offset as the inspection offset for more values. One inspection only. Otherwise answer directly.'''
 
 
-def context(question, run, grounded):
+def evidence_lines(run):
+    """One representation for automatic and requested non-table evidence."""
     material=run.assessment
-    citations=dict(material.table_lines) if grounded else {}
+    citations=dict(material.table_lines)
     # Navigation titles and long URL slugs can read like a second account
     # of the event. Group facts-only blocks under the inspected document.
     # The native appendix remains responsible for the full link and title.
@@ -49,6 +50,14 @@ def context(question, run, grounded):
         inspected[n-1]=dict(document=doc,publisher_host=urlsplit(p.url).hostname,block=p.paragraph,
                             representation=PROVIDERS.get(p.fetched_from,'Original, facts only'))
         if p.index_published:inspected[n-1]['index_publication_time']=p.index_published
+    return [{'citation':i+1,'evidence':inspected.get(i,line),
+             **({'facts_only_do_not_quote':material.private_lines[i]} if i in material.private_lines else {})}
+            for i,line in enumerate(material.lines) if i in material.basis_lines and i+1 not in citations.values()]
+
+
+def context(question, run, grounded):
+    material=run.assessment
+    citations=dict(material.table_lines) if grounded else {}
     selected={k:t for k,t in run.tables.items() if k in citations and (k in material.refs or k in material.unreviewed) and not t.get('local_only')}
     budget=settings('composer').context_bytes
     tables=artifacts.evidence_views(selected,budget*55//100,method=False)
@@ -65,10 +74,7 @@ def context(question, run, grounded):
     data={'question':question,'prior_user_scope':run.context.focus_question,'resumed_user_requests':run.task.originals,
           'utc':run.requested_at.isoformat(),'assessment':[(r.quote,r.status,r.refs,r.reason) for r in run.task.requirements],
           'unresolved':material.gaps,'basis_lines':[i+1 for i in material.basis_lines] if grounded else [],
-          'evidence_lines':[{'citation':i+1,'evidence':inspected.get(i,line),
-                             **({'facts_only_do_not_quote':material.private_lines[i]} if i in material.private_lines else {})}
-                            for i,line in enumerate(material.lines)
-                            if grounded and i in material.basis_lines and i+1 not in citations.values()],
+          'evidence_lines':evidence_lines(run) if grounded else [],
           'conflicts_not_findings':[material.lines[i] for i in material.conflict_lines],
           'limitations':[line for i,line in enumerate(material.lines) if i not in material.basis_lines and i not in material.conflict_lines],
           'analysis_tables':tables,'visual_refs':knowledge_runtime.visual_selection(run,'composer',selected),
@@ -581,6 +587,7 @@ If the latest question asks what slang means, give the likely referent (name the
             prompt+=' For an unverified historical question, use just one sentence naming the verification gap. No additional biographical facts, answers from memory, or process details.'
     if grounded:
         prompt+=' Ground every quantitative claim in a measurement or transparent arithmetic on cited values. For a rate use the exact operands in ratio_components or projected_arithmetic. Never substitute another nearby count. Use descending_row_groups only for the stated column among returned rows. Do not infer a league rank from a position in a preview. One percentage point equals one additional event per 100 opportunities. Compute differences before rounding. For editorial choices distinguish your proposed usage from observed roles, batting slots, health or availability. Deliver a single clean version of each recommendation without self-correction commentary. Report uncertainty qualitatively unless an executed computation supplies an interval or test. Never narrow from all locations to in-zone, from aggregated to individual change, or from observed damage to expected performance without the corresponding split. Present a selected case as one instructive example.'
+        prompt+=' Use reviewed_observations_not_evidence and research_objectives_not_evidence to find decisive results. Check each against its cited scope. For a historical account reconstruct the supported sequence and attribute differing accounts. A highlight title or link is not inspected footage. Label illustrative positioning as hypothetical. Separate marginal frequencies cannot identify a successful combination. State untested tactics as conditional advice, with an alternative and what to watch for when useful.'
         prompt+=' Synthesize the useful parts, including selected prior context, Wiki findings and calculations. Explain baseball concepts and reasonable interpretations in your own words without a citation for every sentence. Distinguish possible mechanisms and indirect measures from observed facts. Never supply missing exact values, current facts, unsupported history or invented references. Check population_checks and the actual expressions before interpreting aliases: Whiff% is misses per swing, swinging-strike rate is misses per pitch. A similar mean is not the same distribution. Distinguish release and crossing locations. If the relationship identifying a subject is uncertain, do not claim the match. Explain independently meaningful results under their actual scope. Treat caveats as scope guidance only. Do not describe internal approvals, role names or implementation errors. State only consequential limitations. Distinguish what this analysis did not separate from what the underlying dataset lacks.'
         prompt+=''' Make an argument from the evidence. For a contrast, show a telling observation on each supported side, then the on-field consequence or tradeoff, not just a definition. For a chosen case explain eligibility, selection and why it is informative, not universally best. Keep the sampling rule and n; avoid generalizing a selected group. For trends give the scale and revealing turning points. Don't assert a calibration, classification or tactical change from co-movement alone. Distinguish absolute from relative change and usage from effectiveness. A common unit or alias does not make different quantities comparable. Give concrete partial findings before the one consequential gap, not a study design.'''
         prompt+=' Check each extra claim against the right subject and row before including it. Selected categories need not be exhaustive. Omit incidental performance claims and timing estimates that the evidence cannot support.'
@@ -603,8 +610,10 @@ If the latest question asks what slang means, give the likely referent (name the
     if editorial.scope(run) & {'recommendation','rotation','bullpen','roster','batting_order','defense'}:
         prompt+=' Judge fit to the actual objective, including the most consequential opportunity cost. Contrast a plausible alternative and say what evidence or assumption could reverse the choice. Distinguish usage, ability and availability. Individual rates and aggregate descriptions cannot establish a scoring or win gain without an executed model.'
     if 'play_analysis' in editorial.scope(run):prompt+=editorial.PLAY
+    if grounded and any(k.startswith('p') for k in material.ref_citations):
+        prompt+=' For a missing admitted passage use INSPECT p0:0 with the actual passage ref from assessment. Cite the returned citation number. Paraphrase facts-only text.'
     if run.workspace.entries:
-        prompt+=' Use research_contributions as assessed interpretations. Explain the decisive reasoning, weigh alternatives and keep qualifications. Cite the supplied native citations, never fN. A partial assessment supports only its stated scope. For a missing finding use INSPECT f0:0 with its actual ref.'
+        prompt+=' Use research_contributions as assessed interpretations. Explain the decisive reasoning, weigh alternatives and keep qualifications. When drawing directly on a finding, copy its citation_insert verbatim after your claim to attach the exact native citations, or use ordinary numeric citations. Never cite fN by itself. A partial assessment supports only its stated scope. For a missing finding use INSPECT f0:0 with its actual ref.'
     if data.get('analysis_tables'):
         prompt+=' Use clear statistical labels based on what was measured, never raw expressions. Explain custom measures and denominators. A row count alone is not plate appearances or games.'
     article_prompt=prompt
@@ -642,10 +651,31 @@ If the latest question asks what slang means, give the likely referent (name the
         return {str(n) for n in next((e['citations'] for e in reversed(run.events)
                 if e['event']=='visual_context' and e['role']=='composer' and 'citations' in e),data['basis_lines'])}
     incomplete_versions=set()
+    used_findings={}
+    def finding_citations(body,allowed):
+        # A shorthand for an entire current basis. No model-authored
+        # measurement, citation number or prose is inserted here.
+        used={}
+        def resolve(match):
+            key,revision=match.groups()
+            if run.workspace.lane('composer').seen.get(key)==int(revision):
+                view=run.workspace.read(run,'composer',key)
+                if view and view['citation_insert']==match[0] and all(str(i) in allowed for i in view['citations']):
+                    used[key]=view['revision']
+                    return '['+', '.join(map(str,view['citations']))+']'
+            raise Stop('invalid comparison selection')
+        text=re.sub(r'\{\{finding:(f[0-9]{1,3}):([1-8])\}\}',resolve,body)
+        if '{{finding:' in text or len(text)>48000:raise Stop('invalid comparison selection')
+        return text,used
     def article_text(body):
         allowed=citations_sent()
+        linked={}
+        def expand(block):
+            text,used=finding_citations(comparison.expand(block,run,allowed),allowed)
+            linked.update(used)
+            return text
         try:
-            expanded=comparison.expand(body,run,allowed)
+            expanded=expand(body)
         except Stop as exc:
             if str(exc)!='invalid comparison selection':raise
             # Never leave a dangling operator or a table with shifted cells.
@@ -653,14 +683,16 @@ If the latest question asks what slang means, give the likely referent (name the
             blocks=re.split(r'\n[ \t]*\n',body)
             safe=[]
             for block in blocks:
-                try:safe.append(comparison.expand(block,run,allowed))
+                try:safe.append(expand(block))
                 except Stop as invalid:
                     if str(invalid)!='invalid comparison selection':raise
             expanded='\n\n'.join(safe)
             if not expanded.strip() or len(expanded)>48000:raise
             incomplete_versions.add(body)
             run.event('comparison_omitted',paragraphs=len(blocks)-len(safe))
-        return render(expanded,allowed)
+        text=render(expanded,allowed)
+        if linked:used_findings[text]=linked
+        return text
     def compile_article_views(controls):
         failures=[]
         run.presentation={'v':1,'request':run.id,'items':order_cards.copy()}
@@ -758,7 +790,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
             with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'composer',draft.inspect)
             # An unknown, private or out-of-range page supplies no evidence.
             # Still spend the one permitted follow-up on writing, not a dump.
-            if not any(v.get('rows') or v.get('structured_sample') or v.get('figure') or v.get('revision') for v in extra['requested_pages']):
+            if not any(v.get('rows') or v.get('structured_sample') or v.get('figure') or v.get('revision') or v.get('citation') for v in extra['requested_pages']):
                 extra={'inspection_complete':True,'requested_pages':[],'page_unavailable':'Use already supplied evidence only.'}
             data={**data,**extra}
             draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',data,Article,run)
@@ -885,17 +917,19 @@ historical claims or additional choices. Stop when the explanation is complete.'
                 orders=[v for v in items if v['spec']['kind']=='lineup' and v['spec']['mode']!='recorded']
                 if len(orders)!=expected or any(editorial.repeats_order(text,v) for v in orders):
                     if len(orders)>expected:orders=[]
-                    run.presentation['items']=orders
+                    run.presentation['items']=[i for i in items if i in orders or i['spec']['kind']!='lineup']
                     return partial_order(run,recovery,orders)
                 if len(orders)==1:locked=orders[0]
                 prefix='\n\n'.join(editorial.order_text(v) for v in orders)+'\n\n'
+            # Do not attribute an abandoned version to the final answer.
+            declared=used_findings.get(text,{})
             text=prefix+text
             if run.live and editorial.defer_preview(run):
                 run.event('answer_preview')
                 run.live({'type':'draft','text':text})
             run.event('composition',characters=len(text),answer_sha256=sha256(text.encode()).hexdigest(),
                       **({'comparison_incomplete':True} if body in incomplete_versions else {}),
-                      changed=text!=body,citations=sorted(map(int,citations_sent())),
+                      changed=text!=body,citations=sorted(map(int,citations_sent())),finding_citations=declared,
                       inline_citations=sorted({int(n) for group in re.findall(r'\[([0-9, ]+)\]',text)
                                                for n in re.findall(r'[0-9]+',group) if len(n)<=3 and int(n) in data['basis_lines']}))
             if (quote:=getattr(run,'editorial_quote',None)) and text.count(quote[1])!=1:

@@ -117,7 +117,7 @@ class Assessed:
 
 def simple_measurement(run):
     """Only a single, explicitly final, plain native aggregate needs no synthesis review."""
-    if (not run.product_meter or run.finishing() or run.assessment or run.results or run.passages or run.selection
+    if (not run.product_meter or run.finishing() or run.workspace.entries or run.assessment or run.results or run.passages or run.selection
             or run.context.focus_question or run.external_prerequisite or run.task.originals
             or len(run.task.requirements)!=1 or len(run.tables)!=1 or run.task.overflow):return False
     req=run.task.requirements[0]

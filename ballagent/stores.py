@@ -54,13 +54,22 @@ class WorkingContext:
         admitted=set(run.assessment.refs) if run.assessment else set()
         return {ref:('assessed' if ref in admitted else kind) for ref,kind in list(self.acquisitions.items())[-16:]}
 
-    def request_help(self,run,caller,objective):
+    def request_help(self,run,caller,objective,selected=()):
         """Yield to the coordinator, not a recursive specialist call or a new user goal."""
+        from .workspace import accessible, invalid
         target={'analytics':'web_research','web_research':'analytics'}[caller]
         objective=' '.join(objective.split())
         if not objective:return False
-        refs=[k for k,t in run.tables.items() if not t.get('local_only')][-6:]
-        refs.extend(f'p{i}' for i in range(max(0,len(run.passages)-6),len(run.passages)))
+        blocked=invalid(run)
+        if selected:
+            # An assignment may depend on an older measurement, not any of
+            # the most recent tables. Never carry the result body as a hint.
+            refs=[k for k in dict.fromkeys(selected) if k not in blocked and
+                  (accessible(run,k) or run.workspace.read(run,target,k,blocked=blocked))][:12]
+        else:
+            refs=[k for k in run.tables if k not in blocked and accessible(run,k)][-6:]
+            refs.extend(k for i in range(max(0,len(run.passages)-6),len(run.passages))
+                        if (k:=f'p{i}') not in blocked and accessible(run,k))
         request={'from':caller,'to':target,'objective':objective,'available_refs':refs}
         if any(all(item[k]==v for k,v in request.items()) for item in self.assistance):return False
         self.assistance.append({**request,'state':'proposed'})
@@ -68,10 +77,13 @@ class WorkingContext:
         return True
 
     def delegate(self,run,role):
+        refs=[]
         for item in self.assistance:
             if item['to']==role and item['state']=='proposed':
                 item['state']='delegated, not verified'
+                refs.extend(item['available_refs'])
                 run.event('assistance_delegated',target=role,refs=item['available_refs'])
+        return tuple(dict.fromkeys(refs[-12:]))
 
     def revise(self, summary):
         if target:=summary.get('proposal',{}).get('deliverable'):self.deliverable=target
