@@ -307,7 +307,7 @@ class ConversationStore:
             earlier=[p for old in index.get('earlier_measurements',()) if (p:=resolve(old))]
             if earlier:memo['earlier_measurements']=earlier
             return memo
-        return MemoryService.retrieve(resolve(self.memory.get(k,{})))
+        return MemoryService.retrieve(resolve(self.memory.get(k) or {}))
 
     @staticmethod
     def _index(memo):
@@ -426,6 +426,8 @@ class ConversationStore:
                 else:ctx['refinement']=q
                 if prior.get('obligations') and pending:
                     for field in ('obligations','originals','unresolved','source_scope'):ctx[field]=prior[field]
+        if memo.get('analytical_focus') and 'request' not in memo['analytical_focus']:
+            memo={**memo,'analytical_focus':dict(memo['analytical_focus'],request=run.id)}
         self.memory[k]=self._index(memo)
         # Only an explicit user-directed preference is retained as such, never a model inference.
         match=re.match(r'(?i)^(?:my preference is|for future turns[:,])\s*(.{1,240}?)(?:[.!?](?:\s|$)|$)',q)

@@ -39,6 +39,16 @@ def test_analytics_wire_sequence(staged,monkeypatch):
         return await model.complete(role,prompt,payload,schema,run)
     assert asyncio.run(lab.analyze(w.question,w,invoke)) is None
     assert len(wires)==4 and all(b['store'] is False for b in wires)
+    # Count every page, including nested tools. Only the explicit inspection
+    # should repeat the two independent input measurements.
+    def pages(value):
+        if isinstance(value,dict):
+            if value.get('ref') and value.get('rows'):yield value['ref']
+            value=list(value.values())
+        if isinstance(value,list):
+            for child in value:yield from pages(child)
+    inputs=[json.loads(w['input'][-1]['content']) for w in wires]
+    assert [list(pages(d)) for d in inputs]==[[],['t0'],['t1'],['t0','t1']]
     assert r.tables['t2']['inputs']==['t0','t1']
     assert r.tables['t2']['rows']==[[100,1,1],[200,3,1],[201,1,1],[202,1,1]]
 

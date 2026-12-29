@@ -63,13 +63,19 @@ async def wire_window(timer, run, role):
 def role_contract(schema, product):
     """Immutable wire schema and stable system prefix, never user data."""
     contract=schema.model_json_schema()
+    if not product:
+        # The historical bounded campaign has no workspace authoring or objective controls.
+        for key in ('updates','reviews','unresolved','addressed'):
+            contract.get('properties',{}).pop(key,None)
+        for name in ('Contribution','ResearchReview'):
+            contract.get('$defs',{}).pop(name,None)
     if product and schema.__name__ in ('Acquisitions','Strategy','Assignment'):
         for field in ('pick','lookups','rank','after_pick','focus','revisit','search','source'):
             contract['properties'].pop(field,None)
-        contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext')}
+        contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext','SupportingGoal')}
         if schema.__name__ in ('Strategy','Assignment'):
             props=contract['properties']
-            contract['properties']={k:props[k] for k in ('approach','deliverable','reinterpret','retrieve','use_history','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
+            contract['properties']={k:props[k] for k in ('approach','deliverable','supporting','retire_goals','reinterpret','retrieve','use_history','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
     def compact(v):
         if isinstance(v,dict):return {k:compact(x) for k,x in v.items() if k!='title' or not isinstance(x,str)}
         if isinstance(v,list):return [compact(x) for x in v]
@@ -135,6 +141,8 @@ async def complete(role, instructions, data, schema, run: Run):
     original_instructions = instructions
     shared = product is not None and providers.shared()
     metered = shared or getattr(product, 'selection', None) is not None
+    if product and not run.workspace.authorized(run,role,data):
+        raise Stop('research projection no longer accessible')
     if shared:
         from .processing import authorize
         authorize(run,data)
@@ -178,6 +186,8 @@ async def complete(role, instructions, data, schema, run: Run):
             contract=json.dumps(spec,separators=(',',':'))
         if product:
             instructions+=' Omit unused optional fields. Use only the property names and enum spellings below. No prose, comments or code fences outside the JSON object.'
+            if schema.__name__ in ('Navigate','SelectPassages'):
+                instructions+=' Optional updates:[{topic,text,evidence}] for concise findings, relevant contrasts or limitations in your own words. No quotes. Reference retained pN, measured tN, or wN for window ID N kept now. To revise your finding set op, target fN, base revision and basis.'
             if schema.__name__=='Action':
                 if data.get('format_errors'):
                     instructions+=' For multiline SQL or Python the sql or code value may also be a JSON array of up to 512 source lines, joined with newline. Keep each line a JSON string. Prefer one simple operation.'
@@ -422,8 +432,8 @@ async def complete(role, instructions, data, schema, run: Run):
                     if reason!='stop' or not isinstance(content,str) or not content.strip():
                         raise ResponseSchemaError('model_output_incomplete')
                     if re.search(r'(?i)</?(?:think|reasoning)>',content):raise Stop('invalid_model_output')
-                    if re.fullmatch(r'INSPECT(?: t[0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
-                        request={k:int(v) for k,v in re.findall(r'(t\d+):(\d+)',content)}
+                    if re.fullmatch(r'INSPECT(?: [ft][0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
+                        request={k:int(v) for k,v in re.findall(r'([ft]\d+):(\d+)',content)}
                         run.event('model_operation',role=role,operation='inspect')
                         return schema(inspect=request)
                     if signal:=re.fullmatch(r'REVIEW (o(?:[0-9]|1[0-5])) (scope|identity|method|measurement|source)',content.strip()):
@@ -468,7 +478,7 @@ async def complete(role, instructions, data, schema, run: Run):
                     role_object = responses.restore(role_object,contract)
                 if product and schema.__name__=='Action' and isinstance(role_object,dict) and role_object.get('tool')=='finish' and not any(k in role_object for k in ('refusal','error','denied')):
                     refs=role_object.get('input_artifacts')
-                    role_object={'tool':'finish'}  # surplus summary isn't a result or new evidence
+                    role_object={'tool':'finish','updates':role_object.get('updates',[])}
                     if isinstance(refs,list) and len(refs)<=12 and all(isinstance(v,str) and v in run.tables for v in refs):
                         role_object['input_artifacts']=refs  # optional focus only, never admission
                 if product and isinstance(role_object,dict) and role_object.keys()-schema.model_fields.keys() and not any(k in role_object for k in ('refusal','error','denied')):
@@ -492,14 +502,14 @@ async def complete(role, instructions, data, schema, run: Run):
                     run.event('model_operation',role=role,operation='retrieve')
             if run.diagnostics:
                 # Structured decisions only, never an envelope, hidden reasoning, or protected passage text.
-                fields=value.model_dump(exclude_unset=True)
+                fields=value.model_dump(exclude_unset=True,exclude={'updates','reviews','annotations'})
                 if role=='semantic_interpreter':
                     # Free-form understanding may repeat personal or prior-turn details.
                     fields={'present':sorted(fields)}
                 if role=='judge' and 'notes' in fields:
                     fields['notes']=[{k:v for k,v in note.items() if k!='summary'} for note in fields['notes']]
                 if role=='planner' and product:
-                    for key in ('approach','deliverable','reinterpret'):fields.pop(key,None)
+                    for key in ('approach','deliverable','supporting','reinterpret'):fields.pop(key,None)
                     if fields.get('retrieve'):fields['retrieve']=list(fields['retrieve'])
                 if role=='composer':fields={'lead_count':len(fields.get('lead',[])),'order':fields.get('order',[])}
                 run.event('role_decision',role=role,decision=fields)

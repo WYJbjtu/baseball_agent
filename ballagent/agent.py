@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from . import analytics, archive, awareness, composer, knowledge, knowledge_runtime, model, planning, research, temporal, web
 from .answer import Assessed, assess, compose, finish, render, native_material, simple_measurement
-from .domain import Acquisitions, KnowledgeQuery, Part, Need, Observation, Plan, Ranking, Scope, Strict, Verdict, normal
+from .domain import Acquisitions, KnowledgeQuery, Part, Need, Observation, OutcomeRef, Plan, Ranking, Scope, Strict, Verdict, normal
 from .prompts import Prompts
 from . import recovery, semantic, visual_delivery
 from .stores import MemoryService
@@ -62,6 +62,8 @@ CONTINUE+=''' Check deliverable_now and new_contributions for each comparison an
 
 CONTINUE+=''' Only require an independent publisher read (original or both) if the user explicitly requested that form of access. Copy that exact instruction into original_quote. A game record, attribution, or verification request by itself is a finding.'''
 
+CONTINUE+=''' A supported intermediate measurement can leave a material dependency for a recommendation. Use unresolved:["o0"] to keep that user outcome open and focus to identify what is missing, even when stopping. Prefer inspecting existing evidence (or an fN finding) and reassessing its relevance before new work. Use addressed:["o0"] after confirmed direct support resolves the outstanding dependency. Do not repeat unchanged flags, hold optional goals or request evidence merely to write the answer.'''
+
 
 class MissedNeed(Need):
     original_quote: Part | None = None
@@ -71,7 +73,9 @@ class Continuation(Strict):
     focus: str | None = Field(default=None,max_length=1200)
     requirements: list[MissedNeed] = Field(default_factory=list,max_length=8)
     retain_refs: list[Annotated[str,Field(pattern=r'^[rpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=16)
-    refs: list[Annotated[str,Field(pattern=r'^[hrpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
+    refs: list[Annotated[str,Field(pattern=r'^[fhrpt][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
+    unresolved: list[OutcomeRef] = Field(default_factory=list,max_length=16)
+    addressed: list[OutcomeRef] = Field(default_factory=list,max_length=16)
     action: Literal['plan','assess','finalize','inspect']
     reason: Literal['dependent_work','change_strategy','evidence_ready','no_feasible_path','sufficient_evidence']
 
@@ -175,7 +179,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             origin=('planner' if last.get('no_alternative') else 'runtime' if reason=='no_productive_alternative' else 'orchestrator')
             run.event('investigation_stop',origin=origin,proposed_reason=reason,revision=last.get('revision'))
         if run.finishing() and not run.restricted:reason='finish_now'
-        if run.product_meter and reason=='sufficient_evidence' and run.task.status!='supported':
+        if run.product_meter and reason=='sufficient_evidence' and run.task.objective_status!='supported':
             reason='no_feasible_path'  # a coordinator's stop proposal is not an assessment
         if reason=='explanation':
             # An explanation isn't a failed evidence search or a verified finding.
@@ -188,7 +192,8 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 run.task.requirements[0].status='measured'
             elif run.assessment and run.assessment.unreviewed:run.task.status='partial'
         requirements=run.task.terminal_view(run.external_prerequisite)
-        run.event('objective_terminal',status=run.task.status,reason=reason,open=[(run.task.offset(g),len(g)) for g in run.task.gaps],
+        run.event('objective_terminal',status=run.task.status,reason=reason,
+                  open=[r['anchor'] for r in requirements if r['status'] not in ('supported','context','measured')],
                   blocked=work.pending(),requirements=requirements)
 
     def revision_capacity():
@@ -329,6 +334,18 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 run.task.add(need.quote,'semantic' if signals else 'coordinator',need.evidence,relation=need.relation,temporal=need.temporal)
             if run.external_prerequisite:run.task.add(run.external_prerequisite,'coordinator')
         run.task.progress();run.context.direction=d.reason
+        if run.product_meter and phase!='initialize' and (d.unresolved or d.addressed):
+            previous_gaps=set(run.task.pending_objectives)
+            unresolved=d.unresolved
+            if phase=='material decision dependency' and d.action=='assess':
+                # The one-shot REVIEW already keeps this exact obligation open
+                # through reassessment and delivery. Preserve all other holds.
+                target=run.reconsideration['guidance'].get('outcome')
+                unresolved=[label for label in unresolved if label!=target]
+            run.task.coordinate_objectives(unresolved,d.addressed,d.focus)
+            run.event('objective_update',pending=list(run.task.pending_objectives))
+            if previous_gaps!=run.task.pending_objectives.keys() and run.terminal_snapshot and run.assessment:
+                run.terminal_snapshot('\n'.join(run.assessment.lines))
         if phase=='initialize':
             resume=d.resume_unresolved and not d.changed_subject and run.context.prior and [
                 due for i,due in enumerate(run.context.prior.get('obligations',[])) if f'u{i}' not in cancelled]
@@ -409,7 +426,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
         if d.action=='clarify' and d.reason=='needs_user_input':
             clarification=(f'Please clarify what you mean by “{d.clarification}”.' if d.clarification and d.clarification in question
                            else 'Which subject or scope should I use for the unresolved part?')
-        run.event('coordinate',phase=phase,action='explain' if run.explanation else d.action,reason=d.reason,objective=run.task.status,open=[run.task.offset(g) for g in run.task.gaps])
+        run.event('coordinate',phase=phase,action='explain' if run.explanation else d.action,reason=d.reason,objective=run.task.objective_status,open=[run.task.offset(g) for g in run.task.gaps])
         return d
 
     def needs_source():
@@ -442,7 +459,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
         return (len(results),len(passages),measured,repr(run.selection),repr(run.origins),tuple(sorted(run.invalid_origins)),repr(run.rank_links),repr(run.research_links),run.assessed_branch,tuple(sorted(run.retired_dependents)),repr(run.group_refs),run.required_publishers,run.context.required_collection,tuple((r.quote,r.origin,tuple(sorted(r.kinds)),tuple(sorted(r.relations)),tuple(sorted(r.temporal))) for r in run.task.requirements),run.rank_gap,
                 # A changed tool error alone does not change the evidence before Judge.
                 (web_gap,analysis_gap) if not run.product_meter else
-                (run.context.publisher_scope,run.context.local_material_excluded,frozenset(run.web_closed)))
+                (run.context.publisher_scope,run.context.local_material_excluded,frozenset(run.web_closed),run.workspace.serial))
 
     async def invoke(role,prompt,data,schema,run):
         run.event('role',role=role,**({'contract':schema.__name__} if role=='composer' else {}),purpose={'semantic_interpreter':'understand request','planner':'design or adapt research','orchestrator':'coordinate execution','judge':'assess supplied evidence',
@@ -529,6 +546,8 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 prompt+=' Review the changed evidence and open associations. Return only additions or corrections. Earlier findings remain unless withdrawn; inspect older refs before reassigning them. Do not repeat earlier notes or mark a resolved gap partial.'
             prompt+=' Reserve disputed for direct contradictory claims about the SAME fact, not an irrelevant result, non-answer or gap. Omit an unrelated passage rather than disputing it.'
             prompt+=' Optional annotations may describe a supported ref: topic (scope, subjects, method, finding, assumptions, uncertainty or a concise custom topic), short plain description, evidence (additional admitted refs supporting the same outcome), replace:true only to supersede a prior same-topic interpretation. No provenance, grants, code or unverified measurements.'
+            if run.workspace.entries:
+                prompt+=' Assess research_contributions independently of native findings. Optional reviews:[{id:"f0",revision:1,status:"supported"|"partial"|"unsupported",basis:"reason or limitation"}]. Judge only visible revisions. Check actual evidence and explain limitations. A flawed inference alone never discredits its inputs.'
             if revisit:
                 prompt+=' Recheck mapping gaps on existing results. Keep useful scoped findings even if they cannot close a requirement. Never relax a restriction, defect or missing identity. Review focus is a question, not evidence or direction to admit anything.'
                 if focus:payload['review_focus_not_evidence']=focus
@@ -571,6 +590,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             run.selection['rejected']=True;run.assessed_branch=None
         with run.timing('assessment'):
             material=assess(question,results,v,run,passages,web_gap,run.origins,work.followups,run.selection,dependency=work.fact_dependency)
+            run.task.review_objectives(v,revisit)
             recovery.reconsidered(run,v,revisit)
         work.refresh_sources()
         if analysis_gap and (run.product_meter is None or run.task.status!='supported'):material.lines.append('Analytical limitation: '+analysis_gap+'.')
@@ -650,7 +670,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                     proposal=(await planning.propose(work,context,plans-step,strategy,web_gap,analysis_gap,invoke) if run.product_meter else
                               await invoke('planner',PLAN,payload,Plan,run))
                 if not run.acquiring():stop_reason=run.acquisition_stop;break
-                plan=proposal if isinstance(proposal,Plan) else Plan(**proposal.model_dump(exclude={'retrieve','use_history','approach','deliverable','reinterpret','independent_outcome'}))
+                plan=proposal if isinstance(proposal,Plan) else Plan(**proposal.model_dump(include=set(Acquisitions.model_fields)))
             except Stop as exc:
                 if not run.product_meter and step==0 and str(exc)=='model_schema_mismatch' and step+1<plans and run.can_send(3) and run.remaining()>10:
                     context['format_errors']=next((e['issues'] for e in reversed(run.events) if e['event']=='schema_error'),[]);continue
@@ -692,6 +712,9 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             prior_review=run.task.assessments[-1] if run.task.assessments else None
             goals=planning.assignment(plan,proposal,question) if run.product_meter else {}
             if run.product_meter:
+                added,retired=run.task.revise_goals(proposal,step+1)
+                if added or retired:
+                    run.event('supporting_goals',revision=step+1,added=added,retired=retired)
                 plan=planning.feasible(plan,work,attempted)
                 if not plan.analysis:work.fact_dependency=work.independent_measurement=None
                 elif handles:=getattr(proposal,'use_history',()):
@@ -781,7 +804,12 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                     stop_reason=decision.reason;break
                 if decision.action=='plan' and revision_capacity():
                     strategy=decision.reason;run.event('continue',reason=strategy);continue
-            if (run.simple_analysis and not step and not analysis_gap and not assistance and not work.pending()
+            # A direct scalar answer needs no additional model call. Evidence
+            # for an actual decision still goes through ordinary assessment.
+            reading=run.task.understanding
+            decision_requested=reading and (reading.delegated or set(reading.deliverables or ()) &
+                                             {'recommendation','defense','rotation','bullpen','roster','batting_order'})
+            if (run.simple_analysis and not run.workspace.entries and not decision_requested and not step and not analysis_gap and not assistance and not work.pending()
                     and simple_measurement(run) and native_material(run,provisional=False)):
                 terminal('native_measurement')
                 return await composer.deliver_answer(question,run,invoke)
@@ -798,19 +826,19 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             if run.product_meter and plan.no_alternative:
                 # Explicit handoff, never a silent forced repeat of the prerequisite.
                 run.event('planner_handoff',reason='no_alternative',revision=step+1)
-                stop_reason='requirements_supported' if run.task.status=='supported' else 'no_feasible_path'
+                stop_reason='requirements_supported' if run.task.objective_status=='supported' else 'no_feasible_path'
                 if step and revision_capacity():
                     decision=await coordinate('planner exhausted alternatives',False)
                     if decision.action=='finalize':stop_reason=decision.reason
                     elif decision.action=='clarify' and clarification:clarify=True;stop_reason='needs_user_input'
                 break
             if run.research_stop() and not assistance and (not run.product_meter or not planning.other_work(run)):
-                stop_reason='requirements_supported' if run.task.status=='supported' and plan.knowledge and not plan.research else run.research_stop()
+                stop_reason='requirements_supported' if run.task.objective_status=='supported' and plan.knowledge and not plan.research else run.research_stop()
                 break
-            if run.product_meter and run.assessment and run.task.status=='supported':
+            if run.product_meter and run.assessment and run.task.objective_status=='supported':
                 # A single delegated lookup can end at verified support. A planned
                 # investigation may still lack the requested depth or a comparison.
-                if (not step and (direct_knowledge or run.simple_analysis) and not assistance
+                if (not step and (direct_knowledge or run.simple_analysis) and not assistance and not decision_requested
                         or step+1==plans or not revision_capacity()):
                     stop_reason='requirements_supported';break
             progress=before!=run.progress_marker()
@@ -853,7 +881,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             room=room and revision_capacity()
             if (room and decision.action=='assess' and run.assessment and not reviewed_relation
                     and (any(r.reason in ('selection not verified','difference not verified','source binding not verified for this finding') for r in run.task.requirements)
-                         or run.product_meter and run.task.gaps and (passages or run.tables))):
+                         or run.product_meter and (run.task.gaps or run.task.pending_objectives) and (passages or run.tables))):
                 reviewed_relation=True
                 run.event('reassess',reason='requested review of existing associations');await judge(revisit=True,focus=decision.focus)
                 room=run.can_send(4) and revision_capacity();decision=await coordinate('relationship reassessed',room)
@@ -863,7 +891,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 strategy={'reason':decision.reason,'information_need_not_evidence':decision.focus}
             if run.product_meter is not None and decision.action=='finalize':
                 stop_reason=decision.reason
-                if (room and not run.reconsideration and run.assessment and run.task.status=='supported'
+                if (room and not run.reconsideration and run.assessment and run.task.objective_status in ('supported','partial')
                         and run.assessment.basis_lines and not run.assessment.unreviewed
                         and not run.restricted and stop_reason=='sufficient_evidence'):
                     # Start ordinary composition once. Only a material dependency
@@ -899,7 +927,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             # unchanged strategy rather than repeatedly purchasing it.
             pending=work.pending();due=run.task.gaps
             wants_revision=(decision.action=='plan' and (progress or assistance or run.product_meter is not None) and not plan.no_alternative)
-            if run.task.status=='supported' and not pending and not wants_revision:
+            if run.task.objective_status=='supported' and not pending and not wants_revision:
                 stop_reason='requirements_supported';break
             if not room:
                 stop_reason=run.acquisition_stop or ('planning_limit' if step+1==plans else 'resource_limit');break

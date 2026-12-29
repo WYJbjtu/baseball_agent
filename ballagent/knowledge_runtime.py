@@ -368,10 +368,9 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
     try:
         store=kb.Knowledge();st=store.path.stat();run.remaining()
         key=(q,caller,collection,tuple(sorted((filters or {}).items())),sources(run),_dictionary_tables(run),st.st_dev,st.st_ino,st.st_mtime_ns)
-        cache=run.context.guidance_refs
-        if key not in cache and len(cache)>=16:
-            for other in list(cache):
-                if other[0] is baseball_hints:del cache[other]
+        # Explicit lookups are private to their caller. A busy specialist
+        # cannot consume another role's cache or its lookup capacity.
+        cache=run.workspace.lane(caller).guidance
         if key in cache:
             cached=True;rows=[store.inspect(ref) for ref in cache[key]];reads=len(rows)
             if any(r is None or sources(run) is not None and r['source'] not in sources(run) for r in rows):raise ValueError('context revision unavailable')
@@ -415,6 +414,11 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
 
 def inspect_task(run,ref,caller,*,visual=False,offset=0):
     """Resolve a request artifact, never an arbitrary corpus read at composition."""
+    if not visual and re.fullmatch(r'f[0-9]{1,3}',ref):
+        if item:=run.workspace.read(run,caller,ref):
+            run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
+            return {'ref':ref,**item}
+        return None
     if caller in ('orchestrator','planner','judge') and not visual and re.fullmatch(r'h[0-9]{1,3}',ref):
         from .continuity import retrieve
         ref=retrieve(run,ref,caller)
@@ -441,7 +445,10 @@ def inspect_task(run,ref,caller,*,visual=False,offset=0):
         from .artifacts import inspect_page
         if ref not in run.tables:return None
         run.event('reference_inspect',caller=caller,purpose='context',ref=ref,offset=offset)
-        tab=run.tables[ref];budget=3200 if caller=='planner' else 16000
+        from .lab import input_restriction
+        tab=run.tables[ref]
+        if input_restriction(run,tab):return None
+        budget=3200 if caller in ('planner','web_research','orchestrator') else 16000
         if offset and not tab.get('local_only') and len(tab['rows'])==1 and any(isinstance(v,(list,dict)) for v in tab['rows'][0]):
             return inspect_page(ref,tab,nested_offset=offset,limit=1,budget=budget)
         return inspect_page(ref,tab,offset=offset,limit=12 if caller=='planner' else 64,budget=budget)
@@ -451,7 +458,7 @@ def inspect_task(run,ref,caller,*,visual=False,offset=0):
     if ref[0]=='p':
         from .source_http import PROVIDERS
         if row.knowledge and (not ready(run) or not _permitted_definition(run,row.knowledge.get('ref','')) or sources(run) is not None and row.knowledge['source'] not in sources(run)):return None
-        if (caller=='planner' or row.fetched_from in PROVIDERS) and not source_allowed(run,row):return None
+        if (caller in ('planner','analytics','web_research') or row.fetched_from in PROVIDERS) and not source_allowed(run,row):return None
     run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
     return row.native()
 
@@ -501,7 +508,7 @@ def planner_context(request, work, initial):
         reply['artifacts_untrusted']={ref:inspect_task(run,ref,'planner',offset=offset) or 'unknown or unavailable'
                                       for ref,offset in request.artifacts.items()}
     if request.assessments:
-        reply['assessments_not_evidence']={ref:run.task.inspect_assessment(ref) or 'unknown' for ref in request.assessments}
+        reply['assessments_not_evidence']={ref:(run.workspace.read(run,'planner',ref) if ref.startswith('f') else run.task.inspect_assessment(ref)) or 'unknown' for ref in request.assessments}
     if request.conversation:
         earlier=initial.get('earlier_turn',{}) if ctx.focus_question else {}
         # Only the selected, validated projection; never a transcript, other thread,

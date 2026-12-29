@@ -56,7 +56,8 @@ def fit_evidence(run, role, data, capacity):
                           page_unavailable='Retrieved but omitted for context capacity. Inspect fewer rows or columns in research.')
             run.event('inspection_omitted',role=role,reason='context_capacity',pages=deferred)
     requested={v.get('ref') for v in packet.get('requested_pages',())}
-    focus=set(run.analysis_focus) | requested
+    linked={ref for v in packet.get('requested_pages',()) if 'revision' in v for ref in v.get('evidence',())}
+    focus=set(run.analysis_focus) | requested | linked
     primary={next(iter(run.task.supporting_refs(r) or r.refs),None) for r in run.task.requirements}
     views={v['ref']:v for v in data.get('analysis_tables',[]) if not v.get('access')}
     sent=set();room=capacity-size(packet)-128
@@ -69,9 +70,14 @@ def fit_evidence(run, role, data, capacity):
             sources.sort(key=lambda row:row['ref'] not in fresh)
     # Don't let a run of small tables crowd out every source defining the
     # subject. Reserve the actual cost of one fitting citation, not a quota.
-    reserve=next((size(row)+12 for row in sources if size(row)+12<=room and not requested),0)
+    if writing and linked:
+        citations={c for v in packet['requested_pages'] for c in v.get('citations',())}
+        sources.sort(key=lambda row:row['citation'] not in citations)
+        reserve=min(room,sum(size(row)+12 for row in sources if row['citation'] in citations))
+    else:
+        reserve=next((size(row)+12 for row in sources if size(row)+12<=room and not requested),0)
     room-=reserve
-    for ref in sorted(reversed(views),key=lambda k:(k not in requested,k not in focus,k not in primary)):
+    for ref in sorted(reversed(views),key=lambda k:(k not in requested,k not in linked,k not in focus,k not in primary)):
         old=views[ref];tab=run.tables[ref]
         # Even the compact version preserves measured n, filters and grouping
         # metadata. The full original query is not a model-authored summary.
@@ -108,6 +114,13 @@ def fit_evidence(run, role, data, capacity):
     if writing:
         if data.get('basis_lines') and not packet['basis_lines']:return data  # genuinely no room
         packet['basis_lines'].sort()
+        for view in list(packet.get('requested_pages',())):
+            if 'revision' in view and not set(view['citations'])<=set(packet['basis_lines']):
+                packet['requested_pages'].remove(view)
+                omitted={'ref':view['ref'],'offset':0}
+                packet.setdefault('inspection_omitted',[]).append(omitted)
+                packet['page_unavailable']='Finding retrieved. Its full citation basis did not fit. Use visible evidence only.'
+                run.event('inspection_omitted',role=role,reason='citation_capacity',pages=[omitted])
         refs={v['ref'] for v in packet['analysis_tables']}
         catalog=data.get('presentation_options_not_evidence',{})
         choices=[s for s in catalog.get('compatible_selectors',()) if set(s.get('refs',[s.get('ref')]))<=refs]
@@ -165,7 +178,7 @@ class Prompts:
                                           'publisher_scope':r.context.publisher_scope,'collection':r.context.required_collection}}
         if r.product_meter:
             from .planning import summaries, table_index, deliverable_now
-            return {'phase':phase,'question':r.task.question,'objective_status':r.task.status,'requirements':r.task.view(),
+            return {'phase':phase,'question':r.task.question,'objective_status':r.task.objective_status,'requirements':r.task.view(),
                     'deliverable_now':deliverable_now(r,examples=True),
                     'analysis_inventory':table_index(r),'open_outcomes':[f'o{i}' for i,req in enumerate(r.task.requirements) if req.quote in r.task.gaps],
                     'resumed_user_requests':r.task.originals,'assessment_not_evidence':summaries(r),
@@ -209,6 +222,8 @@ class Prompts:
                             documents=[d for d in data.get('documents',()) if d['read']==data.get('document')])
         if self.run.product_meter:
             data={**data,**semantic.projection(self.run,role)}
+            if state:=self.run.task.objective_view():
+                data['objective_progress_not_evidence']=state
             if role in ('planner','orchestrator','composer') and self.run.context.deliverable:
                 data['feasible_deliverable_not_evidence']=self.run.context.deliverable
         if self.run.product_meter and role in ('orchestrator','planner'):
@@ -292,9 +307,9 @@ class Prompts:
             if role in ('planner','web_research') and self.run.entity_candidates:
                 data={**data,'player_candidates_not_membership':{k:v for k,v in list(self.run.entity_candidates.items())[-12:] if v}}
             if ctx.assistance:data={**data,'specialist_requests_not_evidence':ctx.assistance[-4:]}
-            if ctx.logical_fields and role!='analytics' and not selecting:
+            if ctx.logical_fields and role=='judge':
                 data={**data,'observed_logical_fields':{k:' '.join(v) for k,v in ctx.logical_fields.items()}}
-            if ctx.analysis_feedback:data={**data,'recent_analytical_limitations':ctx.analysis_feedback[-4:]}
+            if role=='analytics' and ctx.analysis_feedback:data={**data,'recent_analytical_limitations':ctx.analysis_feedback[-4:]}
             if self.run.team_candidates:data={**data,'club_names_not_membership':self.run.team_candidates}
             if role=='analytics':
                 data={**data,'external_research':{'available':web.available(self.run) if not self.run.research_stop() else [],'limitation':ctx.research_gap}}
@@ -383,6 +398,19 @@ class Prompts:
         original=data
         def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
         raw=encode(data)
+        # Leave room for assessed work before adding optional duplicate views.
+        # Explicitly requested pages retain the whole available window.
+        room_for_work=0
+        if (config and self.run.workspace.entries and role in ('judge','composer')
+                and not data.get('requested_pages') and schema.__name__ not in ('Proofread','VisualRepair')):
+            room_for_work=min(3600,config.context_bytes//8,
+                              len(encode(self.run.workspace.project(self.run,role,data,3600)))+8)
+            if len(raw)+room_for_work>config.context_bytes:
+                for key in ('playbook_not_evidence','knowledge_guidance_not_evidence','prior_methods_by_ref'):
+                    if key in data:
+                        data={k:v for k,v in data.items() if k!=key}
+                        raw=encode(data)
+                        if len(raw)+room_for_work<=config.context_bytes:break
         if config and len(raw)>config.context_bytes:
             # Historical discovery is optional. Never evict a requested page,
             # source lock or actual measurement to fit these secondary views.
@@ -431,7 +459,7 @@ class Prompts:
             # passage, add an unadmitted table, or substitute a partial row.
             from .artifacts import evidence_views, location_view, size
             views={v['ref']:v for v in data['analysis_tables']}
-            room=config.context_bytes-len(encode({**data,'analysis_tables':[]}))-256
+            room=config.context_bytes-len(encode({**data,'analysis_tables':[]}))-256-room_for_work
             smaller=evidence_views({k:self.run.tables[k] for k in views},max(0,room),method=role!='composer')
             for i,view in enumerate(smaller):
                 old=views[view['ref']]
@@ -442,7 +470,7 @@ class Prompts:
         if (config and len(raw)>config.context_bytes and role in ('judge','composer') and
                 (data.get('analysis_tables') or data.get('passages') or data.get('evidence_lines')
                  or data.get('requested_pages'))):
-            data=fit_evidence(self.run,role,data,config.context_bytes);raw=encode(data)
+            data=fit_evidence(self.run,role,data,config.context_bytes-room_for_work);raw=encode(data)
         if config and len(raw)>config.context_bytes and role in ('judge','composer') and original.get('requested_pages'):
             omitted=[{k:v[k] for k in ('ref','offset') if k in v} for v in original['requested_pages']]
             self.run.event('inspection_omitted',role=role,reason='context_capacity',pages=omitted)
@@ -456,10 +484,16 @@ class Prompts:
         pair_tokens=[]
         if config and role in ('judge','composer') and data.get('analysis_tables'):
             from .comparison import enrich
-            tables,pair_tokens=enrich(r,role,data['analysis_tables'],config.context_bytes-len(raw))
+            tables,pair_tokens=enrich(r,role,data['analysis_tables'],max(0,config.context_bytes-len(raw)-room_for_work))
             data={**data,'analysis_tables':tables}
             raw=encode(data)
         if config and schema.__name__ not in ('Proofread','VisualRepair'):
+            if extra:=r.workspace.project(r,role,data,config.context_bytes-len(raw)):
+                enriched={**data,**extra}
+                if len(encoded:=encode(enriched))<=config.context_bytes:
+                    data,raw=enriched,encoded
+                else:
+                    r.event('research_projection_omitted',role=role,reason='context_capacity')
             from .enrichment import visible
             if notes:=visible(r,role,data):
                 enriched={**data,'judge_interpretations_not_evidence':notes}
@@ -488,6 +522,7 @@ class Prompts:
                     **({'citations':data['basis_lines']} if 'basis_lines' in data else {}))
         if config:
             from .continuity import trace_projection
+            r.workspace.projected(r,role,data)
             trace_projection(r,role,data)
         r.event('prompt_context',role=role,contract=schema.__name__,size=len(raw),
                 **({'judge_passage_refs':[v['ref'] for v in data.get('passages',[]) if isinstance(v,dict) and 'ref' in v]}

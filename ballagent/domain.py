@@ -245,15 +245,22 @@ class PlanningContext(Strict):
     dataset: Literal['parquet','postgres'] | None = None
     years: list[Annotated[int,Field(ge=1876,le=2100)]] = Field(default_factory=list,max_length=12)
     fields: list[Annotated[str,Field(pattern=r'^(?:[a-z][a-z0-9_]{0,62}\.)?[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)
-    artifacts: dict[Annotated[str,Field(pattern=r'^[hptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
-    assessments: list[Annotated[str,Field(pattern=r'^[aoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
+    artifacts: dict[Annotated[str,Field(pattern=r'^[fhptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
+    assessments: list[Annotated[str,Field(pattern=r'^[faoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
     conversation: bool = False
+
+
+class SupportingGoal(Strict):
+    outcome: Annotated[str,Field(pattern=r'^o(?:[0-9]|1[0-5])$')]
+    need: str = Field(min_length=1,max_length=180)
 
 
 class Assignment(Acquisitions):
     # Current assignment only; these are never user requirements or evidence.
     use_history: list[Annotated[str,Field(pattern=r'^h[0-9]{1,3}$')]]=Field(default_factory=list,max_length=12)
     independent_outcome: Annotated[str,Field(pattern=r'^o[0-9]{1,2}$')] | None = None
+    supporting: list[SupportingGoal] = Field(default_factory=list,max_length=4)
+    retire_goals: list[Annotated[str,Field(pattern=r'^g[0-9]{1,2}$')]] = Field(default_factory=list,max_length=8)
     approach: str | None = Field(default=None,max_length=320)
     deliverable: str | None = Field(default=None,max_length=600)
 
@@ -303,7 +310,7 @@ FindingLabel = Annotated[str,Field(min_length=1,max_length=600)]
 OutcomeRef = Annotated[str,Field(pattern=r'^o(?:[0-9]|1[0-5])$')]
 
 
-Inspection = dict[Annotated[str,Field(pattern=r'^t[0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
+Inspection = dict[Annotated[str,Field(pattern=r'^[ft][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
 
 
 class AssessmentNote(Strict):
@@ -313,6 +320,65 @@ class AssessmentNote(Strict):
     defect: Literal['measurement','interpretation','population','method','identity','permission','artifact'] | None = None
     columns: list[Annotated[str,Field(min_length=1,max_length=128)]] | None = Field(default=None,max_length=40)
     summary: Annotated[str,Field(min_length=1,max_length=300)]
+
+
+class Contribution(Strict):
+    """Plain authored content only. Each revision addresses one prior version."""
+    op: Literal['add','extend','qualify','correct','supersede','withdraw']='add'
+    target: str | None = Field(default=None,pattern=r'^f[0-9]{1,3}$')
+    base: int | None = Field(default=None,ge=1,le=8)
+    topic: str = Field(default='',max_length=64)
+    text: str = Field(default='',max_length=900)
+    evidence: list[Annotated[str,Field(pattern=r'^[trpw][0-9]{1,3}$')]]=Field(default_factory=list,max_length=12)
+    details: dict[Annotated[str,Field(pattern=r'^[a-z][a-z_]{0,31}$')],
+                  Annotated[str,Field(min_length=1,max_length=240)]]=Field(default_factory=dict,max_length=8)
+    basis: str = Field(default='',max_length=240)
+
+    @model_validator(mode='after')
+    def description_only(self):
+        if self.details.keys() & {'id','revision','author','verified','access','origin','source','evidence',
+                                  'inputs','digest','provenance','processing','local_only','permission','png','local_knowledge_build',
+                                  'register_identity','statcast_competition_years_not_census','pitches_all_null'}:
+            raise ValueError('reserved metadata')
+        if any(not v.isprintable() or '://' in v or '`' in v for v in
+               (self.topic,self.text,self.basis,*self.details.values())):
+            raise ValueError('use plain research text')
+        return self
+
+
+class ResearchReview(Strict):
+    id: str = Field(pattern=r'^f[0-9]{1,3}$')
+    revision: int = Field(ge=1,le=8)
+    status: Literal['supported','partial','unsupported']
+    basis: str = Field(min_length=1,max_length=280)
+
+
+def independent(items,model):
+    """Malformed optional changes cannot poison a valid tool request or verdict."""
+    valid=[]
+    if isinstance(items,list):
+        for item in items[:8]:
+            try:valid.append(model.model_validate(item))
+            except ValidationError:continue
+    return valid
+
+
+class Contributor(Strict):
+    updates: list[Contribution] = Field(default_factory=list,max_length=8)
+
+    @field_validator('updates',mode='before')
+    @classmethod
+    def valid_updates(cls,items):
+        return independent(items,Contribution)
+
+
+class Reviewer(Strict):
+    reviews: list[ResearchReview] = Field(default_factory=list,max_length=8)
+
+    @field_validator('reviews',mode='before')
+    @classmethod
+    def valid_reviews(cls,items):
+        return independent(items,ResearchReview)
 
 
 class Annotation(Strict):
@@ -333,7 +399,7 @@ class Annotation(Strict):
         return value
 
 
-class TableReview(Strict):
+class TableReview(Reviewer):
     annotations: list[Annotation] = Field(default_factory=list,max_length=6)
     @model_validator(mode='before')
     @classmethod
@@ -345,7 +411,7 @@ class TableReview(Strict):
         return value
 
     notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
-    inspect: dict[Annotated[str,Field(pattern=r'^[ht][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
+    inspect: dict[Annotated[str,Field(pattern=r'^[fht][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
     repair: str | None = Field(default=None,max_length=480)  # concrete missing computation, not a new user requirement
     temporal: dict[OutcomeRef,TemporalBasis] = Field(default_factory=dict,max_length=16)
     referent: CitedSubject | None = None
@@ -385,7 +451,7 @@ class Verdict(Strict):
             return None
 
 
-class ProductVerdict(Verdict):
+class ProductVerdict(Verdict,Reviewer):
     annotations: list[Annotation] = Field(default_factory=list,max_length=6)
     notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
     repair: str | None = Field(default=None,max_length=480)

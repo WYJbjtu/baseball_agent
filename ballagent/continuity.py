@@ -164,6 +164,7 @@ def archive(history,run,question,prior):
                 'native_tables':memo.get('native_tables',{}),'processing':processing(),
                 'question':question,'decision':run.context.editorial_decision,
                 'follows':prior.get('request'),'subject_request':prior.get('subject_request',run.id),'invalid':{}}
+        if memo.get('research_content'):record['research_content']=memo['research_content']
         entries.append(record)
     entries.extend(history)
     invalid=invalid_origins(run,entries)

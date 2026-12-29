@@ -4,6 +4,7 @@ from time import monotonic
 from datetime import UTC, datetime
 from .domain import Result
 from .state import Task
+from .workspace import Workspace
 from .stores import WorkingContext
 from uuid import uuid4
 from collections.abc import Callable
@@ -100,7 +101,7 @@ class Run:
     tools_left: int = 6
     web_left: int = 8  # includes index handshake, failed DNS, robots and documents
     # Request-local acquisition artifacts. Never reorder or recycle document slots.
-    results: list[Result] = field(default_factory=list, repr=False)
+    workspace: Workspace = field(default_factory=Workspace,repr=False)
     origins: dict[int,list[int]] = field(default_factory=dict, repr=False)
     selection: dict | None = None
     rank_gap: str | None = None
@@ -111,14 +112,12 @@ class Run:
     provider_candidates: dict[str,Document] = field(default_factory=dict,repr=False)
     provider_refs: dict[str,int] = field(default_factory=dict,repr=False)  # newest version; older refs remain valid
     discoveries: list[Discovery] = field(default_factory=list, repr=False)
-    passages: list[Passage] = field(default_factory=list, repr=False)
     prior_originals: frozenset[Passage] = field(default_factory=frozenset, repr=False)  # accepted memory imports, not fresh fetches
     search_session: str | None = field(default=None, repr=False)
     web_closed: set[str] = field(default_factory=set)
     analysis_attempts: dict = field(default_factory=dict,repr=False)  # request-local receipt or error, not repeated scans
     entity_candidates: dict = field(default_factory=dict,repr=False)  # directory facts, not proof of an external relationship
     team_candidates: dict = field(default_factory=dict,repr=False)  # terminology, never player IDs or roster facts
-    tables: dict = field(default_factory=dict, repr=False)  # tN -> native bounded analytical artifact
     pg_inventory: dict | None = field(default=None, repr=False)
     diagnostics: bool = False
     last_pg: dict | None = None
@@ -172,6 +171,22 @@ class Run:
     finish_signal: object | None = field(default=None,repr=False)
     finish_started: float | None = None
     live: Callable | None = field(default=None,repr=False)
+
+    # Native executors and legacy readers share the same objects. No second registry.
+    @property
+    def tables(self):return self.workspace.tables
+
+    @tables.setter
+    def tables(self,value):self.workspace.tables=value
+
+    @property
+    def results(self) -> list[Result]:return self.workspace.results
+
+    @property
+    def passages(self) -> list[Passage]:return self.workspace.passages
+
+    @passages.setter
+    def passages(self,value):self.workspace.passages=value
 
     @contextmanager
     def timing(self, stage):

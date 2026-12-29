@@ -666,6 +666,9 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
     if getattr(verdict,'annotations',None):
         from . import enrichment
         enrichment.append(run,verdict)
+    if run.product_meter:
+        run.workspace.assess(run,getattr(verdict,'reviews',()))
+        run.workspace.checkpoint(run)
     return run.assessment
 
 

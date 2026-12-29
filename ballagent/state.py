@@ -40,6 +40,76 @@ class Task:
     unassigned: dict[str,tuple[str,...]] = field(default_factory=dict)  # unresolved relationship, ambiguous outcome mapping
     understanding: Understanding | None = None  # advisory; never replaces user anchors
     visuals: list[dict] = field(default_factory=list)  # private user requests, not compiled selectors
+    # Planner's optional research needs and Orchestrator's unpaid deliverables
+    # have different owners and lifetimes. Neither edits a factual assessment.
+    supporting_goals: dict[str,dict] = field(default_factory=dict)
+    pending_objectives: dict[str,dict] = field(default_factory=dict)
+
+    def revise_goals(self, proposal, revision):
+        """Stable gN handles cannot retire user requirements or be reassigned."""
+        retired=[]
+        for ref in getattr(proposal,'retire_goals',()):
+            goal=self.supporting_goals.get(ref)
+            if goal and 'retired' not in goal:
+                goal['retired']=revision
+                retired.append(ref)
+        added=[]
+        active={(g['outcome'],key(g['need'])) for g in self.supporting_goals.values() if 'retired' not in g}
+        for item in getattr(proposal,'supporting',()):
+            need=' '.join(item.need.split())
+            target=(item.outcome,key(need))
+            if (not key(need) or int(item.outcome[1:])>=len(self.requirements)
+                    or target in active or len(active)>=8 or len(self.supporting_goals)>=80):
+                continue
+            ref=f'g{len(self.supporting_goals)}'
+            self.supporting_goals[ref]=dict(outcome=item.outcome,need=need,proposed=revision)
+            added.append(ref)
+            active.add(target)
+        return added,retired
+
+    def coordinate_objectives(self, unresolved, addressed, focus=None):
+        """Only a later, explicit direct association can clear a material gap."""
+        for i,req in enumerate(self.requirements):
+            label=f'o{i}'
+            if label in unresolved and req.status!='context':
+                prior=self.pending_objectives.get(label,{})
+                issue=' '.join((focus or prior.get('focus','')).split())
+                if len(issue)>250:issue=issue[:249]+'…'
+                self.pending_objectives[label]=dict(assessment=req.assessment,direct=self.supporting_refs(req),focus=issue)
+            elif label in addressed and (gap:=self.pending_objectives.get(label)):
+                if gap.get('confirmed') and gap['basis']<=set(self.supporting_refs(req)):
+                    del self.pending_objectives[label]
+
+    def review_objectives(self, verdict, revisit):
+        for label,gap in self.pending_objectives.items():
+            req=self.requirements[int(label[1:])]
+            explicit=verdict.findings.get(label,()) or verdict.findings.get(req.quote,())
+            direct=set(self.supporting_refs(req))
+            if gap.get('confirmed') and not gap['basis']<=direct:
+                gap.pop('confirmed')
+                gap.pop('basis')
+            fresh=direct.intersection(explicit)
+            if fresh and req.assessment!=gap['assessment'] and (revisit or fresh.difference(gap['direct'])):
+                gap.update(confirmed=req.assessment,basis=fresh)
+
+    @property
+    def objective_status(self):
+        return 'partial' if self.pending_objectives and self.status=='supported' else self.status
+
+    def objective_view(self):
+        view={}
+        if active:={k:v.copy() for k,v in self.supporting_goals.items() if 'retired' not in v}:
+            view['supporting_goals']=active
+        if self.pending_objectives:
+            view['unresolved_deliverables']={label:{k:v for k,v in gap.items() if k in ('assessment','confirmed')}
+                                             for label,gap in self.pending_objectives.items()}
+            issues={}
+            for label,gap in self.pending_objectives.items():
+                if issue:=gap.get('focus'):
+                    issues.setdefault(issue,[]).append(label)
+            if issues:
+                view['material_gaps']=[dict(outcomes=labels,focus=issue) for issue,labels in list(issues.items())[-4:]]
+        return view
 
     @property
     def labels(self):
@@ -98,6 +168,10 @@ class Task:
 
     def terminal_view(self,external_prerequisite):
         requirements=self.view(diagnostic=True)
+        for view in requirements:
+            if view['id'] in self.pending_objectives and view['status'] in ('supported','context'):
+                # Retain the original temporal, relation and evidence obligations.
+                view.update(status='partial',reason='material dependency unresolved')
         if external_prerequisite:
             for req,view in zip(self.requirements,requirements):
                 if key(req.quote)==key(external_prerequisite):view['external_prerequisite']=True
@@ -151,7 +225,10 @@ class Task:
     def inspect_assessment(self, ref):
         """Latest matching assessment, or an explicitly named revision. No artifact bodies."""
         for item in reversed(self.assessments):
-            if ref==item['id']:return item
+            if ref==item['id']:
+                # Authored text has its own dependency and access checks.
+                # A historical assessment ID must never bypass those checks.
+                return {k:v for k,v in item.items() if k not in ('research_reviews','annotations')}
             notes=[n for n in item.get('notes',()) if ref in (n['outcome'],n.get('ref'))]
             findings={k:v for k,v in item['requirements'].items() if k==ref or ref in v['refs'] or
                       ref in v['failed'] or ref in v['disputed'] or any(n['outcome']==k for n in notes)}
@@ -176,4 +253,5 @@ class Task:
 
     def close(self,reason):
         self.progress();self.terminal=reason
+        self.status=self.objective_status
         if self.status=='open':self.status='blocked' if reason in ('needs_user_input','dependency_unavailable') else 'unanswered'

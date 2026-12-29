@@ -603,6 +603,10 @@ If the latest question asks what slang means, give the likely referent (name the
     if editorial.scope(run) & {'recommendation','rotation','bullpen','roster','batting_order','defense'}:
         prompt+=' Judge fit to the actual objective, including the most consequential opportunity cost. Contrast a plausible alternative and say what evidence or assumption could reverse the choice. Distinguish usage, ability and availability. Individual rates and aggregate descriptions cannot establish a scoring or win gain without an executed model.'
     if 'play_analysis' in editorial.scope(run):prompt+=editorial.PLAY
+    if run.workspace.entries:
+        prompt+=' Use research_contributions as assessed interpretations. Explain the decisive reasoning, weigh alternatives and keep qualifications. Cite the supplied native citations, never fN. A partial assessment supports only its stated scope. For a missing finding use INSPECT f0:0 with its actual ref.'
+    if data.get('analysis_tables'):
+        prompt+=' Use clear statistical labels based on what was measured, never raw expressions. Explain custom measures and denominators. A row count alone is not plate appearances or games.'
     article_prompt=prompt
     catalog={}
     if not run.finishing():
@@ -626,7 +630,7 @@ If the latest question asks what slang means, give the likely referent (name the
         if any(t.get('recorded_starts') for t in data.get('analysis_tables',())):
             prompt+=' For recorded orders use the cited recorded_starts in exact slot order. Give the requested game facts concisely. No extra history or speculative strategy. Venue, handedness, defensive positions, usual lineups and intent each need specific support.'
         if guide:
-            prompt+=' For a central comparison use a compatible measurement selector near the finding, even when optional. Prefer players with exact ref and rows, omitting metrics for checked defaults. Use identity only for identification. Avoid repeated portraits, redundant tables and decorative views. Use boards for meaningful spatial decisions. Never imply a component successfully rendered.'
+            prompt+=' Choose a visual only if it clarifies the conclusion. Select the exact relevant columns and rows. If a selector loses scope, use prose or a compact Markdown table. Use identity only for identification. Avoid repeated portraits, redundant tables and decorative views. Use boards for meaningful spatial decisions. Never imply a component successfully rendered.'
         if data.get('analysis_tables'):
             prompt+=' For AVG and other measurements with verified_counts_by_measure, n must be one of its listed count columns; empty means omit measured n. Overall row counts can exceed measured n.'
         if any('location_summary' in v for v in data.get('analysis_tables',[])):
@@ -754,7 +758,7 @@ historical claims or additional choices. Stop when the explanation is complete.'
             with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'composer',draft.inspect)
             # An unknown, private or out-of-range page supplies no evidence.
             # Still spend the one permitted follow-up on writing, not a dump.
-            if not any(v.get('rows') or v.get('structured_sample') or v.get('figure') for v in extra['requested_pages']):
+            if not any(v.get('rows') or v.get('structured_sample') or v.get('figure') or v.get('revision') for v in extra['requested_pages']):
                 extra={'inspection_complete':True,'requested_pages':[],'page_unavailable':'Use already supplied evidence only.'}
             data={**data,**extra}
             draft=await call('composer',prompt+' Give the complete answer now. No further inspections.',data,Article,run)
