@@ -212,6 +212,13 @@ def checked_catalog(root,store=None):
     if (not plan['selection'] or plan['process']['format']!=FORMAT
             or set(plan['log_inputs'])!=(set(plan['selection']) if plan['logs'] else set())):
         raise ValueError('invalid edition plan')
+    from . import mart_schema
+    mart=plan.get('mart')
+    if mart is not None and (mart.get('version')!=mart_schema.VERSION or mart.get('schema')!=mart_schema.SCHEMA
+            or not plan.get('defense') or not plan.get('register')
+            or mart['inputs'].keys()!=mart_schema.FIELDS.keys()
+            or any(pins.keys()!=plan['selection'].keys() for pins in mart['inputs'].values())):
+        raise ValueError('invalid mart contract')
     extension=plan.get('defense')
     inputs={}
     expected_files=set()
@@ -239,13 +246,19 @@ def checked_catalog(root,store=None):
                     raise ValueError('raw snapshot mismatch')
         part_id=sha256(raw.encode([plan['process'],receipts])).hexdigest()
         extra=[name for name,pins in inputs.items() if y in pins]
+        if mart:extra.extend(mart_schema.FIELDS)
         expected_files.update(manifest['files'])
         if (manifest['partition']!=part_id or manifest['files']!=file_manifest(root,year,plan['logs'],extra)):
             raise ValueError('edition checksum mismatch')
         for name in ['pitches',*DERIVED,*extra]+(['logs'] if plan['logs'] else []):
             path=root/filename(name,year); meta=pq.read_metadata(path)
             expected=manifest[name]['rows'] if name in ('logs',*extra) else manifest['checks'][name]
-            if name in extra:
+            if name in mart_schema.FIELDS:
+                pin=mart_schema.pin(manifest,name)
+                if (not expected or mart['inputs'][name][y]!=pin
+                        or meta.metadata[b'mart_input'].decode()!=pin):
+                    raise ValueError('unbound mart partition')
+            elif name in extra:
                 pin=inputs[name][y]
                 if name=='fielding' and (pin!=fielding_input(manifest)
                         or meta.metadata[b'zip_sha256'].decode()!=manifest['logs']['zip_sha256']
@@ -273,7 +286,7 @@ def checked_catalog(root,store=None):
     if {p.name for p in root.glob('*.parquet')}!=expected_files:
         raise ValueError('unexpected serving partitions')
     return raw.encode(dict(inputs=sha256(raw.encode([plan,manifests])).hexdigest(),partitions=partitions,
-                           log_inputs=plan['log_inputs'],**({'defense':inputs} if inputs else {}),directory=raw.digest(root/'directory.json') if plan.get('register') else None))
+                           log_inputs=plan['log_inputs'],**({'mart':mart} if mart else {}),**({'defense':inputs} if inputs else {}),directory=raw.digest(root/'directory.json') if plan.get('register') else None))
 
 
 def verify(root,store=None,*,archives=None,register=None,logs=None):
@@ -294,6 +307,22 @@ def verify(root,store=None,*,archives=None,register=None,logs=None):
             if logs and raw.digest(logs/filename('logs',y))!=expected:raise ValueError('log input mismatch')
         if register and pins!={raw.digest(register)}:raise ValueError('register mismatch')
     return seal
+
+
+def attach_logs(path,temp,year,part_id,pin):
+    meta=pq.read_metadata(path)
+    if meta.metadata[b'pitch_file_sha256'].decode()!=raw.digest(temp/filename('pitches',year)):
+        raise ValueError('crosswalk built against a different pitch edition')
+    from .retrosheet import CREDIT
+    with pq.ParquetFile(path) as source: table=source.read()
+    if raw.digest(path)!=pin or table.column_names!=LOG_FIELDS or meta.metadata.get(b'credit')!=CREDIT.encode():
+        raise ValueError('unreviewed log layout or missing credit')
+    dates=table['game_date'].to_pylist()
+    if not dates or min(dates).year!=year or max(dates).year!=year: raise ValueError('misfiled logs')
+    binding={b'partition':part_id.encode(),b'foundation':FORMAT.encode(),b'relation':b'logs',
+             b'log_input':pin.encode(),b'first':str(min(dates)).encode(),b'last':str(max(dates)).encode()}
+    pq.write_table(table.replace_schema_metadata(table.schema.metadata | binding),temp/path.name,compression='zstd')
+    return {'rows':meta.num_rows,**{k:meta.metadata[k.encode()].decode() for k in ('zip_sha256','register_sha256','pitch_file_sha256')}}
 
 
 def build(store, out, years, *, as_of=None, reuse=None, logs=None, names=None):
@@ -325,19 +354,7 @@ def build(store, out, years, *, as_of=None, reuse=None, logs=None, names=None):
         else:
             report=build_year(store,temp,year,receipts,part_id)
         if logs:
-            path=logs/filename('logs',year); meta=pq.read_metadata(path)
-            if meta.metadata[b'pitch_file_sha256'].decode()!=raw.digest(temp/filename('pitches',year)):
-                raise ValueError('crosswalk built against a different pitch edition')
-            from .retrosheet import CREDIT
-            with pq.ParquetFile(path) as source: table=source.read()
-            if raw.digest(path)!=pins[year] or table.column_names!=LOG_FIELDS or meta.metadata.get(b'credit')!=CREDIT.encode():
-                raise ValueError('unreviewed log layout or missing credit')
-            dates=table['game_date'].to_pylist()
-            if not dates or min(dates).year!=year or max(dates).year!=year: raise ValueError('misfiled logs')
-            binding={b'partition':part_id.encode(),b'foundation':FORMAT.encode(),b'relation':b'logs',
-                     b'log_input':pins[year].encode(),b'first':str(min(dates)).encode(),b'last':str(max(dates)).encode()}
-            pq.write_table(table.replace_schema_metadata(table.schema.metadata | binding),temp/path.name,compression='zstd')
-            report['logs']={'rows':meta.num_rows,**{k:meta.metadata[k.encode()].decode() for k in ('zip_sha256','register_sha256','pitch_file_sha256')}}
+            report['logs']=attach_logs(logs/filename('logs',year),temp,year,part_id,pins[year])
         report.update(partition=part_id,files=file_manifest(temp,year,bool(logs)))
         raw.write_atomic(checkpoint,raw.encode(report))
         print(year,report['checks'],flush=True)

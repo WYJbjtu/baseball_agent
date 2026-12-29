@@ -76,6 +76,9 @@ def affordances(columns,relations=()):
     if observed:=[p for k,p in FIELDERS.items() if has(k)]:
         direct.append('defensive IDs ('+' '.join(observed)+')')
         if has('game_pk'):derived.append('distinct games seen per position')
+    from .mart_schema import FIELDS
+    if curated:=sorted(set(relations).intersection(FIELDS)):
+        direct.append('persistent materializations (inspect_schema): '+', '.join(curated))
     if 'fielding' in relations:direct.append('fielding: defensive starts, outs by position and scoring credits')
     if 'logs' in relations:direct.append('logs: pitching starts and credited outs, batting slots')
     if fields & {'if_fielding_alignment','of_fielding_alignment'}:direct.append('defensive alignment')

@@ -24,13 +24,14 @@ def allowed_table(run,table):
     if table.get('source')=='Retrosheet':
         return retrosheet.available(run) and version.get('credit')==retrosheet.CREDIT
     if research():
-        from .foundation_reader import analytical_sources
+        from .foundation_reader import analytical_sources, MART
         if table.get('source') not in ('parquet','artifacts','python','native ranking'):return False
         origins=set(version.get('source_relations',()))
         if not origins or not origins<=analytical_sources(run):return False
         if version.get('packaged_retrosheet') and not retrosheet.available(run):return False
         if version.get('retrosheet') and not logs_allowed(run):return False
-        if 'fielding' in origins and not version.get('retrosheet'):return False
+        if origins & {'fielding',*MART} and not version.get('retrosheet'):return False
+        if 'player_identities' in origins and not version.get('register_identity'):return False
         if 'logs' in origins and not (version.get('retrosheet') or version.get('packaged_retrosheet')):return False
         return True
     if table.get('source') not in ('parquet','artifacts','python'):return False

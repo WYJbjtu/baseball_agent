@@ -454,7 +454,7 @@ def schema_views(work):
     if 'pitches' not in foundation_reader.analytical_sources(run):
         views.pop('postgres',None)
         if 'parquet' in views:
-            visible={'sample_years','relations','relation_columns','logs_span_all_competitions','logs_retro_team_to_team','game_score'}
+            visible={'materialized','curated_tables','sample_years','relations','relation_columns','logs_span_all_competitions','logs_retro_team_to_team','game_score'}
             views['parquet']={'pitches':[],**{k:v for k,v in views['parquet'].items() if k in visible}}
     return views
 
@@ -482,9 +482,12 @@ def tool(a,work,entities,defer=False):
     if a.zone and a.tool!='execute_sql':raise ToolError('zone is only available on execute_sql')
     if a.queries and a.tool!='resolve_entity':raise ToolError('queries is only for player identity searches')
     if a.tool=='list_datasets':
-        return {**catalog(run),'possibilities_not_evidence':{
-            source:{**view,'methods':awareness.affordances(view['pitches'],view.get('relations',{}))}
-            for source,view in schema_views(work).items()}}
+        views=schema_views(work)
+        for view in views.values():
+            view['methods']=awareness.affordances(view['pitches'],view.get('relations',{}))
+            for name in view.get('curated_tables',()):
+                view['relation_columns'][name]=' '.join(sql_tools.RELATIONS[name])
+        return {**catalog(run),'possibilities_not_evidence':views}
     if a.tool=='inspect_schema':
         source=a.source
         if source in (None,'auto'):
@@ -502,12 +505,17 @@ def tool(a,work,entities,defer=False):
             cols=index[a.years[0]]['relations'][name]
             notes=sql_tools.DEFINITIONS | RELATION_NOTES.get(name,{})
             coverage={}
-            if name in foundation_reader.DEFENSE_PINS:
+            if name in foundation_reader.DEFENSE_PINS or name in foundation_reader.MART:
                 for y in a.years:
                     measured=index[y]['defensive_coverage'][name]
                     coverage[y]={'rows':measured['rows'],'non_null':{
                         k:n for k,n in measured['non_null'].items() if not a.columns or k in a.columns}}
-            return {name:cols,**({'coverage_not_evidence':coverage} if coverage else {}),'grain':'gid, retro_team, retro_id' if common() else GRAINS[name],'fields':{k:notes[k] for k in cols if not a.columns or k in a.columns}}
+            if name in foundation_reader.MART:
+                from .mart_schema import JOINS
+                coverage_info = {'joins':JOINS[name]}
+            else:
+                coverage_info = {}
+            return {name:cols,**coverage_info,**({'coverage_not_evidence':coverage} if coverage else {}),'grain':'gid, retro_team, retro_id' if common() else GRAINS[name],'fields':{k:notes[k] for k in cols if not a.columns or k in a.columns}}
         result={'pitches':cols,'players':{'player_id':'integer','player_name':'text'} if source=='postgres' else None,
                 'units':{k:v for k,v in sql_tools.DEFINITIONS.items() if k in cols and (not a.columns or k in a.columns)},
                 'possibilities_not_evidence':awareness.affordances(cols,{name for y in index.values() for name in y['relations']})}
@@ -524,7 +532,7 @@ def tool(a,work,entities,defer=False):
             if (field not in fields or relation not in foundation_reader.analytical_sources(run)
                     or common() and field in ('player_id','game_pk')):
                 return 'unknown or unavailable field; see inspect_schema'
-            if relation in foundation_reader.DEFENSE_PINS:
+            if relation in foundation_reader.DEFENSE_PINS or relation in foundation_reader.MART:
                 years=a.years or ((run.source_catalog or {}).get('archive',{}).get('listed_partition_years') or [])[-12:]
                 if not any(relation in entry['relations'] for entry in foundation_reader.inventory(work,years).values()):
                     return 'unknown or unavailable field; see inspect_schema'

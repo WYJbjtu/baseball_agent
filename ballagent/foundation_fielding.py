@@ -104,6 +104,19 @@ def fielding_input(manifest):
     return sha256(raw.encode([VERSION,manifest['logs'],manifest['partition']])).hexdigest()
 
 
+def annual_table(dest,archives,year,report):
+    path=archives/f'{year}csvs.zip'
+    with ZipFile(path) as archive:
+        participants=pq.read_table(dest/f'logs_{year}.parquet')
+        data=project(archive,int(year),participants)
+    if raw.digest(path)!=report['logs']['zip_sha256']:raise ValueError('changed source')
+    return data.replace_schema_metadata({
+        'credit':CREDIT,'source':f'https://www.retrosheet.org/downloads/{year}/{year}csvs.zip',
+        'first':participants.schema.metadata[b'first'],'last':participants.schema.metadata[b'last'],
+        'version':VERSION,'fielding_input':fielding_input(report),
+        'zip_sha256':report['logs']['zip_sha256'],'register_sha256':report['logs']['register_sha256']})
+
+
 def extend(base,archives,out,*,savant=None,register=None):
     """Copy the seven immutable inputs without relinking or decoding pitch rows."""
     if out.exists() or out.is_symlink():raise FileExistsError(out)
@@ -123,16 +136,7 @@ def extend(base,archives,out,*,savant=None,register=None):
         for year in plan['selection']:
             report=json.loads((base/f'{year}.json').read_bytes())
             for name in report['files']:shutil.copyfile(base/name,dest/name)
-            path=archives/f'{year}csvs.zip'
-            with ZipFile(path) as archive:
-                participants=pq.read_table(dest/f'logs_{year}.parquet')
-                data=project(archive,int(year),participants)
-            if raw.digest(path)!=report['logs']['zip_sha256']:raise ValueError('changed source')
-            records={'fielding':data.replace_schema_metadata({
-                'credit':CREDIT,'source':f'https://www.retrosheet.org/downloads/{year}/{year}csvs.zip',
-                'first':participants.schema.metadata[b'first'],'last':participants.schema.metadata[b'last'],
-                'version':VERSION,'fielding_input':fielding_input(report),
-                'zip_sha256':report['logs']['zip_sha256'],'register_sha256':report['logs']['register_sha256']})}
+            records={'fielding':annual_table(dest,archives,year,report)}
             if savant and year in advanced:records['savant_defense']=serving_table(savant,int(year))
             for name,table in records.items():
                 meta=table.schema.metadata

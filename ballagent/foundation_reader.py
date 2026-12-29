@@ -10,8 +10,11 @@ import stat
 import pyarrow as pa
 
 from .providers import common
-from . import archive, retrosheet
+from . import archive, retrosheet, mart_schema
 from .foundation_catalog import FIELDERS, GRAINS, LOG_FIELDS, NATIVE, PITCHES, PITCH_FLAGS, REALS, RELATIONS, TEXT
+
+
+MART = frozenset(mart_schema.FIELDS)
 
 
 def read_at(directory, name, limit):
@@ -32,6 +35,8 @@ def catalog(directory):
 
 def compatible(schema,name):
     """Closed physical contracts. A filename or arbitrary metadata is not schema review."""
+    if name in MART:
+        return schema.equals(mart_schema.schema(name),check_metadata=False)
     if name=='logs':
         from .foundation_logs import LOG_SCHEMA
         return schema.equals(LOG_SCHEMA,check_metadata=False)
@@ -72,12 +77,15 @@ def validate(directory,table,year,name):
     if index['partitions'].get(str(year))!=stamp:raise ValueError('unsealed partition')
     if name=='logs' and index['log_inputs'].get(str(year))!=meta[b'log_input'].decode():
         raise ValueError('unsealed log partition')
+    if name in MART and index['mart']['inputs'][name][str(year)]!=meta[b'mart_input'].decode():
+        raise ValueError('unsealed mart partition')
     if name in DEFENSE_PINS and index['defense'][name].get(str(year))!=meta[DEFENSE_PINS[name]].decode():
         raise ValueError('unsealed defense partition')
 
 
 def logs_allowed(run):
-    return (os.getenv('BASEBALL_FOUNDATION_LOGS')=='1' and retrosheet.available(run,fielding=run.context.local_source=='fielding')
+    return (os.getenv('BASEBALL_FOUNDATION_LOGS')=='1' and retrosheet.available(
+            run,fielding=run.context.local_source=='fielding',curated=run.context.local_source in MART)
             and (not run.context.local_material_excluded or
                  run.context.named_logs and run.context.publisher_scope is None))
 
@@ -90,8 +98,11 @@ def analytical_sources(run):
     ctx=run.context
     if ctx.publisher_only or ctx.required_collection:return set()
     eligible={'logs'} if common() else {'pitches',*RELATIONS}
-    if not logs_allowed(run):eligible.difference_update(('logs','fielding'))
-    if ctx.local_source=='statcast':eligible.difference_update(('logs','fielding','savant_defense'))
+    if not logs_allowed(run):eligible.difference_update(('logs','fielding',*MART))
+    if 'player_identities' in eligible:
+        from .foundation_names import enabled
+        if not enabled(run):eligible.discard('player_identities')
+    if ctx.local_source=='statcast':eligible.difference_update(('logs','fielding','savant_defense',*MART))
     if ctx.local_source in (None,'archive','statcast'):return eligible
     return eligible & {ctx.local_source}
 
@@ -109,6 +120,9 @@ def partition(table, name):
         return None
     if name=='savant_defense' and (meta.get(b'savant_processors')!=b'existing+research'
                                    or meta.get(b'savant_version')!=b'1'):return None
+    if name in MART and (meta.get(b'credit')!=retrosheet.CREDIT.encode()
+                         or not re.fullmatch(rb'[0-9a-f]{64}',meta.get(b'mart_input',b''))):
+        return None
     if name=='fielding' and meta.get(b'credit')!=retrosheet.CREDIT.encode():return None
     return key.decode()
 
@@ -162,11 +176,11 @@ def inventory(work, years):
                     try:
                         with archive.relation_file(work.root,year,relation) as (tab,_):
                             if partition(tab,relation)==stamp:
-                                if relation in ('logs','fielding'):
+                                if relation in ('logs','fielding',*MART):
                                     dates=[date.fromisoformat(tab.schema_arrow.metadata[k].decode()) for k in (b'first',b'last')]
                                     if any(d.year!=year for d in dates): continue
                                     summary['logs_span']=list(map(str,dates))
-                                if relation in DEFENSE_PINS:
+                                if relation in DEFENSE_PINS or relation in MART:
                                     summary.setdefault('defensive_coverage',{})[relation]=dict(
                                         rows=numeric(tab.metadata.num_rows),
                                         non_null={k:tab.metadata.num_rows-sum(
@@ -218,7 +232,9 @@ def overview(work,years):
     gaps=[dict(years=list(span),fields=' '.join(fields)) for span,fields in empty.items()]
     competition={code:[y for y,v in index.items() if code in v['observed']]
                  for code in sorted(set().union(*(v['observed'] for v in index.values())))}
-    return {'relations':relations,'relation_columns':{k:' '.join(RELATIONS[k]) for k in relations},
+    return {'relations':relations,'relation_columns':{k:' '.join(RELATIONS[k]) for k in relations if k not in MART},
+            **({'materialized': 'Persistent Retrosheet credits and observed identities. inspect_schema(query=relation) for fields and joins. Pool operands before rates.',
+                'curated_tables':sorted(MART.intersection(relations))} if MART.intersection(relations) else {}),
             'statcast_competition_years_not_census':competition,
             **({'pitches_all_null':gaps} if gaps else {}),
             'pitches_selection_keys':selection,**({'logs_span_all_competitions':logs,
@@ -240,7 +256,7 @@ def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
         stamp=partition(tab,'pitches')
         if stamp:
             stamps[y]=stamp
-            if relations-{'logs','fielding','savant_defense'} and (r:=coverage(tab,y)['observed'].get('R')):
+            if (relations-{'logs','fielding','savant_defense',*MART} or 'player_identities' in relations) and (r:=coverage(tab,y)['observed'].get('R')):
                 spans.setdefault('statcast_R',{})[y]=[r['first'],r['last']]
         for name in sorted(relations):
             if name=='pitches':
@@ -248,11 +264,11 @@ def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
             else:
                 part,handle=stack.enter_context(archive.relation_file(root,y,name))
                 if not stamp or partition(part,name)!=stamp: raise ValueError('unbound derived relation')
-                if name=='logs' or name in DEFENSE_PINS:
+                if name=='logs' or name in DEFENSE_PINS or name in MART:
                     meta=part.schema_arrow.metadata
                     if not isinstance(stamps[y],dict):stamps[y]={'partition':stamp}
-                    stamps[y][name]=meta[DEFENSE_PINS.get(name,b'log_input')].decode()
-                if name in ('logs','fielding'):
+                    stamps[y][name]=meta[b'mart_input' if name in MART else DEFENSE_PINS.get(name,b'log_input')].decode()
+                if name in ('logs','fielding',*MART):
                     dates=[date.fromisoformat(meta[k].decode()) for k in (b'first',b'last')]
                     if any(d.year!=y for d in dates) or dates[0]>dates[1]:raise ValueError('invalid logs interval')
                     spans.setdefault('logs_all',{})[y]=list(map(str,dates))
@@ -273,7 +289,7 @@ def bind(db, stack, root, years, relations, pitch_columns, *, logs_only=False):
             data=ds.FileSystemDataset([fmt.make_fragment(buffer)],schema,fmt)
             token=f'__ba_{name}_{y}'
             db.register(token,data)
-            bound=(f'season = {y}' if name in ('player_seasons','team_seasons','savant_defense') else
+            bound=(f'season = {y}' if name in ('player_seasons','team_seasons','savant_defense',*MART) else
                    f"game_date >= DATE '{y}-01-01' AND game_date < DATE '{y+1}-01-01'")
             statements[name].append(f'SELECT * FROM {token} WHERE {bound}')
     for name,arms in statements.items():

@@ -204,3 +204,12 @@ GRAINS.update(
     savant_defense=SAVANT_GRAIN)
 RELATION_NOTES = {'logs':LOG_NOTES,'fielding':FIELDING_NOTES,'savant_defense':SAVANT_NOTES}
 RELATIONS = {**DERIVED, 'logs':LOG_FIELDS, 'fielding':list(FIELDING_NOTES), 'savant_defense':SAVANT_FIELDS}
+
+# Reviewed materializations extend the same closed, permission-scoped catalog.
+from . import mart_schema
+
+RELATIONS.update({name:list(fields) for name,fields in mart_schema.FIELDS.items()})
+GRAINS.update(mart_schema.GRAINS)
+RELATION_NOTES.update({name:{k:f'{text} Unit: {unit}. {aggregation}'
+                             for k,(_,text,unit,aggregation) in fields.items()}
+                       for name,fields in mart_schema.FIELDS.items()})

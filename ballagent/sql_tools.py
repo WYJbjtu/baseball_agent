@@ -40,7 +40,8 @@ GROUP_FIELDS = set('''type pitch_name pitch_number game_year bb_type launch_spee
     team opponent role season entry_inning exit_inning observed_order completed first_outs_when_up
     pitcher_count batter_count game_number park_code gid retro_id retro_team retro_opponent is_home lineup_slot
     lineup_order is_pinch_hitter is_pinch_runner is_dh pitcher_order position position_number position_order started reported_start
-    board metric through_date qualifier unit opportunity_unit'''.split()) | set(FIELDERS)
+    board metric through_date qualifier unit opportunity_unit
+    bats throws primary_position is_pitcher reported_dh used_dh'''.split()) | set(FIELDERS)
 PLAYER_IDS = {'player_id','pitcher','batter','previous_pitcher','first_pitcher','first_batter',
               *FIELDERS,*(f'{prefix}on_{k}b' for prefix in ('','first_') for k in (1,2,3))}
 FILTER_FIELDS = {'game_type','pitch_type','stand','p_throws','pitching_team','batting_team','balls','strikes','inning','game_date','description'}
@@ -284,6 +285,8 @@ def method_notes(tree):
     if fields & {'pitch_number','previous_pitch_type','previous_description'}:
         notes.append('Sequence keys order recorded decisions, including automatic awards. Check sequence_ok, missing types and any substitutions before interpreting adjacent throws.')
     relations={t.name for t in tree.find_all(exp.Table)}
+    if foundation_reader.MART & relations:
+        notes.append('Materialized facts: pool numerators and denominators before computing rates. Keep game_type and team. Collapse positions before joining player totals. Games can overlap across clubs.')
     if 'fielding' in relations:
         notes.append('Defense by position: games overlap. Use COUNT(DISTINCT gid), team-listed started and fielding_outs / 3 for innings. Zero outs can be participation. Check missing catcher counts. Usage alone cannot grade defense.')
     if 'savant_defense' in relations:
@@ -521,7 +524,7 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         if pairs:=ratio_columns(tree):scope_info['ratio_columns']=pairs
         if not spatial_meta and not inputs and len(years)==1 and plain_aggregate(tree):scope_info['plain_aggregate']=True
     for n in tree.walk():
-        if isinstance(n,(exp.EQ,exp.In,exp.Like,exp.ILike)) and isinstance(n.this,exp.Column) and n.this.name.lower()=='player_name' and any(isinstance(v,exp.Literal) for v in [n.expression,*n.expressions]):
+        if isinstance(n,(exp.EQ,exp.In,exp.Like,exp.ILike)) and isinstance(n.this,exp.Column) and n.this.name.lower() in ('player_name','display_name','alternate_names') and any(isinstance(v,exp.Literal) for v in [n.expression,*n.expressions]):
             raise ToolError('resolve_entity first, then filter on the stable pitcher or batter MLBAM ID; player_name is only a label')
         if isinstance(n,(exp.EQ,exp.In)) and isinstance(n.this,exp.Column) and n.this.name.lower() in PLAYER_IDS:
             vals=[n.expression] if isinstance(n,exp.EQ) else n.expressions
@@ -538,7 +541,8 @@ def execute(source,sql,years,inputs,work,*,zone=None):
     if source!='artifacts' and not native:raise ToolError('use resolve_entity for directory searches')
     if native & RELATIONS.keys():
         scope_info['relations']=sorted(native)
-        if native & {'logs','fielding'}:scope_info['retrosheet']=True
+        if native & {'logs','fielding',*foundation_reader.MART}:scope_info['retrosheet']=True
+        if 'player_identities' in native:scope_info['register_identity']=True
     # Native pitch extracts stay worker-local. Only a grouped projection of
     # private inputs can be a processor-facing result. SQL still has full use
     # of intermediate records for joins, CTEs and downstream local work.

@@ -45,7 +45,7 @@ def _observed(tab, groups, year):
                 rows = [r for r in rows if str(r[indices['game_date']]).startswith(str(year)+'-')]
             elif group['years']!=[year]:
                 continue  # Pooled workload cannot identify a single season.
-        if group['relation']=='fielding' and 'player_id' in indices:
+        if group['relation'] in ('fielding','player_fielding_seasons','game_starting_lineups') and 'player_id' in indices:
             for row in rows:
                 pid = row[indices['player_id']]
                 if 'position' in indices:

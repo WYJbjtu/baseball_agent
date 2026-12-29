@@ -215,7 +215,7 @@ def _project(archive, year, players, pitches):
 
 def build_logs(year: int, pitches: Path, zip_path: Path, register: Path, out: Path) -> dict:
     """Stage one season from immutable local inputs; return aggregate validation counts and pins."""
-    if not 2015 <= year <= 2026 or zip_path.stat().st_size > 64 * 1024**2:
+    if not 2015 <= year <= 2100 or zip_path.stat().st_size > 64 * 1024**2:
         raise ValueError('unsupported season or oversized archive')
     pins = dict(zip_sha256=digest(zip_path), register_sha256=digest(register), pitch_file_sha256=digest(pitches))
     with ZipFile(zip_path) as archive:
@@ -239,7 +239,7 @@ def main(argv=None):
     parser.add_argument('--archives', type=Path, required=True, help='local YYYYcsvs.zip directory')
     parser.add_argument('--register', type=Path, required=True, help='operator-selected Chadwick register ZIP or cached Parquet')
     parser.add_argument('--out', type=Path, required=True, help='private logs staging directory')
-    parser.add_argument('--year', type=int, choices=range(2015, 2027), help='default: all 2015–2026 seasons')
+    parser.add_argument('--year', type=int, help='default: all 2015–2026 seasons')
     args = parser.parse_args(argv)
     for year in [args.year] if args.year else range(2015, 2027):
         stats = build_logs(year, args.pitches / f'mlb_statcast_{year}.parquet',

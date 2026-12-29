@@ -130,8 +130,10 @@ def test_research_rechecks_projection_on_both_wires(pin,with_log_slots,monkeypat
     monkeypatch.setenv('BASEBALL_PRODUCT_MODEL_ANALYTICS',pin)
     w=desk(with_log_slots)
     assert foundation_reader.analytical_sources(w.run)=={
-        'pitches','logs','appearances','plate_appearances','games','player_seasons','team_seasons','fielding','savant_defense'}
-    assert not {'fielding','savant_defense'} & lab.schema_views(w)['parquet']['relations'].keys()
+        'pitches','logs','appearances','plate_appearances','games','player_seasons','team_seasons','fielding','savant_defense',
+        'player_season_profiles','player_batting_seasons','player_pitching_seasons','player_fielding_seasons',
+        'club_seasons','game_summaries','game_starting_lineups'}
+    assert not {'fielding','savant_defense',*foundation_reader.MART} & lab.schema_views(w)['parquet']['relations'].keys()
     def query(sql):
         return lab.tool(lab.Action(tool='execute_sql',source='parquet',sql=sql,years=[2021]),w,{})
     private=query('SELECT release_speed FROM pitches')
