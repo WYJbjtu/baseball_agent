@@ -86,6 +86,10 @@ Start from public `9a077dccc8f424f9827d8786922eaf84e3fff18a`. Preserve the three
 
 Start from public `f2a5d1c6a724a9b9c3b82aa22de73c7135e2ee02`. Preserve four stages on that separate history with one exact `Development-Revision:` trailer per commit. The reviewed additions are `ballagent/{data_dictionary,mart,mart_build,mart_catalog,mart_check,mart_identity,mart_release,mart_schema,mart_sql}.py`, synthetic `tests/test_mart_{dictionary,serving,sql}.py`, the [operating guide](engineering/PERSISTENT_DATA_MART.md) and the [generated schema reference](engineering/DATA_DICTIONARY.md). Other changes cover existing runtime, tests and documentation. The documents include statistical definitions, aggregate verification findings and edition fingerprints. Keep private source archives, mappings, partitions, manifests, SQLite files, operational settings, receipts, temporary probes, ledgers, model requests and private ancestry out of the export.
 
+## Shared research workspace
+
+The reviewed update starts at public `036c41ad4c8629cb571533bf7be626450f5f94bc`. New shareable files are `ballagent/workspace.py`, `ballagent/metric_labels.py`, `tests/test_shared_workspace.py`, `tests/test_objective_progress.py`, `tests/test_metric_labels.py` and the [workspace guide](engineering/SHARED_RESEARCH_WORKSPACE.md). Other edits cover tracked runtime, presentation, tests and documentation. Keep archive ownership, workspace integration, visual semantics, inspection coverage and documentation as separate changes on the public parent with exact `Development-Revision:` trailers. Only aggregate synthetic measurements belong in the guide. Exclude live questions, private findings and evidence, intermediate files, replays, configuration, accounting, serving data, browser captures, credentials and development ancestry. Publication does not establish independent live acceptance.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

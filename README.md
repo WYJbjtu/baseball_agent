@@ -100,6 +100,8 @@ Use a durable **private** directory for real operations. Installation alone neve
 
 The [artifact lifecycle audit](docs/engineering/ARTIFACT_LIFECYCLE_AND_CONTRACT_AUDIT.md) traces the six original failure cases. The [revised lifecycle](docs/engineering/ARTIFACT_ARCHITECTURE_IMPROVEMENTS.md) covers checked retrieval, incremental enrichment, scoped corrections, late decision recovery and the local player-position lookup. The synthetic cases now check the revised behavior.
 
+The [shared research workspace](docs/engineering/SHARED_RESEARCH_WORKSPACE.md) explains how the conversational Desk retains native evidence, exchanges findings and assessments between independent role contexts, tracks unfinished decisions and selects meaningful statistical labels and visuals. It includes the offline request-size comparison and remaining limits on cross-turn reuse.
+
 The **Semantic Interpreter** reads the user's intent, expected depth and constraints separately from choosing how to investigate. The seven roles are not seven mandatory stages: an explanation can go straight from coordination to writing. For investigations, Planner revises what is feasible, Judge assesses the evidence, and Composer can report a useful partial result without treating an indirect measure as the requested one. See the [semantic handoff report](docs/engineering/SEMANTIC_INTERPRETER.md), [investigation and presentation review](docs/engineering/INVESTIGATION_COMPLETION.md) and [research yield and statistical delivery review](docs/engineering/RESEARCH_YIELD.md) for real-turn comparisons, costs and limitations.
 
 | Area | Start here |
