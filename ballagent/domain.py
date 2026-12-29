@@ -373,6 +373,16 @@ class Contributor(Strict):
 
 
 class Reviewer(Strict):
+    inspect: dict[Annotated[str,Field(pattern=r'^[fht][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
+    @model_validator(mode='before')
+    @classmethod
+    def inspection_first(cls, value):
+        # A page request need not pre-judge an unseen result. A final verdict
+        # still requires an explicit findings object.
+        if isinstance(value,dict) and value.get('inspect') and 'findings' not in value:
+            return {'findings':{}, **value}
+        return value
+
     reviews: list[ResearchReview] = Field(default_factory=list,max_length=8)
 
     @field_validator('reviews',mode='before')
@@ -401,17 +411,7 @@ class Annotation(Strict):
 
 class TableReview(Reviewer):
     annotations: list[Annotation] = Field(default_factory=list,max_length=6)
-    @model_validator(mode='before')
-    @classmethod
-    def inspection_first(cls, value):
-        # A page request need not pre-judge an unseen result. A final verdict
-        # still requires an explicit findings object.
-        if isinstance(value,dict) and value.get('inspect') and 'findings' not in value:
-            return {'findings':{}, **value}
-        return value
-
     notes: list[AssessmentNote] = Field(default_factory=list,max_length=16)
-    inspect: dict[Annotated[str,Field(pattern=r'^[fht][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
     repair: str | None = Field(default=None,max_length=480)  # concrete missing computation, not a new user requirement
     temporal: dict[OutcomeRef,TemporalBasis] = Field(default_factory=dict,max_length=16)
     referent: CitedSubject | None = None

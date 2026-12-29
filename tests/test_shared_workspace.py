@@ -211,3 +211,43 @@ def test_intervening_correction_refreshes_specialist_feedback(desk):
         return schema(tool='finish',input_artifacts=['t0'])
     asyncio.run(lab.analyze(w.question,w,role))
     assert r.workspace.serial==2 and 'Earlier wording' not in str(r.events)
+
+
+def test_parallel_edits_commit_in_order_and_cannot_lose_the_first_change(desk):
+    w=workbench(desk)
+    sql(w,'SELECT COUNT(*) AS n FROM pitches')
+    run=w.run
+    ws=run.workspace
+    ws.submit(run,'analytics',[Contribution(text='Original.',evidence=['t0'])])
+    async def race():
+        async def propose(wording):
+            base=ws.read(run,'analytics','f0')['revision']
+            await asyncio.sleep(0)
+            return Contribution(target='f0',base=base,op='qualify',text=wording)
+        changes=await asyncio.gather(propose('First.'),propose('Second.'))
+        ws.submit(run,'analytics',changes)
+    asyncio.run(race())
+    assert ws.read(run,'planner','f0')['text']=='Original. First.'
+    assert 'stale' in ws.lane('analytics').receipts[-1]['error']
+    assert ws.serial==2
+
+
+def test_requested_finding_needs_its_complete_citation_basis(desk):
+    from ballagent.prompts import fit_evidence
+    w=workbench(desk)
+    r=w.run
+    sql(w,'SELECT COUNT(*) AS n FROM pitches')
+    r.workspace.submit(r,'analytics',[Contribution(text='All pitch records.',evidence=['t0'])])
+    page=knowledge_runtime.inspection(r,'judge',ProductVerdict(inspect={'f0':0}).inspect)
+    Prompts(r,w,{}).build('judge',page,ProductVerdict)
+    answer.assess(w.question,[],ProductVerdict(findings={'o0':['t0']},reviews=[
+        dict(id='f0',revision=1,status='supported',basis='Row count only')]),r)
+    page=knowledge_runtime.inspection(r,'composer',{'f0':0})
+    data=dict(page,basis_lines=[1,2],evidence_lines=[dict(citation=2,text='Separate evidence.')])
+    limited=fit_evidence(r,'composer',data,3000)
+    assert not limited['requested_pages'] and limited['inspection_omitted']==[{'ref':'f0','offset':0}]
+    assert r.workspace.authorized(r,'composer',limited)
+    data['analysis_tables']=[{'ref':'t0','citation':1}]
+    complete=fit_evidence(r,'composer',data,5000)
+    assert complete['requested_pages'][0]['text']=='All pitch records.'
+    assert 1 in complete['basis_lines'] and r.workspace.authorized(r,'composer',complete)

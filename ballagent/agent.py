@@ -547,7 +547,7 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             prompt+=' Reserve disputed for direct contradictory claims about the SAME fact, not an irrelevant result, non-answer or gap. Omit an unrelated passage rather than disputing it.'
             prompt+=' Optional annotations may describe a supported ref: topic (scope, subjects, method, finding, assumptions, uncertainty or a concise custom topic), short plain description, evidence (additional admitted refs supporting the same outcome), replace:true only to supersede a prior same-topic interpretation. No provenance, grants, code or unverified measurements.'
             if run.workspace.entries:
-                prompt+=' Assess research_contributions independently of native findings. Optional reviews:[{id:"f0",revision:1,status:"supported"|"partial"|"unsupported",basis:"reason or limitation"}]. Judge only visible revisions. Check actual evidence and explain limitations. A flawed inference alone never discredits its inputs.'
+                prompt+=' Assess research_contributions independently of native findings. Optional reviews:[{id:"f0",revision:1,status:"supported"|"partial"|"unsupported",basis:"reason or limitation"}]. Judge only visible revisions. For an omitted finding you may first request inspect:{"f0":0} once. Check actual evidence and explain limitations. A flawed inference alone never discredits its inputs.'
             if revisit:
                 prompt+=' Recheck mapping gaps on existing results. Keep useful scoped findings even if they cannot close a requirement. Never relax a restriction, defect or missing identity. Review focus is a question, not evidence or direction to admit anything.'
                 if focus:payload['review_focus_not_evidence']=focus
@@ -556,8 +556,9 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
                 prompt+=' No passage exists. Omit referent, disputed and source coverage. Player labels in tables are not passage indices.'
             if run.task.understanding and run.task.understanding.delegated:
                 prompt+=' A scoped case with its qualifying measurements can answer a delegated choice even if only a shortlist was returned. Require a census only for an explicit population claim. Test the selected case against the actual user constraints.'
+        inspectable=bool(table_only or (run.product_meter and run.workspace.entries))
         try:
-            if table_only:
+            if inspectable:
                 review=await invoke('judge',prompt,payload,contract,run)
                 if getattr(review,'inspect',None) and run.role_seconds('judge')>15:
                     with run.timing('artifact_inspection'):extra=knowledge_runtime.inspection(run,'judge',review.inspect)
@@ -581,11 +582,11 @@ async def ask(question:str,*,root:Path|None,run:Run,call=model.complete,previous
             # field on an earlier verdict cannot consume a later review's slot.
             run.event('review_correction')
             payload['format_errors']=next((e['issues'] for e in reversed(run.events) if e['event']=='schema_error'),[])
-            if table_only:payload['inspection_complete']=True
+            if inspectable:payload['inspection_complete']=True
             corrected=await invoke('judge',prompt+' No inspection. Omit referent unless grounded in a passage. Correct the JSON shape using format_errors. Each findings value is a list of strings, not indices or objects. Supply only actual supporting refs. Keep each note summary under 100 characters; do not enumerate results.',payload,contract,run)
-            if table_only and getattr(corrected,'inspect',None) and not corrected.findings:
+            if inspectable and getattr(corrected,'inspect',None) and not corrected.findings:
                 raise model.ResponseSchemaError('model_schema_mismatch')
-            v=(ProductVerdict(**corrected.model_dump(exclude_unset=True,exclude={'inspect'})) if table_only else corrected)
+            v=(ProductVerdict(**corrected.model_dump(exclude_unset=True,exclude={'inspect'})) if inspectable else corrected)
         if run.selection and 'verified_pick' in v.model_fields_set and not v.verified_pick:
             run.selection['rejected']=True;run.assessed_branch=None
         with run.timing('assessment'):

@@ -175,12 +175,14 @@ async def complete(role, instructions, data, schema, run: Run):
     prose=bool(config and role=='composer' and schema.__name__=='Article')
     fmt = {'type':'text'}
     if not prose and not native:
-        if product and schema.__name__=='TableReview':
+        if product and schema.__name__ in ('TableReview','ProductVerdict'):
             spec=json.loads(contract)
-            if not data.get('passages'):
+            if schema.__name__=='TableReview' and not data.get('passages'):
                 for k in ('referent','disputed'):spec['properties'].pop(k,None)
                 spec.get('$defs',{}).pop('CitedSubject',None)
-            if data.get('inspection_complete') or data.get('format_errors'):
+            if schema.__name__=='ProductVerdict' and not run.workspace.entries:
+                spec['properties'].pop('inspect',None)
+            elif data.get('inspection_complete') or data.get('format_errors'):
                 spec['properties'].pop('inspect',None)
                 instructions+=' The inspection opportunity is closed. Return findings now.'
             contract=json.dumps(spec,separators=(',',':'))
