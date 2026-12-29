@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from ballagent import aggregate, analytics, archive, lab, model, processing, product, providers, sql_tools
-from ballagent.domain import Lookup, Missing, Ranking, Scope
+from ballagent.domain import Lookup, Ranking, Scope
 from ballagent.execution import record
 from ballagent.product_composer import Article
 from ballagent.runtime import Stop
@@ -50,32 +50,32 @@ def test_typed_inputs_keep_verified_origins(desk,research,monkeypatch):
         with pytest.raises(Stop):processing.authorize(w.run,{})
 
 
-def test_typed_breakdown_withholds_each_singleton_and_keeps_denominators(desk,research):
+def test_typed_breakdown_preserves_singletons_and_denominators(desk,research):
     w=workbench(desk)
     w.question='Compare the pitches of Jane Able.'
     w.groups[aggregate.Aggregate(year=2021,players=('Jane Able',))]=False
     gap=analytics.drain_groups(w)
-    assert 'withheld value for mph, rpm' in gap and 'measured count 1' in gap
+    assert not gap
     row,=w.run.results
     from ballagent.answer import render
-    assert 'mph: withheld (n=1)' in render(row) and 'rpm: unmeasured (n=0)' in render(row)
+    assert 'mph: 90.0 (n=1)' in render(row) and 'rpm: unmeasured (n=0)' in render(row)
     assert row.value==row.samples==4
     cells={cell['pitch']:cell for cell in row.breakdown}
-    assert cells['FF']==dict(pitch='FF',rows=2,usage_pct=50.,mph=[None,1],rpm=[2200.,2])
-    assert cells['CU']==dict(pitch='CU',rows=1,usage_pct=25.,mph=[None,1],rpm=[None,0])
-    assert cells[None]==dict(pitch=None,rows=1,usage_pct=25.,mph=[None,1],rpm=[None,1])
+    assert cells['FF']==dict(pitch='FF',rows=2,usage_pct=50.,mph=[90.,1],rpm=[2200.,2])
+    assert cells['CU']==dict(pitch='CU',rows=1,usage_pct=25.,mph=[70.,1],rpm=[None,0])
+    assert cells[None]==dict(pitch=None,rows=1,usage_pct=25.,mph=[80.,1],rpm=[1900.,1])
     processing.authorize(w.run,dict(native_rows=[row.native()]))
 
 
-def test_typed_single_measure_stays_local_with_counts_available(desk,research):
+def test_typed_single_measure_and_ranking_report_counts(desk,research):
     w=workbench(desk)
     scope=Scope(year=2021,competition='regular',player='Jane Able',metric='pitch_speed',pitch='CU')
-    rejected=archive.lookup(desk,scope,w.run)
-    assert isinstance(rejected,Missing) and 'single-observation' in rejected.reason
+    reading=archive.lookup(desk,scope,w.run)
+    assert reading.value==70. and reading.samples==1
     assert archive.lookup(desk,scope.model_copy(update=dict(metric='pitch_rows')),w.run).value==1
     spec=Ranking(scope=Lookup(**scope.model_dump() | dict(player=None)),minimum=1,direction='highest',limit=2)
     rows,gap=archive.rank(desk,spec,w.run)
-    assert not rows and 'single-observation' in gap
+    assert not gap and [(row.player_id,row.value,row.samples) for row in rows]==[(102,78.,1),(101,70.,1)]
 
 
 @pytest.mark.parametrize('statement',[
@@ -87,14 +87,14 @@ def test_typed_single_measure_stays_local_with_counts_available(desk,research):
     'SELECT MEDIAN(release_speed) FROM pitches WHERE game_pk<2',
     'SELECT AVG(release_speed) FROM pitches UNION ALL SELECT AVG(release_speed) FROM pitches WHERE game_pk<2',
 ])
-def test_direct_singletons_are_opaque(desk,research,statement):
+def test_direct_singletons_are_inspectable(desk,research,statement):
     w=workbench(desk)
     table=sql(w,statement)
-    assert 'rows' not in table and 'one measured observation' in table['access']
-    assert not lab.retain_tables(w.run,w.run.tables)
+    assert table['rows'] and table['rows']==w.run.tables['t0']['rows']
+    assert lab.retain_tables(w.run,w.run.tables)['t0']['rows']==table['rows']
     processing.authorize(w.run,dict(analysis_tables=[table]))
     checked,=lab.tool(lab.Action(tool='inspect_artifact',input_artifacts=['t0']),w,{})
-    assert 'rows' not in checked
+    assert checked['rows']==table['rows'] and checked['method']==statement
 
 
 def test_direct_statistics_preserve_original_values_and_order(desk,research):
@@ -114,11 +114,12 @@ def test_direct_statistics_preserve_original_values_and_order(desk,research):
         assert 'rows' in sql(w,q)
 
 
-def test_repeating_a_pitch_across_joins_is_not_a_sample(staged,research):
+def test_repeating_a_pitch_across_joins_keeps_method_for_review(staged,research):
     w=sealed(staged)
     result=sql(w,"""SELECT p.game_pk,AVG(p.release_speed) AS v
                        FROM pitches p JOIN appearances q ON p.game_pk=q.game_pk GROUP BY 1""")
-    assert 'rows' not in result and 'one measured observation' in result['access']
+    assert [1,80.] in result['rows'] and [2,None] in result['rows']
+    assert 'JOIN appearances' in w.run.tables[result['ref']]['code']
 
 
 def test_production_profile_unchanged(desk):
@@ -189,7 +190,7 @@ def test_reconciliation_rejects_a_settled_wrong_identity(tmp_path,monkeypatch,re
 
 
 @pytest.mark.parametrize('projection', ['*', 'speed, sample', 'speed + 1 AS adjusted, sample', '*, sample + 1 AS extra'])
-def test_singleton_witness_survives_raw_and_grouped_ctes(desk,research,projection):
+def test_singleton_value_survives_raw_and_grouped_ctes(desk,research,projection):
     w=workbench(desk)
     table=sql(w,f"""WITH raw AS (
         SELECT pitcher,release_speed AS v,pitch_type FROM pitches WHERE game_type='R'
@@ -199,8 +200,8 @@ def test_singleton_witness_survives_raw_and_grouped_ctes(desk,research,projectio
         FROM raw GROUP BY GROUPING SETS ((pitcher),())
     )
     SELECT {projection} FROM grouped WHERE sample>=2 ORDER BY sample""")
-    assert 'rows' not in table and 'one measured observation' in table['access']
-    assert not lab.retain_tables(w.run,w.run.tables)
+    assert table['rows'] and table['rows']==w.run.tables['t0']['rows']
+    assert lab.retain_tables(w.run,w.run.tables)['t0']['rows']==table['rows']
 
 
 def test_filtered_projections_preserve_groups_and_do_not_expose_hidden_flags(desk,research):
@@ -214,25 +215,26 @@ def test_filtered_projections_preserve_groups_and_do_not_expose_hidden_flags(des
     result=sql(w,query+'SELECT * FROM projected WHERE sample>=2')
     assert result['columns']==['sample','value'] and result['rows']==[[2,95.]]
     assert sql(w,query+'SELECT *, sample+1 AS extra FROM projected WHERE sample>=2')['rows']==[[2,95.,3]]
-    assert 'rows' not in sql(w,query+'SELECT value FROM projected WHERE sample=1')
+    assert sql(w,query+'SELECT value FROM projected WHERE sample=1 ORDER BY value')['rows']==[[70.],[78.],[80.],[88.]]
     assert sql(w,query+'SELECT sample FROM projected WHERE sample=1')['rows']==[[1]]*4
 
 
-def test_joined_projected_pitch_key_must_still_show_reduction(staged,research):
+def test_joined_projected_pitch_key_needs_no_reduction(staged,research):
     w=sealed(staged)
     result=sql(w,"""WITH base AS (
         SELECT game_pk AS game_id,at_bat_number AS pa,pitch_number AS sequence_no,release_speed AS speed
         FROM pitches
     ) SELECT p.game_id,AVG(p.speed) AS v FROM base p
       JOIN appearances a ON p.game_id=a.game_pk GROUP BY 1""")
-    assert 'rows' not in result and 'one measured observation' in result['access']
+    assert [1,80.] in result['rows'] and [2,None] in result['rows']
+    assert 'JOIN appearances' in w.run.tables[result['ref']]['code']
 
 
-def test_selected_alias_cannot_hide_singleton_measurements(desk,research):
+def test_selected_alias_preserves_singleton_measurements(desk,research):
     w=workbench(desk)
     table=sql(w,"""WITH grouped AS (
         SELECT game_pk,AVG(release_speed) AS v,v+1 AS shifted FROM pitches GROUP BY 1
     ), projected AS (
         SELECT *,shifted+1 AS adjusted FROM grouped
     ) SELECT adjusted FROM projected""")
-    assert 'rows' not in table and 'one measured observation' in table['access']
+    assert [92.] in table['rows'] and [None] in table['rows']

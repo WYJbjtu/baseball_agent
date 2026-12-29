@@ -42,7 +42,7 @@ def milestone(event):
 
 
 def provisional(ref, table):
-    """Tiny local-desk sample of computed values, not prose, raw rows or a publisher excerpt."""
+    """Tiny numeric sample of a registered result for the local desk."""
     if table.get('local_only') or not table['rows']:return None
     fields=table['columns']
     # Never forward arbitrary text cells (including copied source content),

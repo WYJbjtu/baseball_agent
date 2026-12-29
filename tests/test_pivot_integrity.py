@@ -42,9 +42,11 @@ def test_paired_pivot_threshold_conflict_is_repairable(sample,style,statistic):
     pooled = query(style,statistic).replace('pitch_type, ','').replace('1,2,3','1,2')
     first = sql(sample,pooled+' ORDER BY pitcher')
     assert first['rows'][0][:2]==[101,3]
-    with pytest.raises(sql_tools.ToolError,match='No source group.+Pivot drops pitch_type'):
-        sql(sample,query(style,statistic))
-    assert set(sample.run.tables)=={'t0'}
+    flagged=sql(sample,query(style,statistic))
+    assert [101,2,93.] in flagged['rows'] and flagged['columns']==['pitcher','nr','speed']
+    assert any('No source group' in msg and 'Pivot drops pitch_type' in msg
+               for msg in flagged['population_checks'])
+    assert set(sample.run.tables)=={'t0','t1'}
     assert '__ba_pivot' not in sample.run.tables['t0']['executed']
     # Retaining the dimension is also valid. Apply the minimum per subgroup.
     separate=query(style,statistic).replace('g.pitcher','g.pitcher,g.pitch_type')
@@ -70,7 +72,9 @@ def test_paired_pivot_cross_join_and_reusable_sibling(sample):
         also_sql={'source':'parquet','years':[2021],'sql':'SELECT COUNT(*) AS n FROM pitches'})
     result=lab.dispatch(request,sample,sample.run.entity_candidates)
     assert 'Pivot drops pitch_type' in str(result)
-    assert list(sample.run.tables)==['t0'] and sample.run.tables['t0']['rows']==[[8]]
+    flagged,counts=result['separate_results']
+    assert [3,101,2,93.] in flagged['rows'] and 'No source group' in str(flagged['population_checks'])
+    assert counts['rows']==[[8]] and list(sample.run.tables)==['t0','t1']
     assert all('93.0' not in str(event) for event in sample.run.events)
 
 
@@ -89,11 +93,10 @@ def test_review_only_when_no_unambiguous_sample_filter_or_alias_conflict(sample,
     assert 'NOT EXISTS' not in registered['executed']
 
 
-def test_check_never_releases_raw_groups(sample):
+def test_check_keeps_empty_groups_by_measured_value(sample):
     out=sql(sample,query().replace('pitch_type','release_speed'))
-    assert 'rows' not in out
-    assert sample.run.tables['t0']['local_only']
-    assert '__ba_pivot' not in sample.run.tables['t0']['executed']
+    assert out['rows']==[] and not sample.run.tables['t0']['local_only']
+    assert 'Pivot drops an extra dimension' in sample.run.tables['t0']['version']['population_checks'][0]
 
 
 def test_direct_pivot_without_eligibility_filter_retains_review_cue(sample):
@@ -113,13 +116,13 @@ def test_pivot_arithmetic_complexity_limit_preserves_method_review(sample):
     assert '__ba_pivot' not in table['executed']
 
 
-def test_lower_extrema_and_quantiles_reject_only_missing_pairs(sample):
+def test_lower_extrema_and_quantiles_flag_only_missing_pairs(sample):
     q=query('filter',tail='SELECT pitcher, nr, speed FROM p WHERE nr>=1').replace('MAX(','MIN(')
     q=q.replace('AVG(release_speed)','quantile_cont(release_speed,0.5)')
-    with pytest.raises(sql_tools.ToolError,match='No source group'):
-        sql(sample,q)
+    flagged=sql(sample,q)
+    assert [101,1,72.] in flagged['rows'] and 'No source group' in str(flagged['population_checks'])
     ok=sql(sample,q+' AND p.pitcher<>101')
-    assert ok['rows']==[[102,1,72.]]
+    assert ok['rows']==[[102,1,72.]] and 'No source group' not in str(ok['population_checks'])
 
 
 def test_probe_cannot_supply_new_positional_sort_key(sample):

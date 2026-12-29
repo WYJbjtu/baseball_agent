@@ -54,9 +54,9 @@ def setup():
     before = policy()
     print_usage()
     print('Current interactive policy:', asdict(before) if before else 'No shared research allowance')
-    print('Allow DeepSeek and OpenAI to process questions, methods, eligible aggregates, public identities,')
-    print('approved knowledge and scoped research evidence? Source archives and raw extracts stay local.')
-    print('See docs/engineering/FULL_CAPABILITY_MODEL_SUBSTITUTION.md for evidence permissions.')
+    print('Allow DeepSeek and OpenAI to process questions, methods, detailed baseball observations,')
+    print('statistics, public identities, approved knowledge and scoped research evidence? Source files stay local.')
+    print('See docs/engineering/DETAILED_DATA_PROCESSING_POLICY.md for evidence permissions.')
     answer = input('Authorize shared research (yes/no)? ').strip().lower()
     if answer not in ('yes', 'no'):
         raise ValueError

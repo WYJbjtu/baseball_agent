@@ -20,14 +20,13 @@ def test_slot_only_binding_and_verified_join_context():
     stmt="""WITH innings AS (SELECT game_pk,MAX(inning) AS last_inning FROM pitches GROUP BY 1)
         """+ORDER.replace('WHERE','JOIN innings AS i ON l.game_pk=i.game_pk WHERE')
     tree=sql_tools.compile_query(stmt,'parquet',{'logs','games','pitches'})[2]
-    assert not sql_tools.private_result(tree,{})
     v=sql_tools.display_bindings(tree)
     b=v['recorded_order']
     assert b['grain']=='logs' and b['metrics']=={} and 'statistical' not in v
     assert b['scope']=={'game_date':'2024-07-09','lineup_order':1}
     assert b['groups']=={k:k for k in ('game_pk','team','lineup_slot','player_id','is_dh')}
     assert v['identity_columns']=={'player_id':'player_id'}
-    assert 'recorded_order' not in sql_tools.display_bindings(tree,extract={'aggregate_input':[],'input_grain':'pitch'})
+    assert 'recorded_order' not in sql_tools.display_bindings(tree,extract={'projection_fields':[],'input_grain':'pitch'})
 
 
 def test_multiplication_never_authorizes_totals_or_gives_game_columns_a_log_identity():

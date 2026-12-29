@@ -52,6 +52,7 @@ def test_coverage_checks_follow_actual_fields_and_years():
 
 
 @pytest.mark.parametrize('query,method,terms',[
+    ('single pitch','grain',('individual pitches','keys','automatic decisions','doubleheaders')),
     ('plate_appearances','terminal',('completed','pitcher_count','last observed','truncated_pa')),
     ('previous_pitch_type','sequence',('sequence_ok','1..N','automatic','Without order')),
     ('pitcher_order','appearances',('observed_order','Retrosheet','game_pk + player_id','not verified starts')),
@@ -115,11 +116,12 @@ def test_movement_cards_bind_axes_and_per_component_samples_not_aliases(desk):
     assert (z['unit'],z['n'],z['sampleColumn'])==('ft',2,'nz') and 'vertical' in z['label'] and 'FF' in z['label']
     assert not views(request(tab),card | {'metrics':[dict(column='vertical',unit='in')]})
     assert not views(request(tab),dict(kind='locations',ref='t0'))
-    # A display binding does not authorize release of a new private-extract mean.
-    raw=sql(work,'SELECT pitcher,pfx_x FROM pitches')
-    assert 'rows' not in raw
+    # Measurements remain usable even when the display needs a different input.
+    raw=sql(work,'SELECT pitcher,pfx_x FROM pitches ORDER BY at_bat_number')
+    assert raw['rows']==[[101,-.5],[101,-.75],[101,None],[101,-.25]]
+    assert not views(request(work.run.tables['t1']),dict(kind='locations',ref='t0'))
     child=sql(work,'SELECT pitcher,AVG(pfx_x) AS x,COUNT(pfx_x) AS nx FROM t1 GROUP BY pitcher','artifacts')
-    assert 'rows' not in child
+    assert child['rows']==[[101,-.5,3]] and work.run.tables[child['ref']]['inputs']==['t1']
 
 
 def test_projected_pitch_splits_keep_native_names_and_missing_groups():

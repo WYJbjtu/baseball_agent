@@ -74,6 +74,13 @@ def activity(run):
                 item.update(provider=send.get('provider','deepseek'),model=send['model'])
             trace.append(item)
             continue
+        if e['event'] in ('inspection_reduced','inspection_omitted','research_projection_omitted',
+                          'model_capacity_stop','evidence_paged','visual_skipped'):
+            # A context or display limit does not change access to the native evidence.
+            item={k:e[k] for k in ('ms','event','role') if k in e}
+            item['stage']='presentation' if e['event']=='visual_skipped' else 'context capacity'
+            trace.append(item)
+            continue
         if e['event'] not in ('analytics_tool','analysis_result','result_unregistered','model_send','model_usage','model_completion','generation_recovery',
                               'model_end','web_end','research_tool','tool_request','assistance_delegated','phase_deadline',
                               'acquisition_stop','assessment','composition'):continue

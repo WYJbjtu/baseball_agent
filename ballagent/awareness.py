@@ -29,6 +29,13 @@ def archive_inventory(root):
                         info=e.stat(follow_symlinks=False)
                         if stat.S_ISREG(info.st_mode):items.append((int(match[1]),info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns))
             items.sort()
+            # A sealed edition also has a stable content identity across restarts.
+            # File authorization and stamp validation still occur at query time.
+            from .foundation_reader import read_at
+            try:seal=read_at(fd,'READY',64)
+            except (OSError,ValueError):pass
+            else:
+                if re.fullmatch(rb'[0-9a-f]{64}',seal):view['edition_seal']=seal.decode('ascii')
             return view|{'state':'listed' if items else 'no partitions listed','listed_partition_years':[x[0] for x in items],
                          'inventory_ref':knowledge.checksum([root_stat.st_dev,root_stat.st_ino,items]),
                          'listed_utc':datetime.now(UTC).isoformat(timespec='seconds'),
@@ -201,7 +208,7 @@ def catalog(run,root,*,accounting=None,operator_pg=None):
         from importlib.util import find_spec
         view['version']='request-catalog-3-workbench'
         view['workbench']={'python':sandbox.health(),'sql_parser_installed':find_spec('sqlglot') is not None,'duckdb_installed':find_spec('duckdb') is not None}
-        view['operation_contract']['analytics']='Generated read-only SQL on pitches (both sources), players (PG) and listed edition relations (Parquet); on-demand logical schema and definitions, entity resolution, cross-result SQL, isolated Python if Linux sandbox is available.'
+        view['operation_contract']['analytics']='Read-only detail and summary SQL on pitches (both sources), players (PG) and listed edition relations (Parquet); on-demand logical schema and definitions, entity resolution, cross-result SQL, isolated Python if Linux sandbox is available.'
         if enabled and run.pg_inventory:
             view['postgres'].update({k:run.pg_inventory[k] for k in ('state','observed_at','date_coverage')})
         if enabled and not os.getenv('POSTGRES_PASSWORD'):view['postgres']['state']='reader password not configured'

@@ -47,7 +47,7 @@ def test_ready_sql_freezes_bindings_settles_once_and_commits_in_order(desk,monke
     assert r.tools_left==r.limits.tools-2
 
 
-def test_independent_reads_real_duckdb_private_rows_and_sibling_failure(desk):
+def test_independent_reads_real_duckdb_detail_and_sibling_failure(desk):
     r=product.Limits().run();w=Execution(r,desk,'Measure',{},False)
     r.source_catalog={'archive':{'listed_partition_years':[2021]}}
     public=[];r.live=public.append
@@ -55,14 +55,15 @@ def test_independent_reads_real_duckdb_private_rows_and_sibling_failure(desk):
         return lab.dispatch(lab.Action(tool='execute_sql',source='parquet',years=[2021],sql=sql,
                             also_sql={'source':'parquet','years':[2021],'sql':other}),w,{})
     measured='SELECT COUNT(*) AS n FROM pitches'
-    v=run('SELECT release_speed FROM pitches',measured)
-    assert v['separate_results'][0].get('access') and 'rows' not in v['separate_results'][0]
-    assert len(public)==1 and public[0]['rows']==[{'n':7}] and public[0]['ref']=='t1'
-    assert 'release_speed' not in str(public)
+    v=run('SELECT release_speed, player_name FROM pitches ORDER BY game_pk',measured)
+    detail=v['separate_results'][0]
+    assert detail['rows'][0]==[90.,'Able, Jane'] and detail['total_rows']==7
+    assert [s['ref'] for s in public]==['t0','t1'] and public[1]['rows']==[{'n':7}]
+    assert len(public[0]['rows'])<=3 and 'Able, Jane' not in str(public)
     v=run('SELECT AVG(release_speed) AS speed FROM pitches','SELECT COUNT(unknown_field) FROM pitches')
-    assert v['errors'] and v['separate_results'][0]['ref']=='t2' and len(public)==2
+    assert v['errors'] and v['separate_results'][0]['ref']=='t2' and len(public)==3
     assert len(r.tables)==3 and r.tools_left==r.limits.tools-4
-    assert not progress.provisional('t0',r.tables['t0'])
+    assert not progress.provisional('t0',r.tables['t0']|{'local_only':True})
     assert progress.milestone({'event':'navigation','query':'secret'}) is None
 
 

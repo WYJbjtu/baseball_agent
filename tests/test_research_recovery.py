@@ -154,5 +154,10 @@ def test_python_output_boundary_is_an_execution_receipt(desk):
         with pytest.raises(sql_tools.ToolError,match='not registered'):
             lab.dispatch(action,w,{})
     receipts=[e for e in w.run.events if e['event']=='result_unregistered']
-    assert len(receipts)==2 and all('rows' not in e for e in receipts)
+    assert len(receipts)==2 and all('rows' not in e and e['stage']=='capacity' for e in receipts)
+    assert [e['remedy'] for e in receipts]==['python_size','columns']
+    with pytest.raises(sql_tools.ToolError,match='not registered'):
+        lab.dispatch(action.model_copy(update=dict(code="result=[t0['rows'],float('inf')]")),w,{})
+    fault=[e for e in w.run.events if e['event']=='result_unregistered'][-1]
+    assert fault['stage']=='normalization' and fault['remedy']=='python'
     assert list(w.run.tables)==['t0']

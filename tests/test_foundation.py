@@ -117,7 +117,8 @@ def test_recovery_grains_and_private_boundaries(staged,tmp_path):
     for relation in foundation.DERIVED:
         description=lab.tool(lab.Action(tool='inspect_schema',query=relation,years=[2021],source='parquet'),w,{})
         assert list(description[relation])==RELATIONS[relation] and description['grain']
-        assert query(w,f'SELECT game_type FROM {relation} LIMIT 2')['local_only']
+        detail=query(w,f'SELECT game_type FROM {relation} LIMIT 2')
+        assert not detail['local_only'] and detail['rows'] and all(r==['R'] for r in detail['rows'])
     for sql in ('select max(des) from pitches','select count(future_data) from pitches',
                 'select count(*) from __ba_pitches_2021','select * from information_schema.tables',
                 "select * from read_parquet('a.parquet')",'select count(*) from logs'):
@@ -130,17 +131,53 @@ def test_recovery_grains_and_private_boundaries(staged,tmp_path):
     assert query(w,"select observed_order,pitch_rows,completed_pa from appearances where team='HOM' and game_pk=1 and role='pitcher' order by 1")['rows']==[[1,1,0],[2,2,2]]
     assert query(w,"select role,sum(pitch_rows),sum(completed_pa) from team_seasons group by 1 order by 1")['rows']==[['batter',6,4],['pitcher',6,4]]
     raw_table=query(w,'select plate_x,previous_pitch_type from pitches')
-    assert raw_table['local_only']
+    assert not raw_table['local_only'] and [0.,None] in raw_table['rows']
+    sequence=lab.tool(lab.Action(tool='execute_sql',years=[2021],source='parquet',sql="""
+        SELECT p.pitch_number, p.pitch_type, p.pfx_x, p.previous_pitch_type,
+               LAG(p.pitch_type) OVER (PARTITION BY p.game_pk, p.at_bat_number ORDER BY p.pitch_number) AS prior,
+               a.events, a.completed
+        FROM pitches p JOIN plate_appearances a USING(game_pk,at_bat_number)
+        WHERE p.game_pk=1 AND p.at_bat_number=1 ORDER BY p.pitch_number"""),desk(staged),{})
+    assert sequence['complete'] and sequence['rows']==[
+        [1,'FF',None,None,None,'single',True],[2,'SI',pytest.approx(-.6),'FF','FF','single',True]]
     received=lab.dispatch(lab.Action(tool='execute_sql',years=[2021],source='auto',
         sql='select a.pitching_team,count(*) as n from plate_appearances a join pitches p on p.game_pk=a.game_pk and p.at_bat_number=a.at_bat_number where a.completed group by 1'),w,{})
     assert sum(r[1] for r in received['rows'])==5
     assert w.run.tables['t0']['version']['relations']==['pitches','plate_appearances']
+    assert w.run.tables['t0']['version']['edition_seal']==(staged/'READY').read_text()
     assert 'logs' not in lab.schema_views(w)['parquet']['relations']
     assert w.run.tables['t0']['version']['source_spans_not_census']=={'statcast_R':{2021:[DAY,DAY]}}
     w.run.tables['t0']['lineage']={'postgres':[2021]}
     with pytest.raises(sql_tools.ToolError,match='overlapping'):
         lab.tool(lab.Action(tool='execute_sql',source='parquet',years=[2021],
             sql='select count(*) from games join t0 on home_team=t0.pitching_team'),w,{})
+
+
+def test_isolated_python_reads_pitch_artifact_and_cannot_touch_storage(staged,tmp_path,monkeypatch):
+    from ballagent import processing, sandbox
+    if sandbox.health()['state']!='verified isolated interpreter':
+        pytest.skip('isolated interpreter unavailable')
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    store=tmp_path/'raw'
+    seal=foundation.verify(staged,store)
+    original=raw.path_for(store,raw.selection(store,[2021])[2021][0])
+    paths=[str(p) for p in (original,staged/'mlb_statcast_2021.parquet',staged/'READY')]
+    work=desk(staged)
+    detail=lab.tool(lab.Action(tool='execute_sql',source='parquet',years=[2021],
+                    sql='SELECT release_speed FROM pitches WHERE release_speed IS NOT NULL'),work,{})
+    assert detail['rows']==[[80.]]
+    code=f"""for path in {paths!r}:
+    for mode in ('rb','r+b'):
+        try:
+            with open(path,mode):
+                raise AssertionError('unexpected host access')
+        except OSError:
+            pass
+result=t0['rows'][0][0] * 1.609344"""
+    derived=lab.tool(lab.Action(tool='execute_python',input_artifacts=['t0'],code=code),work,{})
+    assert derived['rows']==[[80.*1.609344]] and derived['inputs']==['t0']
+    processing.authorize(work.run,dict(analysis_tables=[detail,derived]))
+    assert foundation.verify(staged,store)==seal
 
 
 def test_revision_asof_reuse_recovery_and_seal(tmp_path,monkeypatch):
@@ -256,7 +293,7 @@ def test_log_identity_projection_and_controls(staged,tmp_path,monkeypatch):
     v=lab.tool(lab.Action(tool='execute_sql',years=[2021],source='parquet',sql=stmt),w,{})
     assert v['rows']==[[1,3]] and w.run.tables['t0']['version']['retrosheet']
     assert retrosheet.CREDIT in answer.finish(w.run,'A result','assessed','composer')
-    assert query(w,'select player_id from logs')['local_only']
+    assert query(w,'select player_id from logs')['rows']==[[101]]
     original=lab.Action(tool='execute_sql',years=[2021],source='parquet',
         sql='select gid,retro_id,COUNT(*) as n from logs group by gid,retro_id')
     assert lab.dispatch(original,w,{})['rows']==[['HOM202104020','aaa',1]]

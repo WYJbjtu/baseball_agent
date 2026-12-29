@@ -96,7 +96,6 @@ def test_position_filters_keep_only_direct_batting_measures_and_identities():
     ) SELECT player_id,team,total,h,seq,
        CASE WHEN total>0 THEN CAST(h AS DOUBLE)/total END AS fraction FROM chosen ORDER BY seq"""
     tree=sql_tools.compile_query(stmt,'parquet',{'logs'})[2]
-    assert not sql_tools.private_result(tree,{})
     version=sql_tools.display_bindings(tree)
     assert version['identity_columns']=={'player_id':'player_id'}
     assert version['club_columns']=={'team':'team'}
@@ -170,7 +169,6 @@ def test_derived_scalar_siblings_do_not_mask_or_replace_native_lineup_metrics():
     ) SELECT player_id,retro_id,total,driven_in,rate,seq,placing,
         (total-driven_in) AS other FROM ordered WHERE seq<=9 ORDER BY seq"""
     tree=sql_tools.compile_query(sql,'parquet',{'logs'})[2]
-    assert not sql_tools.private_result(tree,{})
     version=sql_tools.display_bindings(tree)
     assert version['identity_columns']=={'player_id':'player_id'}
     b=version['statistical']

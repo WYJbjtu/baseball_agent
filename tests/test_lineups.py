@@ -18,7 +18,6 @@ def player_names():
 
 def measured(sql, columns, rows, year=2024):
     tree = sql_tools.compile_query(sql,'parquet',{'logs','player_seasons','team_seasons'})[2]
-    assert not sql_tools.private_result(tree,{})
     version = sql_tools.display_bindings(tree)
     version['retrosheet'] = 'FROM logs' in sql
     return request(dict(source='parquet',years=[year],columns=columns.split(),rows=rows,version=version))

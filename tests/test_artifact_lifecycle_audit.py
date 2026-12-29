@@ -136,22 +136,21 @@ def test_worker_result_boundary(desk):
         sql(w,query)
     assert any(e['event']=='sql_execution' for e in w.run.events)
     receipt,=[e for e in w.run.events if e['event']=='result_unregistered']
-    assert receipt['stage']=='normalization' and receipt['remedy']=='columns'
+    assert receipt['stage']=='capacity' and receipt['remedy']=='columns'
     with pytest.raises(sql_tools.ToolError,match='not registered'):
         sql(w,query)
     assert sum(e['event']=='sql_execution' for e in w.run.events)==1
     assert not w.run.tables
-    # Empty and private tables, in contrast, are registered.
+    # Empty and detailed tables register separately from a capacity failure.
     empty = sql(w,"SELECT pitcher, COUNT(*) AS n FROM pitches WHERE game_type='D' GROUP BY 1")
-    private = sql(w,"SELECT pitcher,release_speed FROM pitches WHERE game_type='R'")
-    assert empty['rows'] == [] and 'rows' not in private
-    assert w.run.tables['t1']['local_only'] and len(w.run.tables['t1']['rows']) == 6
-    released = sql(w,"SELECT pitcher, AVG(release_speed) AS v, COUNT(release_speed) AS n "
-                     "FROM t1 GROUP BY pitcher ORDER BY pitcher",None)
-    assert released['rows'] == [[101,80.,3],[102,83.,2]]
-    assert admit(w.run, 't0','t1','t2').refs == ['t2']
-    assert w.run.task.status == 'partial'
-    assert list(w.run.memory['native_tables']) == ['t2']
+    detail = sql(w,"SELECT pitcher,release_speed FROM pitches WHERE game_type='R'")
+    assert empty['rows'] == [] and len(detail['rows']) == 6
+    assert detail['rows'] == w.run.tables['t1']['rows']
+    summary = sql(w,"SELECT pitcher, AVG(release_speed) AS v, COUNT(release_speed) AS n "
+                    "FROM t1 GROUP BY pitcher ORDER BY pitcher",None)
+    assert summary['rows'] == [[101,80.,3],[102,83.,2]]
+    assert admit(w.run, 't0','t1','t2').refs == ['t1','t2']
+    assert set(w.run.memory['native_tables']) == {'t1','t2'}
     projected=sql(w,'SELECT COUNT(*) AS n0, COUNT(*) AS n40 FROM pitches')
     assert projected['rows']==[[7,7]]
     assert projected['ref']=='t3' and 't3' not in w.run.assessment.refs

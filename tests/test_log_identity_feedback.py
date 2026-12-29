@@ -18,7 +18,6 @@ def parse(stmt):
 def test_mixed_keys_get_scope_feedback_without_a_new_grant_or_refusal(key):
     tree=parse(f'''WITH p AS (SELECT {key} AS pid FROM logs)
                    SELECT pid, COUNT(*) AS count_rows FROM p GROUP BY pid''')
-    assert not sql_tools.private_result(tree,{})
     result=sql_tools.display_bindings(tree)
     assert not result.get('identity_columns') and not result.get('statistical')
     note=' '.join(sql_tools.method_notes(tree))
@@ -30,7 +29,6 @@ def test_direct_ranking_retains_native_keys_and_allows_ties():
     tree=parse("""WITH totals AS (SELECT player_id, retro_id, COUNT_IF(hits>=2) AS games,
         COUNT(*) AS appearances FROM logs WHERE game_type='R' AND pa>0 GROUP BY player_id,retro_id)
         SELECT *, DENSE_RANK() OVER (ORDER BY games DESC) AS pos FROM totals""")
-    assert not sql_tools.private_result(tree,{})
     result=sql_tools.display_bindings(tree)
     assert result['identity_columns']=={'player_id':'player_id'}
     assert 'mixed player key' not in str(sql_tools.method_notes(tree))

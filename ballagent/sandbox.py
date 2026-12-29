@@ -85,6 +85,7 @@ def execute(code,inputs,timeout):
         out.seek(0)
         try:response=json.loads(out.read(512100))
         except (ValueError,RecursionError):raise ToolError('Python returned invalid or oversized JSON; assign result, do not print') from None
+        if response=={'boundary':'python_size'}:raise ResultBoundary('python_size')
         if response=={'boundary':'python'}:raise ResultBoundary('python')
         if not isinstance(response,dict) or 'result' not in response:raise ToolError(str(response.get('error','missing result'))[:180] if isinstance(response,dict) else 'missing result')
         return response['result']

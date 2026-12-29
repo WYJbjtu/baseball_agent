@@ -139,8 +139,7 @@ def test_club_terminology_is_not_player_or_membership_and_sql_uses_observed_fiel
     assert data['rows']==[[1,4,2]]
 
 
-def test_shared_opponent_cohort_requires_aggregate_on_every_path(desk):
-    from ballagent.sql_tools import compile_query, private_result
+def test_shared_opponent_cohort_supports_members_and_summaries(desk):
     # A faced only the first pitcher. Another shared hitter links the second.
     # Same IDs on another date and the opposite side are not part of the cohort.
     table=pa.table(dict(game_date=[date(2021,6,1)]*4+[date(2021,6,2)],game_pk=[1,1,1,1,2],
@@ -156,12 +155,9 @@ def test_shared_opponent_cohort_requires_aggregate_on_every_path(desk):
     aggregate='''SELECT p.game_pk,p.pitcher,COUNT(*) AS n,MIN(p.inning) AS first_seen
       FROM pitches p JOIN members m ON p.game_pk=m.game_pk AND p.pitcher=m.pitcher
       GROUP BY p.game_pk,p.pitcher ORDER BY p.pitcher'''
-    def private(sql):return private_result(compile_query(sql,'postgres',{'pitches'})[2],{})
-    assert not private(ctes+aggregate)
-    assert private(ctes+'SELECT * FROM members')
-    assert private(ctes+aggregate+' UNION ALL SELECT game_pk,pitcher,1,1 FROM members')
-    for unsafe in ('p.batter,p.release_speed','p.release_speed AS batter','p.*','s.pitcher AS batter'):
-        assert private(ctes.replace('p.batter FROM pitches',unsafe+' FROM pitches')+aggregate)
+    members=lab.Action(tool='execute_sql',years=[2021],source='parquet',
+                       sql=ctes+'SELECT * FROM members ORDER BY pitcher')
+    assert lab.tool(members,w,r.entity_candidates)['rows']==[[1,100],[1,200]]
     a=lab.Action(tool='execute_sql',years=[2021],source='parquet',sql=ctes+aggregate)
     assert lab.tool(a,w,r.entity_candidates)['rows']==[[1,100,2,1],[1,200,1,8]]
 

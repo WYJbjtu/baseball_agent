@@ -1,6 +1,6 @@
 """A turn-wide intersection of grants, applied to every role in a mixed run.
 
-Only trusted tools create tables, release views and attachment handles. Scope is
+Only trusted tools create tables, bounded views and attachment handles. Scope is
 established by acquisition and native lineage, never by searching prose for words.
 """
 from . import knowledge_runtime, retrosheet
@@ -99,14 +99,11 @@ def authorize(run,data):
         t=run.tables.get(ref)
         if not t:deny()
         if t.get('local_only'):
-            # Judge may see only the standard opaque inventory entry so it
-            # can ask for a different aggregate without seeing private cells.
+            # Only the opaque inventory entry may describe a restricted result.
             from .artifacts import preview
             if view!=preview(ref,t,limit=0):deny()
-        elif 'rows' in view:
-            start=view.get('offset',0)
-            if (type(start)!=int or start<0 or view.get('columns')!=t['columns']
-                    or view['rows']!=t['rows'][start:start+len(view['rows'])]):deny()
+        elif 'rows' in view and (not isinstance(view['rows'],list) or view.get('columns')!=t['columns']):
+            deny()
     def check(value):
         if isinstance(value,(tuple,list)):
             for item in value:check(item)
@@ -116,9 +113,22 @@ def authorize(run,data):
                     or value.get('statcast_competition_years_not_census') or value.get('pitches_all_null'))):
                 deny()
             ref=value.get('ref')
-            if isinstance(ref,str) and ref in run.tables and run.tables[ref].get('local_only'):
-                if value.keys() & {'rows','columns','method','structured_sample','figure','labels',
-                                   'location_summary','directory_labels','full_table_summary','extrema_rows'}:deny()
+            if isinstance(ref,str) and ref.startswith('t') and ref[1:].isdecimal():
+                tab=run.tables.get(ref)
+                if not tab or tab.get('local_only'):
+                    if value.keys() & {'rows','columns','method','code','structured_sample','figure','labels',
+                                       'location_summary','directory_labels','full_table_summary','extrema_rows'}:deny()
+                # Recent tools and explicit pages can contain a filtered slice.
+                # A visual selector's list of row numbers is not a table page.
+                elif isinstance(rows:=value.get('rows'),list) and ('columns' in value or any(isinstance(row,list) for row in rows)):
+                    from .artifacts import selected_rows
+                    columns=value.get('columns')
+                    start=value.get('offset',0)
+                    where=value.get('where',{})
+                    if (type(start)!=int or start<0 or not isinstance(columns,list) or not columns
+                            or not isinstance(where,dict) or any(k not in tab['columns'] for k in [*columns,*where])
+                            or rows!=selected_rows(tab,columns,where)[start:start+len(rows)]
+                            or 'method' in value and value['method']!=tab['code']):deny()
             for item in value.values():check(item)
     check(data)
 

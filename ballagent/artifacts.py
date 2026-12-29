@@ -217,16 +217,25 @@ def bindings(version):
     return result
 
 
+def selected_rows(tab, columns, where):
+    """Apply the same column and equality selection at inspection and dispatch."""
+    fields=tab['columns']
+    if not (set(columns) | set(where)) <= set(fields):
+        raise ToolError('unknown column; available: ' + ', '.join(fields)[:160])
+    rows = tab['rows']
+    if where or columns != fields:
+        select = [fields.index(k) for k in columns]
+        filters = [(fields.index(k), v) for k,v in where.items()]
+        rows = [[r[i] for i in select] for r in rows
+                if all((r[i] in v if isinstance(v,list) else r[i]==v) for i,v in filters)]
+    return rows
+
+
 def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=(), where=None, summarize=False,nested_offset=0):
     version=tab.get('version',{})
     if tab.get('local_only'):
-        private={'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
-                 'access':'local-only intermediate; aggregate directly on native relations or their join before returning data'}
-        if feedback:=version.get('release_feedback'):private['access']='local-only intermediate. '+feedback
-        if fields:=version.get('aggregate_input'):
-            private.update(aggregate_input=fields,input_grain=version['input_grain'],
-                           access='local only; can use source=artifacts for dimension groups, counts and paired measured means')
-        return private
+        return {'ref':ref, 'source':tab['source'], 'total_rows':len(tab['rows']),
+                'access':'local only. Source or input processing is restricted.'}
     fields = tab['columns']
     if positions:=version.get('withdrawn_outputs'):
         # No mixed rows, summaries or selectable values. A specialist can
@@ -238,14 +247,7 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
                 **({'method':tab['code']} if method else {})}
     where = where or {}
     columns = list(columns or fields)
-    if not (set(columns) | set(where)) <= set(fields):
-        raise ToolError('unknown column; available: ' + ', '.join(fields)[:160])
-    rows = tab['rows']
-    if where or columns != fields:
-        select = [fields.index(k) for k in columns]
-        filters = [(fields.index(k), v) for k,v in where.items()]
-        rows = [[r[i] for i in select] for r in rows
-                if all((r[i] in v if isinstance(v,list) else r[i]==v) for i,v in filters)]
+    rows = selected_rows(tab, columns, where)
     sample = []
     for row in rows[offset:offset+limit]:
         n=size(row)+1

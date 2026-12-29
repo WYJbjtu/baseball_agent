@@ -5,8 +5,6 @@ MEASURES = {'release_speed':('pitch speed','mph'), 'release_spin_rate':('spin','
             'plate_x':('plate x','ft'), 'plate_z':('plate z','ft'), 'launch_angle':('launch angle','°')}
 
 
-# MEASURES also gates aggregate release from private extracts. Display metadata
-# for a direct pitches query must not enlarge that permission.
 DISPLAY_MEASURES = {
     **MEASURES,
     'pfx_x':('horizontal movement (catcher view)','ft'),
@@ -1123,7 +1121,7 @@ def display_bindings(tree, *, extract=None):
         direct=isinstance(source,exp.Table) and source.name=='pitches'
         if direct:previous={c:('field',c) for c in COLUMNS}
         elif extract and isinstance(source,exp.Table):
-            previous={c:('field',c) for c in extract['aggregate_input']}
+            previous={c:('field',c) for c in extract['projection_fields']}
         # A projection after aggregation cannot reinterpret a group as a pitch.
         raw=direct or source in raw_scopes or bool(extract and extract['input_grain']=='pitch')
         if raw and not any(select.args.get(k) for k in ('group','distinct','having','joins')) and not select.find(exp.AggFunc):

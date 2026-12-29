@@ -142,8 +142,6 @@ def table_index(run):
         if k in use:info['assessment']=use[k]
         if t.get('local_only'):
             info['access']='local only'
-            if v.get('aggregate_input'):info['aggregate_possible']='restricted SQL aggregate, not direct publication'
-            if v.get('release_feedback'):info['release_feedback']=v['release_feedback']
         else:
             info.update(columns=t['columns'][:12],inputs=t['inputs'][:12],figure=bool(t.get('png')))
             for field in ('dimensions','filters','role_columns','identity_columns','season_column','input_grain','groupings_sql','ratio_components','relations','samples','units'):

@@ -1,4 +1,4 @@
-"""Publication of native SQL over synthetic observations, separate from source permission."""
+"""Native SQL over synthetic observations, separate from source permission."""
 import pytest
 
 from ballagent import answer, product_composer, sql_tools
@@ -47,13 +47,13 @@ def test_population_join_and_conditional_reduction(desk):
         JOIN (SELECT pitcher, AVG(release_speed) AS v FROM pitches GROUP BY pitcher) q
           ON p.pitcher=q.pitcher AND p.release_speed > q.v GROUP BY p.pitcher ORDER BY p.pitcher''')
     assert joined['rows'] == [[101,2],[102,1]]
-    # DuckDB's implicit lateral binding is not an independent aggregation.
+    # DuckDB's implicit lateral binding preserves individual values.
     correlated = sql(work, '''SELECT q.v,COUNT(*) FROM pitches p JOIN
         (SELECT p.release_speed AS v) q ON true GROUP BY q.v''')
-    assert 'rows' not in correlated and 'outer reference' in correlated['access']
+    assert [90.,1] in correlated['rows'] and len(correlated['rows'])==7
 
 
-def test_window_inputs_are_not_window_output_permission(desk):
+def test_window_results_and_grouped_results_are_both_accessible(desk):
     work = workbench(desk)
     cte = '''WITH sequenced AS (
         SELECT *, LAG(pitch_type) OVER (PARTITION BY pitcher ORDER BY game_pk) AS prior_type,
@@ -64,38 +64,45 @@ def test_window_inputs_are_not_window_output_permission(desk):
         COUNT(release_speed - prior_speed) AS measured, AVG(release_speed - prior_speed) AS delta
         FROM sequenced GROUP BY prior_type ORDER BY prior_type NULLS LAST''')
     assert summary['rows'] == [['CU',1,1,10.], ['FF',3,1,-10.], [None,2,0,None]]
-    for select in ('SELECT prior_speed FROM sequenced',
-                   'SELECT prior_speed, COUNT(*) FROM sequenced GROUP BY prior_speed'):
-        assert 'rows' not in sql(work, cte + select)
+    detail = sql(work, cte + 'SELECT game_pk, prior_speed FROM sequenced ORDER BY game_pk')
+    assert detail['rows']==[[0,None],[1,90.],[2,None],[3,70.],[5,None],[6,88.]]
+    grouped = sql(work, cte + 'SELECT prior_speed, COUNT(*) FROM sequenced GROUP BY prior_speed')
+    assert [None,3] in grouped['rows']
 
 
-def test_static_repair_hints_do_not_expose_cells_or_unapproved_methods(desk):
+def test_ranked_detail_and_derived_measurement_page(desk):
     work = workbench(desk)
-    assert 'rows' not in sql(work, 'SELECT release_speed AS private_alias, COUNT(*) AS n FROM pitches GROUP BY 1')
-    assert 'rows' not in sql(work, 'SELECT COUNT(*) AS n FROM t0', 'artifacts')
-    assert 'rows' not in sql(work, 'SELECT game_pk,release_speed FROM pitches')
-    assert 'rows' not in sql(work, 'SELECT game_pk,COUNT(*) AS n FROM t2 GROUP BY game_pk', 'artifacts')
-    for ref, clue in [('t0','grouping key'), ('t1','not an attested projection'), ('t3','reduction')]:
-        hint = work.run.tables[ref]['version']['release_feedback']
-        assert clue in hint and not any(s in hint for s in ('private_alias','release_speed','90.0'))
+    result = sql(work, """SELECT game_pk, release_speed, release_speed - 80 AS delta,
+                       RANK() OVER (ORDER BY release_speed DESC) AS ordinal
+                       FROM pitches WHERE release_speed IS NOT NULL
+                       ORDER BY ordinal LIMIT 2 OFFSET 1""")
+    assert result['rows']==[[0,90.,10.,2],[5,88.,8.,3]]
+    assert sql(work,'SELECT DISTINCT delta FROM t0 ORDER BY delta','artifacts')['rows']==[[8.],[10.]]
+    best=sql(work,'''SELECT pitcher, game_pk, release_speed FROM pitches
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY pitcher ORDER BY release_speed DESC,game_pk)=1
+        ORDER BY pitcher''')
+    assert best['rows']==[[101,4,100.],[102,5,88.]]
+
+
+def test_duckdb_shadowed_columns_require_distinct_aliases():
+    statement='WITH x AS (SELECT pitcher, release_speed AS PITCHER FROM pitches) SELECT COUNT(*) FROM x'
+    with pytest.raises(sql_tools.ToolError, match='same column'):
+        sql_tools.compile_query(statement,'parquet',{'pitches'})
 
 
 @pytest.mark.parametrize('statement', [
     'SELECT release_speed, COUNT(*) FROM pitches GROUP BY (1)',
-    'SELECT release_speed AS pitcher, COUNT(*) FROM pitches GROUP BY pitcher',
     'SELECT 1 AS release_speed, COUNT(*) FROM pitches GROUP BY release_speed',
-    'SELECT pitcher, COUNT(*) FROM pitches AS a(pitcher) GROUP BY pitcher',
     'SELECT pitcher, COUNT(*) OVER () FROM pitches',
     'SELECT release_speed, COUNT(*) FILTER (WHERE release_speed > 80) OVER () FROM pitches',
     'SELECT (SELECT release_speed FROM pitches LIMIT 1), COUNT(*) FROM pitches',
     'SELECT q.v,COUNT(*) FROM pitches p JOIN (SELECT p.release_speed AS v) q ON true GROUP BY q.v',
     'SELECT q.v,COUNT(*) FROM pitches p JOIN (SELECT release_speed AS v) q ON true GROUP BY q.v',
-    'SELECT q.release_speed,COUNT(*) FROM pitches p JOIN (SELECT p.*) q ON true GROUP BY q.release_speed',
+    'SELECT q.release_speed,COUNT(*) FROM pitches p JOIN (SELECT p.* FROM pitches p) q ON true GROUP BY q.release_speed',
     'SELECT q.v,COUNT(*) FROM pitches p JOIN (WITH s AS (SELECT p.release_speed AS v) SELECT * FROM s) q '
     'ON true GROUP BY q.v',
     'SELECT COUNT(*) FROM pitches WHERE release_speed IN (SELECT release_speed FROM pitches)',
     'SELECT MAX(v) FROM (SELECT release_speed AS v FROM pitches LIMIT 1) chosen',
-    'WITH x AS (SELECT pitcher, release_speed AS PITCHER FROM pitches) SELECT COUNT(*) FROM x',
     'WITH x AS (SELECT release_speed AS k FROM pitches) SELECT k,COUNT(*) FROM x GROUP BY k',
     'WITH x AS (SELECT release_speed AS k FROM pitches), y AS (SELECT k AS stand FROM x) '
     'SELECT stand, COUNT(*) FROM y GROUP BY 1',
@@ -113,19 +120,18 @@ def test_static_repair_hints_do_not_expose_cells_or_unapproved_methods(desk):
     '(SELECT p.release_speed AS xval, x.m FROM pitches p JOIN x ON TRUE) '
     'SELECT xval, COUNT(*) FROM y GROUP BY xval',
 ])
-def test_shadowing_row_recovery_and_unreduced_paths_remain_private(statement):
-    for source in ('parquet','postgres'):
-        if source == 'parquet' and 'AS PITCHER' in statement:
-            with pytest.raises(sql_tools.ToolError, match='same column'):
-                sql_tools.compile_query(statement, source, {'pitches'})
-            continue
-        tree = sql_tools.compile_query(statement, source, {'pitches'})[2]
-        assert sql_tools.private_result(tree, {})
+def test_unrecognized_lineage_keeps_native_results(desk,statement):
+    work=workbench(desk)
+    result=sql(work,statement)
+    table=work.run.tables[result['ref']]
+    assert result['rows'] and result['rows']==table['rows']
+    assert table['code']==statement and table['version']['source_relations']==['pitches']
 
 
-def test_reduction_not_lost_inside_window_or_mixed_logical_grains():
-    # Parser proofs only. Actual data access still requires a sealed, permitted relation.
-    for stmt in ('''WITH candidates AS (SELECT DISTINCT a.player_id, a.team FROM appearances a JOIN player_seasons s
+def test_relation_tracking_inside_window_or_mixed_logical_grains():
+    # Compiling names does not grant source access.
+    expected_sources=({'appearances','player_seasons'},{'pitches'},{'appearances','logs'})
+    statements=('''WITH candidates AS (SELECT DISTINCT a.player_id, a.team FROM appearances a JOIN player_seasons s
                         ON a.player_id=s.player_id AND a.team=s.team WHERE a.role='pitcher' AND s.role='pitcher')
                     SELECT team, COUNT(*) FROM candidates GROUP BY team''',
                  '''SELECT pitcher, RANK() OVER (ORDER BY COUNT(*) DESC) AS workload_rank
@@ -134,6 +140,7 @@ def test_reduction_not_lost_inside_window_or_mixed_logical_grains():
                        CASE WHEN l.pitcher_order = 1 THEN 'starter' ELSE 'other' END AS bin
                        FROM appearances a JOIN logs l ON a.player_id=l.player_id AND a.team=l.team
                          AND a.game_pk=l.game_pk WHERE a.role='pitcher' AND l.pitcher_order IS NOT NULL)
-                    SELECT team, bin, SUM(outs), SUM(pitch_rows) FROM paired GROUP BY team,bin'''):
-        tree = sql_tools.compile_query(stmt, 'parquet', {'pitches','appearances','logs','player_seasons'})[2]
-        assert not sql_tools.private_result(tree, {})
+                    SELECT team, bin, SUM(outs), SUM(pitch_rows) FROM paired GROUP BY team,bin''')
+    for expected,stmt in zip(expected_sources,statements,strict=True):
+        _,used,_=sql_tools.compile_query(stmt, 'parquet', {'pitches','appearances','logs','player_seasons'})
+        assert used==expected

@@ -138,7 +138,7 @@ def main():
             if hasattr(obj,'isoformat'):return obj.isoformat()
             raise TypeError('Return JSON, scalars or a DataFrame, not '+type(obj).__name__)
         encoded=json.dumps({'result':value},default=native,allow_nan=False,separators=(',',':'))
-        if len(encoded)>512000:raise ValueError('result too large')
+        if len(encoded)>512000:encoded=json.dumps({'boundary':'python_size'})
     except Exception as exc:
         encoded=json.dumps({'boundary':'python'} if converting else {'error':type(exc).__name__+': '+str(exc)[:160]})
     sys.stdout.write(encoded)

@@ -57,10 +57,13 @@ def test_mart_permissions_and_catalog(mart,monkeypatch):
         view=select(name)
         assert processing.allowed_table(work.run,work.run.tables[view['ref']])
         assert work.run.tables[view['ref']]['version']['retrosheet']
+    work.prior_ids['Example Player']=451
     raw=lab.tool(lab.Action(tool='execute_sql',source='parquet',years=[2018],
-                            sql='SELECT player_id,display_name FROM player_identities'),work,{})
-    assert 'local' in raw['access'] and 'rows' not in raw
+                            sql='SELECT player_id,display_name FROM player_identities WHERE player_id=451'),work,{})
+    assert raw['rows']==[[451,'Example Player']]
+    assert processing.allowed_table(work.run,work.run.tables[raw['ref']])
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','0')
+    assert not processing.allowed_table(work.run,work.run.tables[raw['ref']])
     with pytest.raises(sql_tools.ToolError):
         select('player_identities')
     knowledge_runtime.constrain_request(work.run,'Use only the player_batting_seasons table.')

@@ -14,7 +14,7 @@ def submit(work,sql):
     return lab.dispatch(lab.Action(tool='execute_sql',source='parquet',years=[2021],sql=sql),work,{})
 
 
-def test_score_is_repeated_across_starters_and_requires_aggregation(with_log_slots):
+def test_repeated_game_scores_are_visible_and_lineup_binding_is_separate(with_log_slots):
     work=desk(with_log_slots)
     keys='gid,game_date,team,lineup_slot,player_id,is_dh'
     async def analyst(role,prompt,data,schema,run):
@@ -23,14 +23,14 @@ def test_score_is_repeated_across_starters_and_requires_aggregation(with_log_slo
             scores='runs,against'
             groups=keys+','+scores
         else:
-            private=data['recent_tools'][-1]['result']
-            assert 'rows' not in private and run.tables['t0']['local_only']
-            assert 'MAX(runs)' in private['access'] and 'MAX(against)' in private['access']
+            detail=data['recent_tools'][-1]['result']
+            assert len(detail['rows'])==9
+            assert len({tuple(r[-3:-1]) for r in detail['rows']})==1
             scores='MAX(runs) AS team_runs,MAX(against) AS opponent_runs'
             groups=keys
         return schema(tool='execute_sql',years=[2021],sql=f"""
             SELECT {keys},{scores},COUNT(*) AS n FROM logs
-            WHERE lineup_order=1 GROUP BY {groups} ORDER BY lineup_slot""",complete_on_success=True)
+            WHERE lineup_order=1 GROUP BY {groups} ORDER BY lineup_slot""",complete_on_success=bool(run.tables))
     asyncio.run(lab.analyze('Recorded starters and game score',work,analyst))
     assert work.run.analysis_focus==('t1',)
     table=work.run.tables['t1']
@@ -99,8 +99,9 @@ def test_flexible_defensive_groups_before_selection(tmp_path):
     assert tab['version']['identity_columns']=={'player_id':'player_id'}
     assert any('overlap' in s for s in tab['version']['population_checks'])
     assert 'statistical' not in tab['version']
-    assert submit(work,'SELECT fielder_4, fielder_6 FROM pitches')['access']
-    assert submit(work,'SELECT release_speed AS fielder_6, COUNT(*) FROM pitches GROUP BY 1')['access']
+    assert submit(work,'SELECT fielder_4, fielder_6 FROM pitches')['rows']
+    alias=submit(work,'SELECT release_speed AS fielder_6, COUNT(*) FROM pitches GROUP BY 1')
+    assert alias['rows'] and not alias.get('native_bindings',{}).get('identity_columns')
     assert submit(work,'SELECT fielder_6 AS actor,COUNT(*) FROM pitches GROUP BY 1')['native_bindings']['identity_columns']=={'actor':'fielder_6'}
 
 

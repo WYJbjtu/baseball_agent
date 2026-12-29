@@ -28,23 +28,12 @@ def test_mixed_route_is_disjoint_and_explicit_failures_are_actionable(desk,monke
     assert len(calls)==2
 
 
-def test_filtered_cte_must_be_aggregated_on_every_path(desk):
-    from ballagent.sql_tools import compile_query,private_result
-    def private(sql):return private_result(compile_query(sql,'postgres',{'pitches'})[2],{})
-    cte="WITH f AS (SELECT pitcher, release_speed FROM pitches WHERE game_type='R') "
-    assert not private(cte+'SELECT pitcher,AVG(release_speed) FROM f GROUP BY pitcher')
-    by_year='WITH f AS (SELECT EXTRACT(YEAR FROM game_date) AS season,release_speed FROM pitches) SELECT season,AVG(release_speed) FROM f GROUP BY season'
-    assert not private(by_year)
-    assert private(by_year.replace('EXTRACT(YEAR FROM game_date)','release_speed'))
-    assert private(by_year.replace('FROM game_date','FROM release_speed'))
-    assert private(cte+'SELECT * FROM f')
-    assert private(cte+'SELECT release_speed,COUNT(*) FROM f GROUP BY release_speed')
-    assert private('WITH f AS (SELECT release_speed FROM pitches) SELECT release_speed AS pitcher, COUNT(*) FROM f GROUP BY pitcher')
-    assert private(cte+'SELECT AVG(release_speed) FROM f UNION ALL SELECT release_speed FROM f')
-    assert private(cte+'SELECT pitcher, COUNT(*) FROM f AS x(k,pitcher) GROUP BY pitcher')
-    assert private('WITH f AS (SELECT release_speed AS pitcher FROM pitches) SELECT pitcher,COUNT(*) FROM f GROUP BY pitcher')
-    assert private_result(compile_query('SELECT COUNT(*) FROM t0','artifacts',{'t0'})[2],{'t0':{'local_only':True}})
+def test_filtered_cte_can_mix_grains_within_requested_years(desk):
     r=product.Limits().run();w=Execution(r,desk,'compare',{},False)
+    method="WITH f AS (SELECT release_speed FROM pitches WHERE game_type='R') " \
+           "SELECT AVG(release_speed) AS mph FROM f UNION ALL SELECT release_speed FROM f ORDER BY mph"
+    result=lab.tool(lab.Action(tool='execute_sql',source='parquet',years=[2021],sql=method),w,{})
+    assert result['rows']==[[70.],[78.],[80.],[81.2],[88.],[90.],[None]]
     with pytest.raises(ValueError,match='excluded by years'):
         lab.tool(lab.Action(tool='execute_sql',source='parquet',years=[2021],sql='SELECT COUNT(*) FROM pitches WHERE EXTRACT(YEAR FROM game_date)=2020'),w,{})
 

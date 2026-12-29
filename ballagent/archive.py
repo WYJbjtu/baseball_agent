@@ -15,7 +15,6 @@ import pyarrow.parquet as pq
 from .domain import COMPETITIONS, EVENTS, MEASURES, Missing, Observation, Result, Scope, Ranking, filters, normal
 from .pg import identify, lookup_pg, reader
 from .runtime import Run, Stop
-from .providers import research
 
 
 def archive_root() -> Path | None:
@@ -110,7 +109,6 @@ def rank(root: Path | None, spec: Ranking, run: Run):
         if not rows:return [],'no archive pitchers met the specified measured-record minimum'
         ties=Counter(row[0] for row in rows);out=[];position=0
         for i,(value,pid,n,names) in enumerate(rows[:spec.limit]):
-            if research() and n==1:return [],'ranking includes a single-observation measurement; broaden the population'
             if not i or value!=rows[i-1][0]:position=i+1
             if None in names or len(names)!=1:return [],'ambiguous archive pitcher label'
             last,comma,first=next(iter(names)).partition(',');name=(first.strip()+' '+last if comma else last)
@@ -176,8 +174,6 @@ def lookup(root: Path | None, scope: Scope, run: Run, *, expected_id: int | None
                 return Observation(scope, player_id, filename, n, population)
             if n == 0:
                 return Missing(scope, 'no measured values' if population else 'no matching records')
-            if research() and n==1:
-                return Missing(scope,'single-observation measurement stays local; broaden the population')
             value = float(total / n)
             if not math.isfinite(value):
                 return Missing(scope, 'non-finite measurement')

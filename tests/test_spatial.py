@@ -157,10 +157,10 @@ def test_missing_fields_no_silent_reference_substitution(tmp_path):
         measure(w)
 
 
-def test_spatial_cannot_reclassify_a_private_input(tmp_path):
+def test_direct_locations_do_not_claim_a_zone_binding(tmp_path):
     w = work(tmp_path, [{}])
     raw = lab.tool(lab.Action(tool='execute_sql', source='parquet', years=[2021], sql='SELECT plate_x, plate_z FROM pitches'), w, {})
-    assert 'rows' not in raw and spatial.groups(w.run.tables['t0']) == []
+    assert raw['rows'] == [[0., 2.5]] and spatial.groups(w.run.tables['t0']) == []
     action = lab.Action(tool='execute_sql', source='artifacts', zone='fixed', sql='SELECT COUNT(*) FROM t0')
     with pytest.raises(sql_tools.ToolError, match='direct pitches'):
         lab.dispatch(action, w, {})
@@ -173,7 +173,6 @@ def test_postgres_projection_is_bounded_and_parses_in_target_dialect():
     original = sql_tools.compile_query(sql, 'postgres', {'pitches'})[2]
     normalized, meta = spatial.prepare(original, 'personal', 'postgres')
     aggregate = sql_tools.compile_query(normalized, 'postgres', {'pitches'})[2]
-    assert not sql_tools.private_result(aggregate, {})
     query, required = spatial.statement(aggregate, meta, 'postgres', sql_tools.COLUMNS)
     assert required == {'plate_x', 'plate_z', 'sz_top', 'sz_bot'}
     parsed = sqlglot.parse_one(query, dialect='postgres')

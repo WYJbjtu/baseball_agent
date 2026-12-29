@@ -1,7 +1,7 @@
-"""Offline release proofs and recovery using synthetic records only."""
+"""Detailed queries and complementary summaries using synthetic records only."""
 import pytest
 
-from ballagent import lab, planning, processing, sql_tools
+from ballagent import lab, processing
 from test_foundation import desk as sealed
 from test_mart_sql import mart
 from test_research_desk import desk
@@ -35,14 +35,17 @@ def test_contract_dimensions_and_qualified_mart_projection(mart,monkeypatch,rese
            JOIN player_batting_seasons b USING (season,game_type,team,retro_id))
            SELECT hits, COUNT(*) FROM combined GROUP BY ALL''',
     ):
-        assert 'rows' not in read(query)
+        detail=read(query)
+        assert detail['rows'] and processing.allowed_table(work.run,work.run.tables[detail['ref']])
 
 
 @pytest.mark.parametrize('field',['release_speed', 'release_speed AS pitch_type', '*',
                                   'CASE WHEN pitcher IS NULL THEN 0 ELSE release_speed END AS band'])
-def test_group_by_all_never_authorizes_raw_fields(field):
-    tree=sql_tools.compile_query(f'SELECT {field}, COUNT(*) FROM pitches GROUP BY ALL','parquet',{'pitches'})[2]
-    assert sql_tools.private_result(tree,{})
+def test_group_by_all_preserves_values_at_any_grain(desk,research,field):
+    work=workbench(desk)
+    result=sql(work,f'SELECT {field}, COUNT(*) AS n FROM pitches GROUP BY ALL')
+    assert sum(r[-1] for r in result['rows'])==7
+    processing.authorize(work.run,dict(analysis_tables=[result]))
 
 
 def test_group_by_all_uses_actual_expression_and_measured_samples(desk,research):
@@ -54,11 +57,11 @@ def test_group_by_all_uses_actual_expression_and_measured_samples(desk,research)
     implicit=sql(work,query+'ALL ORDER BY 1')
     assert direct['rows']==implicit['rows']==[['A',4,85.],['B',2,83.]]
     assert implicit['columns']==['band','n','v']
-    private=sql(work,'SELECT game_pk, AVG(release_speed) AS v FROM pitches GROUP BY ALL')
-    assert 'rows' not in private and 'one measured observation' in private['access']
+    games=sql(work,'SELECT game_pk, AVG(release_speed) AS v FROM pitches GROUP BY ALL ORDER BY 1')
+    assert games['rows'][:3]==[[0,90.],[1,None],[2,70.]]
 
 
-def test_hidden_singletons_in_joined_summaries_and_transforms(desk,research):
+def test_singletons_in_joined_summaries_and_transforms(desk,research):
     work=workbench(desk)
     for key in ('game_pk','pitcher'):
         query=f'''WITH a AS (SELECT {key} AS id,AVG(release_speed) AS mean_v FROM pitches GROUP BY 1),
@@ -66,17 +69,17 @@ def test_hidden_singletons_in_joined_summaries_and_transforms(desk,research):
                   SELECT a.id, a.mean_v, b.n FROM a JOIN b USING(id) ORDER BY 1'''
         result=sql(work,query)
         if key=='game_pk':
-            assert 'rows' not in result and 'one measured observation' in result['access']
+            assert result['rows'][:3]==[[0,90.,1],[1,None,1],[2,70.,1]]
         else:
             assert result['rows']==[[101,85.,5],[102,83.,2]]
-    for expr in ('release_speed + 1', 'coalesce(release_speed,0)'):
+    for expr,expected in [('release_speed + 1',91.), ('coalesce(release_speed,0)',45.)]:
         result=sql(work,f'''WITH x AS (SELECT {expr} AS v FROM pitches WHERE game_pk<2)
                              SELECT AVG(v) AS speed FROM x''')
-        assert 'rows' not in result
-    assert 'rows' not in sql(work,'SELECT SUM(IF(game_pk=3,release_speed,0)) AS v FROM pitches')
+        assert result['rows']==[[expected]]
+    assert sql(work,'SELECT SUM(IF(game_pk=3,release_speed,0)) AS v FROM pitches')['rows']==[[80.]]
     repeated=sql(work,'''WITH x AS (SELECT p.release_speed AS v FROM pitches p
                         JOIN pitches q ON true WHERE p.game_pk=3) SELECT AVG(v) AS speed FROM x''')
-    assert 'rows' not in repeated and 'verify the pitch measurement' in repeated['access']
+    assert repeated['rows']==[[80.]] and 'JOIN pitches' in work.run.tables[repeated['ref']]['code']
 
 
 @pytest.mark.parametrize('statement',[
@@ -84,46 +87,41 @@ def test_hidden_singletons_in_joined_summaries_and_transforms(desk,research):
     'SELECT SUM(release_speed) - SUM(CASE WHEN game_pk>0 THEN release_speed ELSE 0 END) AS delta FROM pitches',
     'SELECT game_type,AVG(release_speed) AS v FROM pitches GROUP BY ROLLUP(game_type) HAVING COUNT(release_speed)>=2',
 ])
-def test_overlapping_summaries_stay_private(desk,research,statement):
+def test_overlapping_summaries_remain_inspectable(desk,research,statement):
     work=workbench(desk)
-    private=sql(work,statement)
-    assert 'rows' not in private and 'subtraction' in private['access']
-    assert lab.local_reason(work.run.tables['t0'])=='overlapping pitch samples'
-    processing.authorize(work.run,dict(analysis_tables=[private]))
+    result=sql(work,statement)
+    assert result['rows']==work.run.tables['t0']['rows']
+    processing.authorize(work.run,dict(analysis_tables=[result]))
 
 
 @pytest.mark.parametrize('reverse',[False,True])
-def test_differencing_across_queries_does_not_discard_independent_counts(desk,research,reverse):
+def test_complementary_subsets_are_available_in_either_order(desk,research,reverse):
     work=workbench(desk)
-    methods=['SELECT AVG(p.release_speed) AS speed FROM pitches p',
-             "SELECT COUNT(release_speed) n,SUM(release_speed) s FROM pitches WHERE game_type='R'"]
+    methods=[('SELECT AVG(p.release_speed) AS speed FROM pitches p',[[506/6]]),
+             ("SELECT COUNT(release_speed) n,SUM(release_speed) s FROM pitches WHERE game_type='R'",[[5,406.]])]
     if reverse:methods.reverse()
-    first=sql(work,methods[0])
-    assert 'rows' in first and '__ba_' not in str(first)
-    second=sql(work,methods[1])
-    assert 'rows' not in second and 'subtraction' in second['access']
-    assert 'subtraction' in planning.table_index(work.run)['t1']['release_feedback']
+    for statement,expected in methods:
+        result=sql(work,statement)
+        assert result['rows']==expected and '__ba_' not in str(result)
     assert sql(work,'SELECT game_type, COUNT(release_speed) n FROM pitches GROUP BY 1 ORDER BY 1')['rows']==[
         ['R',5],['W',1]]
     assert not work.run.tables['t0']['local_only']
-    assert 'rows' in sql(workbench(desk),methods[1])  # no cross-conversation ledger
 
 
-def test_group_and_total_cannot_reveal_the_suppressed_population(desk,research):
+def test_singleton_group_and_total_retain_measurements(desk,research):
     work=workbench(desk)
-    hidden=sql(work,'SELECT game_type, AVG(release_speed) FROM pitches GROUP BY game_type')
-    assert 'rows' not in hidden and 'one measured observation' in hidden['access']
-    assert not any(k in hidden for k in ('method','columns','labels'))
+    groups=sql(work,'SELECT game_type, AVG(release_speed) FROM pitches GROUP BY game_type ORDER BY 1')
+    assert groups['rows']==[['R',81.2],['W',100.]]
     safe=sql(work,'SELECT game_type, AVG(release_speed) FROM pitches GROUP BY game_type HAVING COUNT(release_speed)>1')
     assert safe['rows']==[['R',81.2]]
     total=sql(work,'SELECT SUM(release_speed) FROM pitches')
-    assert 'rows' not in total and 'subtraction' in total['access']
+    assert total['rows']==[[506.]]
     assert sql(work,'SELECT COUNT(*) AS decisions,COUNT(release_speed) AS measured FROM pitches')['rows']==[[7,6]]
 
 
 @pytest.mark.parametrize('reverse',[False,True])
 @pytest.mark.parametrize('path',['derived','cte','extract'])
-def test_equivalent_alias_and_private_aggregate_do_not_bypass_subtraction(desk,research,path,reverse):
+def test_complementary_aggregate_through_derived_table_cte_or_artifact(desk,research,path,reverse):
     work=workbench(desk)
     def total():
         return sql(work,'SELECT SUM(release_speed) AS total FROM pitches')
@@ -135,24 +133,25 @@ def test_equivalent_alias_and_private_aggregate_do_not_bypass_subtraction(desk,r
             return sql(work,"""WITH filtered AS (SELECT p.release_speed AS v,p.game_type AS g FROM pitches p)
                            SELECT SUM(v) AS total FROM filtered WHERE g='R'""")
         parent=sql(work,"SELECT release_speed FROM pitches WHERE game_type='R'")
-        assert 'rows' not in parent and parent.get('aggregate_input')==['release_speed']
+        assert len(parent['rows'])==6 and parent['columns']==['release_speed']
         return sql(work,f"SELECT AVG(release_speed) AS v,COUNT(release_speed) AS n FROM {parent['ref']}",'artifacts')
-    first,last=(total,subset) if reverse else (subset,total)
-    assert 'rows' in first()
-    blocked=last()
-    assert 'rows' not in blocked and 'subtraction' in blocked['access']
-    assert 'method' not in blocked
+    if reverse:
+        overall,part=total(),subset()
+    else:
+        part,overall=subset(),total()
+    assert overall['rows']==[[506.]]
+    assert part['rows']=={'cte':[[406.]],'derived':[[81.2]],'extract':[[81.2,5]]}[path]
     assert sql(work,'SELECT COUNT(release_speed) AS measured FROM pitches')['rows']==[[6]]
 
 
 @pytest.mark.parametrize('order',[(0,1,2),(2,1,0),(1,0,2)])
-def test_multiple_disjoint_categories_cannot_complete_a_complement(desk,research,order):
+def test_multiple_disjoint_categories_can_complete_a_complement(desk,research,order):
     work=workbench(desk)
     # Three, two and one measured speed respectively in FF, CU and unclassified.
     queries=["SELECT SUM(release_speed) AS total FROM pitches WHERE pitch_type='FF'",
              "SELECT AVG(release_speed) AS mean_v FROM pitches WHERE pitch_type='CU'",
              "SELECT AVG(release_speed) AS mean_v FROM pitches"]
-    for i in order[:-1]:assert 'rows' in sql(work,queries[i])
-    private=sql(work,queries[order[-1]])
-    assert 'rows' not in private and 'subtraction' in private['access']
-    assert 'rows' in sql(work,"SELECT COUNT(*) n FROM pitches WHERE pitch_type IS NULL")
+    expected=[278.,74.,506/6]
+    for i in order:
+        assert sql(work,queries[i])['rows']==[[expected[i]]]
+    assert sql(work,"SELECT COUNT(*) n FROM pitches WHERE pitch_type IS NULL")['rows']==[[1]]

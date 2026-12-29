@@ -57,9 +57,13 @@ def test_lookup_rejects_unknown_ids_and_unverified_sources(work,monkeypatch):
     assert len(positions(work,player_ids=[451])['rows'])==2
     sql(work,"SELECT 451 AS player_id, COUNT(*) AS n FROM fielding",2018)
     sql(work,"SELECT player_id,fielding_outs FROM fielding",2018)
-    for ref in ('t1','t2'):
-        with pytest.raises(sql_tools.ToolError,match='authorized MLBAM'):
-            positions(work,input_artifacts=[ref])
+    with pytest.raises(sql_tools.ToolError,match='authorized MLBAM'):
+        positions(work,input_artifacts=['t1'])  # a literal labelled as an ID
+    # An observed ID on a detailed fielding row is a valid cohort key.
+    assert len(positions(work,input_artifacts=['t2'],player_ids=[451])['rows'])==2
+    work.run.tables['t2']['local_only']=True
+    with pytest.raises(sql_tools.ToolError,match='authorized MLBAM'):
+        positions(work,input_artifacts=['t2'])
     work.run.context.local_source='logs'
     with pytest.raises(sql_tools.ToolError,match='permission'):
         positions(work,player_ids=[451])

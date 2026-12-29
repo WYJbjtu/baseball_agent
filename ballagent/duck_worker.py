@@ -1,7 +1,7 @@
 """Fault containment for a single already-authorized native query.
 
 No model programs, new SQL parser or independent source grants here. The caller
-compiles and checks the AST, then applies release checks to the result. Native
+compiles and checks the AST, then registers the bounded result. Native
 bindings still validate descriptors and partition seals inside the child.
 """
 from contextlib import ExitStack, closing

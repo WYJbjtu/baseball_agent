@@ -208,6 +208,10 @@ def test_grouping_evidence_survives_derived_results_without_private_cells(work):
     assert planning.table_index(work.run)['t0']['groupings_sql']==result['native_bindings']['groupings_sql']
     parent,=artifacts.methods(work.run.tables,['t0'])
     assert parent['code']==sql
-    raw=lab.dispatch(lab.Action(tool='execute_sql',years=[2021],sql='SELECT release_speed FROM pitches'),work,{})
-    assert raw['access'] and not {'rows','native_bindings','version'} & raw.keys()
-    assert 'method_fields' not in json.dumps(raw)
+    raw=lab.dispatch(lab.Action(tool='execute_sql',years=[2021],
+                                sql='SELECT release_speed FROM pitches ORDER BY game_pk LIMIT 1'),work,{})
+    assert raw['rows']==[[90.]] and raw['columns']==['release_speed']
+    ref=raw['ref']
+    restricted=artifacts.preview(ref,dict(work.run.tables[ref],local_only=True))
+    assert restricted['access'] and not {'rows','native_bindings','version'} & restricted.keys()
+    assert 'method_fields' not in json.dumps(restricted)

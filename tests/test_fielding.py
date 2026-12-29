@@ -75,7 +75,11 @@ def test_extension_and_recovery(linked,tmp_path,monkeypatch):
     desc=lab.tool(lab.Action(tool='inspect_schema',query='fielding',source='parquet',years=[2018]),w,{})
     assert desc['coverage_not_evidence'][2018]['non_null']['passed_balls']==4
     assert 'teamstats' in desc['fields']['started'] and 'Catcher only' in desc['fields']['caught_stealing']
-    assert 'local' in tool(w,'SELECT * FROM fielding')['access']
+    w.prior_ids['Example Player']=451
+    starts=tool(w,"""SELECT player_id, position, started, fielding_outs FROM fielding
+                       WHERE player_id=451 ORDER BY gid, position""")
+    assert starts['rows']==[[451,'2B',True,15],[451,'SS',False,3]]*2
+    assert processing.allowed_table(w.run,w.run.tables[starts['ref']])
     view=tool(w,"""SELECT player_id, position, COUNT(DISTINCT gid) AS games, COUNT_IF(started) AS starts,
                    SUM(fielding_outs) AS workload, SUM(passed_balls) AS pb
                    FROM fielding WHERE player_id IS NOT NULL AND position IN ('2B','SS')

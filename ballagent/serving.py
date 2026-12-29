@@ -111,9 +111,9 @@ def describe(run):
     root = archive.archive_root()
     view = {'native_search_enabled': os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH') == '1'}
     view.update(processing=providers.processing(),transfer={
-        'research':'Local aggregates and identity labels. Search metadata, reviewed originals and scoped Fetch only.',
+        'research':'Authorized baseball observations, statistics and identity labels. Search metadata, reviewed originals and scoped Fetch only.',
         'common':'Daily Logs only. No linked IDs, pitch analysis or external discovery.',
-        'existing':'Original processor grants. Raw extracts remain local.'}[providers.processing()])
+        'existing':'Authorized baseball observations and statistics under existing processor grants.'}[providers.processing()])
     if knowledge.available():
         try:
             view['knowledge_fingerprint'] = index_manifest()['fingerprint']

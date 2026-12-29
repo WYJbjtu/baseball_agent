@@ -146,16 +146,41 @@ def test_transport_failure_has_no_invented_http_status(monkeypatch,exception,kin
     assert usage['last_send']['state']=='model_transport_failure'
 
 
-def test_restricted_tables_keep_independent_reasons_across_later_failure(desk,monkeypatch):
+def test_access_and_capacity_are_independent_of_later_failure(desk,monkeypatch):
+    from ballagent import lab, sql_tools
     monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
     work=workbench(desk)
-    sql(work,'SELECT release_speed AS private_alias, COUNT(*) FROM pitches GROUP BY 1')
-    sql(work,'SELECT game_pk, AVG(release_speed) AS private_measure FROM pitches GROUP BY 1')
+    detail=sql(work,'SELECT release_speed AS speed_key, COUNT(*) AS n FROM pitches GROUP BY 1')
+    one=sql(work,'SELECT game_pk, AVG(release_speed) AS mean_speed FROM pitches GROUP BY 1')
     run=work.run
-    expected={'t0':'unverified grouping key','t1':'single measured pitch'}
+    assert detail['rows'] and one['rows'] and not any(t['local_only'] for t in run.tables.values())
+    with pytest.raises(sql_tools.ResultBoundary,match='LIMIT and OFFSET'):
+        sql(work,'SELECT a.release_speed FROM pitches a CROSS JOIN pitches b CROSS JOIN pitches c '
+                 'CROSS JOIN pitches d CROSS JOIN pitches e')
+    assert list(run.tables)==['t0','t1']
+    # A separately restricted parent must remain opaque under further computations.
+    lab.register(dict(run.tables['t0'],local_only=True),work,{})
+    child=sql(work,'SELECT COUNT(*) AS n FROM t2','artifacts')
+    assert 'rows' not in child and 'aggregate' not in child['access']
+    expected={'t2':'restricted source or input','t3':'restricted source or input'}
     assert telemetry.summary(run)['artifacts']['local_only']==expected
     failed_send(monkeypatch,lambda:httpx.Response(500),run=run)
     activity=api.activity(run)
     assert {e['ref']:e['reason'] for e in activity['trace'] if e.get('access')=='local only'}==expected
+    boundary,=[e for e in activity['trace'] if e['event']=='result_unregistered']
+    assert boundary['stage']=='capacity' and boundary['remedy']=='size'
     assert activity['metrics']['artifacts']['local_only']==expected
     assert all(s not in str(activity) for s in ('release_speed','game_pk','90.0','SELECT'))
+
+
+def test_projection_and_visual_limits_do_not_flag_registered_detail(desk):
+    work=workbench(desk)
+    sql(work,'SELECT release_speed FROM pitches LIMIT 1')
+    run=work.run
+    run.event('inspection_omitted',role='judge',reason='context_capacity',pages=[{'ref':'t0'}])
+    run.event('visual_skipped',reason='players t0: metric column not found')
+    view=api.activity(run)
+    assert [e['stage'] for e in view['trace'] if 'stage' in e]==['context capacity','presentation']
+    assert not view['analytical_results'][0]['local_only']
+    assert view['visuals']['rejected']==['players t0: metric column not found']
+    assert 'metric column not found' not in str(view['trace'])

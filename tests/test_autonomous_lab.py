@@ -19,13 +19,23 @@ def test_query_batches_and_dependencies(desk):
     assert ranked['rows']==[[102,2,2,83.,1]]
     dependent=query("SELECT p.pitch_type,COUNT(*) AS n,AVG(p.release_speed) AS mph FROM pitches p JOIN t0 s ON p.pitcher=s.pitcher WHERE p.game_type='R' GROUP BY p.pitch_type ORDER BY p.pitch_type",['t0'])
     assert dependent['rows']==[['CU',1,78.],['FF',1,88.]] and dependent['inputs']==['t0']
-    private=query('SELECT release_speed FROM pitches LIMIT 4');assert 'rows' not in private
-    assert lab.tool(lab.Action(tool='inspect_artifact',input_artifacts=[private['ref']]),w,{})==[private]
+    detail=query('SELECT release_speed FROM pitches ORDER BY game_pk LIMIT 4')
+    assert detail['rows']==[[90.],[None],[70.],[80.]]
+    page,=lab.tool(lab.Action(tool='inspect_artifact',input_artifacts=[detail['ref']]),w,{})
+    assert page['rows']==detail['rows'] and page['method']==w.run.tables[detail['ref']]['code']
     months=query('SELECT EXTRACT(MONTH FROM game_date) AS m,AVG(release_speed) AS mph FROM pitches GROUP BY 1');assert months['rows'][0][0]==5
     with pytest.raises(sql_tools.ToolError,match='not listed'):sql_tools.schema('parquet',[2099],w)
 
 
-@pytest.mark.parametrize('query',["DELETE FROM pitches", 'SELECT 1; SELECT 2', 'WITH x AS (DELETE FROM pitches RETURNING *) SELECT * FROM x', 'SELECT * FROM public.unlisted', 'SELECT * FROM read_parquet(\'unknown\')', 'SELECT pg_sleep(1) FROM pitches', "ATTACH 'unknown' AS extra", "SELECT 'unknown'::regclass FROM pitches", 'SELECT * INTO extra FROM pitches', 'SELECT * FROM pg_catalog.pg_class', 'SELECT * FROM pitches FOR UPDATE'])
+@pytest.mark.parametrize('query',["DELETE FROM pitches", "INSERT INTO pitches VALUES(0)",
+    "UPDATE pitches SET release_speed=1", "TRUNCATE pitches", "DROP TABLE pitches",
+    "ALTER TABLE pitches ADD COLUMN speed FLOAT", "CREATE TEMP TABLE t AS SELECT * FROM pitches",
+    "COPY pitches TO 'copy.parquet'", "INSTALL httpfs", "LOAD httpfs", "SELECT getenv('HOME') FROM pitches",
+    "SELECT * FROM read_csv_auto('outside.csv')", "SELECT * FROM duckdb_secrets()", 'SELECT 1; SELECT 2',
+    'WITH x AS (DELETE FROM pitches RETURNING *) SELECT * FROM x', 'SELECT * FROM public.unlisted',
+    "SELECT * FROM read_parquet('unknown')", 'SELECT pg_sleep(1) FROM pitches', "ATTACH 'unknown' AS extra",
+    "SELECT 'unknown'::regclass FROM pitches", 'SELECT * INTO extra FROM pitches',
+    'SELECT * FROM pg_catalog.pg_class', 'SELECT * FROM pitches FOR UPDATE'])
 @pytest.mark.parametrize('source',['parquet','postgres'])
 def test_fail_closed_ast(source,query):
     with pytest.raises(sql_tools.ToolError):sql_tools.compile_query(query,source,{'pitches'})
@@ -33,14 +43,16 @@ def test_fail_closed_ast(source,query):
 
 def test_isolation_and_science(tmp_path,monkeypatch):
     if sandbox.health()['state']!='verified isolated interpreter':pytest.skip(str(sandbox.health()))
-    sentinel=tmp_path/'unmounted';sentinel.write_text('not an input');monkeypatch.setenv('PRIVATE_TEST_TOKEN','not for child')
+    sentinel=tmp_path/'unmounted'
+    sentinel.write_text('not an input')
+    monkeypatch.setenv('PRIVATE_TEST_TOKEN','not for child')
     monkeypatch.setenv('DEEPSEEK_API_KEY','dummy-one')
     monkeypatch.setenv('OPENAI_API_KEY','dummy-two')
     code=f'''import os, socket, subprocess, resource
 from scipy.stats import linregress
 assert not os.path.exists({str(sentinel)!r}) and not os.path.exists('/proc/self/environ') and 'PRIVATE_TEST_TOKEN' not in os.environ
 assert 'DEEPSEEK_API_KEY' not in os.environ and 'OPENAI_API_KEY' not in os.environ
-for f in (socket.socket, lambda: subprocess.run(['/usr/bin/true'])):
+for f in (socket.socket, lambda: subprocess.run(['/usr/bin/true']), lambda: open({str(sentinel)!r},'wb')):
     try:f()
     except OSError:pass
     else:raise AssertionError('unexpected privilege')
@@ -49,6 +61,7 @@ except MemoryError:pass
 else:raise AssertionError('address space not bounded')
 result=linregress([1,2,3],inputs['t0']['rows'][0]).slope'''
     assert sandbox.execute(code,{'t0':{'rows':[[3,6,9]]}},10)==3
+    assert sentinel.read_text()=='not an input'
     if Path(sandbox.sysconfig.get_path('platlib'),'matplotlib').exists():
         v=sandbox.execute('from matplotlib.figure import Figure\nfigure=Figure(figsize=(2,2));figure.subplots().plot(inputs["t0"]["rows"][0]);result={"n":3}',{'t0':{'rows':[[1,3,5]]}},10)
         assert sandbox.raster(v['__figure_png__']).startswith('iVBOR') and v['values']=={'n':3}

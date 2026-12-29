@@ -171,7 +171,7 @@ def test_wire_finish_retains_authored_delta_only(tools,monkeypatch):
 def test_local_only_inputs_cannot_be_named_by_updates_or_inspected(desk):
     w=workbench(desk)
     sql(w,'SELECT pitcher,release_speed FROM pitches')
-    assert w.run.tables['t0']['local_only']
+    w.run.tables['t0']['local_only']=True  # Explicitly restricted input
     w.run.workspace.submit(w.run,'analytics',[Contribution(text='Private',evidence=['t0'])])
     assert not w.run.workspace.entries
     assert not knowledge_runtime.inspect_task(w.run,'f0','planner')

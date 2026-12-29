@@ -111,8 +111,9 @@ def test_recovery_can_see_only_the_redacted_entry(with_log_slots,limited):
     w=desk(with_log_slots)
     def query(sql):
         return lab.tool(lab.Action(tool='execute_sql',source='parquet',sql=sql,years=[2021]),w,{})
-    query('SELECT gid FROM logs')
-    assert w.run.tables['t0']['local_only']
+    assert query('SELECT gid FROM logs')['rows']
+    # Simulate a separately restricted table in the permitted source inventory.
+    w.run.tables['t0']['local_only']=True
     redacted=preview('t0',w.run.tables['t0'])
     public=query('SELECT COUNT(*) AS n FROM logs')
     processing.authorize(w.run,dict(analysis_tables=[redacted,public]))
@@ -136,10 +137,10 @@ def test_research_rechecks_projection_on_both_wires(pin,with_log_slots,monkeypat
     assert not {'fielding','savant_defense',*foundation_reader.MART} & lab.schema_views(w)['parquet']['relations'].keys()
     def query(sql):
         return lab.tool(lab.Action(tool='execute_sql',source='parquet',sql=sql,years=[2021]),w,{})
-    private=query('SELECT release_speed FROM pitches')
+    detail=query('SELECT release_speed FROM pitches')
     measure=query('SELECT count(*) AS n FROM pitches')
-    assert 'rows' not in private and measure['rows']==[[6]]
-    data=dict(recent_tools=[dict(result=private),dict(result=measure)],analysis_tables=[measure])
+    assert detail['rows']==w.run.tables['t0']['rows'] and measure['rows']==[[6]]
+    data=dict(recent_tools=[dict(result=detail),dict(result=measure)],analysis_tables=[detail,measure])
     processing.authorize(w.run,data)
     config=role_settings.settings('analytics')
     content,images=model.user_content(w.run,'analytics',data,config.images)
@@ -152,8 +153,11 @@ def test_research_rechecks_projection_on_both_wires(pin,with_log_slots,monkeypat
     for extra in [dict(tools=[]),dict(previous_response_id='external')]:
         with pytest.raises(Stop):check(json.dumps(json.loads(body)|extra))
     with pytest.raises(Stop):check(body.replace(b'Test',b'Other') if ai else body.replace('Test','Other'))
+    w.run.tables['t0']['local_only']=True
+    private=lab.preview('t0',w.run.tables['t0'])
     for field in ['rows','figure','method','structured_sample']:
         with pytest.raises(Stop):processing.authorize(w.run,dict(recent_tools=[dict(result=private|{field:['private']})]))
+    w.run.tables['t0']['local_only']=False
     w.run.context.local_source='logs'
     with pytest.raises(Stop):processing.authorize(w.run,data)
     assert not lab.reusable_tables(w.run,dict(native_tables=w.run.tables))
@@ -201,3 +205,20 @@ def test_openai_research_loads_file_only_for_opted_in_standalone(monkeypatch):
     assert 'DEEPSEEK_API_KEY' not in os.environ
     path.chmod(0o600)
     assert startup() and os.getenv('DEEPSEEK_API_KEY')=='offline-tool-fixture'
+
+
+def test_scoped_inspection_is_rechecked_with_its_current_handle(with_log_slots,monkeypatch):
+    from ballagent.artifacts import inspect_page
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    w=desk(with_log_slots)
+    lab.tool(lab.Action(tool='execute_sql',source='parquet',years=[2021],
+                        sql='SELECT game_pk,release_speed FROM pitches ORDER BY game_pk'),w,{})
+    tab=w.run.tables['t0']
+    page=inspect_page('t0',tab,columns=['release_speed'],where={'game_pk':1},offset=1)
+    assert page['rows']
+    for wrap in (lambda p:dict(requested_pages=[p]), lambda p:dict(recent_tools=[dict(result=[p])]),
+                 lambda p:dict(artifacts=[p])):
+        processing.authorize(w.run,wrap(page))
+        with pytest.raises(Stop):processing.authorize(product.Limits().run(),wrap(page))
+        for stale in (dict(rows=[[9876.54]]),dict(method='unrelated'),dict(ref='t1')):
+            with pytest.raises(Stop):processing.authorize(w.run,wrap(page|stale))

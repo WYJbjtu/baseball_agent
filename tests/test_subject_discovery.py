@@ -86,12 +86,11 @@ def test_duplicate_names_and_missing_age_are_not_absent_candidates(candidates):
     w.run.tables={};lab.import_tables(w.run,memo);assert not w.run.tables
 
 
-def test_directory_failure_preserves_aggregate_and_private_rows_stay_private(candidates):
+def test_directory_failure_preserves_aggregate_and_native_ids(candidates):
     w=candidates
-    private=sql(w,'SELECT player_id FROM player_seasons')
-    assert private['access'] and not lab.candidate_sample(w.run.tables['t0'])
-    assert 'directory_labels' not in private and '90000101' not in str(private)
     (w.root/'directory.json').write_bytes(b'{}')
+    detail=sql(w,'SELECT player_id FROM player_seasons ORDER BY player_id')
+    assert [90000101] in detail['rows'] and 'directory_labels' not in detail
     result=sql(w,COHORT)
     assert result['rows'][0]==[90000101,'LAD',2] and 'directory_labels' not in result
     assert any(e['event']=='identity_labels_unavailable' for e in w.run.events)

@@ -30,7 +30,7 @@ def render(result: Result) -> str:
         if result.breakdown:line+=f' {len(result.breakdown)} observed groups (including small samples); means rounded to two decimals.'
         for cell in result.breakdown:
             label=', '.join(f'{k}={v if v is not None else "unclassified"}' for k,v in cell.items() if k not in ('rows','usage_pct') and not isinstance(v,list))
-            measures='; '.join(f'{k}: {v if v is not None else "withheld" if n==1 else "unmeasured"} (n={n})' for k,val in cell.items() if isinstance(val,list) for v,n in [val])
+            measures='; '.join(f'{k}: {round(v,2) if v is not None else "unmeasured"} (n={n})' for k,val in cell.items() if isinstance(val,list) for v,n in [val])
             line+=f'\n  {label or "Overall"}: {cell["rows"]} rows ({cell["usage_pct"]}%); {measures}'
         return line
     if s.metric in EVENTS:

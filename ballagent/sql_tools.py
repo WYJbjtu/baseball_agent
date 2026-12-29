@@ -13,7 +13,7 @@ import re
 from . import archive, foundation_reader, pg
 from .foundation_catalog import FIELDERS, NOTES, PITCHES, RELATIONS
 from .runtime import Stop
-from .sql_lineage import MEASURES, display_bindings, grouping_keys, variants
+from .sql_lineage import display_bindings, grouping_keys, variants
 
 FIELDS = json.loads((Path(__file__).with_name('knowledge_assets')/'fields.json').read_bytes())
 # Optional analytical dimensions. Only the intersection with the verified
@@ -33,7 +33,7 @@ LOG_SCORE = ('In logs, final scores repeat per participant. Remove runs, against
              'Use MAX(runs) AS team_runs, MAX(against) AS opponent_runs within each gid, team. '
              'For starters keep lineup_slot, player_id in the group with lineup_order=1. '
              'Count the score only once per game and side for totals.')
-# Additional direct grouping vocabulary is NOT permission to declassify a private extract.
+# Source dimensions used for interpretation and optional visual bindings.
 GROUP_FIELDS = set('''type pitch_name pitch_number game_year bb_type launch_speed_angle hit_location
     previous_pitch_type previous_description automatic sequence_ok outs_when_up bat_score_diff home_score_diff
     if_fielding_alignment of_fielding_alignment n_thruorder_pitcher n_priorpa_thisgame_player_at_bat
@@ -54,7 +54,7 @@ SAFE_NODES = set('''Select From Where With CTE Table TableAlias Subquery Join Gr
  Window WindowSpec Count Avg Sum Min Max Round Abs Floor Ceil Sqrt Stddev StddevPop Variance VariancePop
  Corr RowNumber Rank DenseRank Lag Lead FirstValue LastValue Lower Upper Like ILike Extract Var
  Union TimestampTrunc DateTrunc TimeToStr StddevSamp Year Month Day'''.split())
-DUCK_ANALYSIS = {'GroupingSets','Rollup','Grouping','GroupingId','Tuple',
+DUCK_ANALYSIS = {'Qualify','GroupingSets','Rollup','Grouping','GroupingId','Tuple',
                  'CountIf','Median','PercentileCont','PercentileDisc'}
 
 
@@ -65,15 +65,19 @@ class ToolError(ValueError):
 class ResultBoundary(ToolError):
     """Only static diagnostics cross the process boundary, never partial cells."""
     remedies = {
-        'columns': 'use unique aliases for at most 40 outputs; project needed keys and measurements',
+        'columns': 'project at most 40 outputs with unique aliases',
+        'aliases': 'use unique, nonempty output names',
+        'text': 'a cell exceeds 300 characters; select a narrower field',
+        'python_size': 'return at most 2048 rows and 512000 serialized characters including any figure',
         'scalar': 'expected bounded scalar cells; cast or reduce the incompatible expression',
-        'size': 'result too large; aggregate or request an explicit subset with stable ordering',
+        'size': 'result exceeds 2048 rows or 512000 serialized characters; select fewer columns or page with stable ORDER BY, LIMIT and OFFSET',
         'python': 'return a smaller structured result with distinct names and finite JSON values',
         'figure': 'reduce the figure dimensions or omit the figure and return the measured values',
     }
 
     def __init__(self, kind):
         self.kind=kind
+        self.stage='capacity' if kind in ('size','columns','text','python_size') else 'normalization'
         super().__init__('Execution completed, result not registered: '+self.remedies[kind])
 
 
@@ -200,12 +204,14 @@ def pg_field(k):return {'pitcher':'pitcher_id','batter':'batter_id'}.get(k,k)
 
 def result_table(cur, *, spatial_meta=None):
     cols=[d[0] for d in cur.description]
-    if not 0<len(cols)<=40 or len(set(cols))!=len(cols):raise ResultBoundary('columns')
+    if len(cols)>40:raise ResultBoundary('columns')
+    if not cols or len(set(cols))!=len(cols):raise ResultBoundary('aliases')
     def scalar(v):
         if isinstance(v,(date,datetime)):return v.isoformat()
         if isinstance(v,Decimal):v=float(v)
         if isinstance(v,float) and not math.isfinite(v):return None
-        if v is None or type(v) in (bool,int,float) or isinstance(v,str) and len(v)<=300:return v
+        if isinstance(v,str) and len(v)>300:raise ResultBoundary('text')
+        if v is None or type(v) in (bool,int,float,str):return v
         raise ResultBoundary('scalar')
     if spatial_meta:
         from . import spatial
@@ -217,23 +223,6 @@ def result_table(cur, *, spatial_meta=None):
         rows=[list(map(scalar,row)) for row in cur.fetchmany(MAX_ROWS+1)]
     if len(rows)>MAX_ROWS or len(json.dumps(rows))>512000:raise ResultBoundary('size')
     return {'columns':cols,'rows':rows}
-
-
-def release_blocker(tree, inputs, *, pitch_columns=()):
-    """Return only static feedback, never private methods, aliases or cells."""
-    if any(t.get('local_only') for t in inputs.values()):
-        if aggregate_release(tree, inputs):return None
-        if len(inputs)==1 and next(iter(inputs.values())).get('version',{}).get('aggregate_input'):
-            return ('Restricted extract: use a single artifacts SELECT without filters, joins, windows or '
-                    'transforms. Group unchanged dimensions, COUNT rows, pair every AVG(x) with COUNT(x).')
-        return ('Private input is not an attested projection. Recompute a grouped result in one authorized '
-                'native query; no general SQL or Python transformation can release this input.')
-    from .sql_release import native_blocker
-    return native_blocker(tree, inputs, pitch_columns)
-
-
-def private_result(tree, inputs):
-    return bool(release_blocker(tree, inputs))
 
 
 def where_terms(tree):
@@ -349,13 +338,8 @@ def ratio_columns(tree):
     return sorted(pairs+(flags if len(flags)==1 else []))
 
 
-def aggregate_input(tree, inputs):
-    """Only direct projections of native fields can become aggregate inputs.
-
-    No derived values (not even renamed fields), external tables, limiting,
-    windows, arbitrary joins or Python. Keep enough scope to assess the result
-    without exporting the private query, a row or an alias from that query.
-    """
+def projection_lineage(tree, inputs):
+    """Preserve pitch versus distinct-key grain for later display. Optional."""
     from sqlglot import exp
     if (inputs or not isinstance(tree,exp.Select) or len(list(tree.find_all(exp.Table)))!=1
             or tree.find(exp.Table).name!='pitches' or any(a.columns for a in tree.find_all(exp.TableAlias))
@@ -368,46 +352,26 @@ def aggregate_input(tree, inputs):
                and t.this.name in FILTER_FIELDS | {'pitcher','batter'}
                and (t.expression.is_int or t.expression.is_string) and (t.this.name not in ('pitcher','batter') or t.expression.is_int)
                for t in where_terms(tree)):return {}
-    return {'aggregate_input':fields,'input_grain':'distinct keys' if tree.args.get('distinct') else 'pitch'}
+    return {'projection_fields':fields,'input_grain':'distinct keys' if tree.args.get('distinct') else 'pitch'}
 
 
-def aggregate_release(tree, inputs):
-    """One checked aggregate over an attested native extract, never general SQL declassification."""
+def rollup_bindings(tree, inputs):
+    """A simple rollup can reuse a projection's units, subjects and filters."""
     from sqlglot import exp
-    if (len(inputs)!=1 or not isinstance(tree,exp.Select) or len(list(tree.find_all(exp.Table)))!=1
-            or tree.find(exp.Table).name not in inputs or any(a.columns for a in tree.find_all(exp.TableAlias))
+    if (len(inputs)!=1 or not isinstance(tree,exp.Select)
             or any(k not in ('expressions','from_','group','order') and v for k,v in tree.args.items())
-            or tree.find(exp.Subquery,exp.Window)):return False
-    tab=next(iter(inputs.values()));v=tab.get('version',{})
-    if (tab.get('source') not in ('parquet','postgres') or tab.get('inputs') or not v.get('aggregate_input')
-            or v['aggregate_input']!=tab['columns'] or v.get('input_grain') not in ('pitch','distinct keys')):return False
-    # The engine may disambiguate duplicate aliases. They must never change
-    # which non-null count controls release of a measured mean.
-    names=[field.alias_or_name.casefold() for field in tree.expressions]
-    if len(set(names))!=len(names):return False
-    if order:=tree.args.get('order'):
-        for item in order.expressions:
-            term=item.this
-            if term.is_int and 0<int(term.this)<=len(names):continue
-            if not isinstance(term,exp.Column) or term.name.casefold() not in names:return False
-    group=tree.args.get('group')
-    if group and any(k!='expressions' and x for k,x in group.args.items()):return False
-    keys=set()
-    for e in group.expressions if group else []:
-        if e.is_int and 0<int(e.this)<=len(tree.expressions):e=tree.expressions[int(e.this)-1]
-        if not isinstance(e,exp.Column) or e.name not in DIMENSIONS or e.name not in tab['columns']:return False
-        keys.add(e.name)
-    means=set();counts=set()
-    for field in tree.expressions:
-        if isinstance(field,exp.Column) and field.name in keys:continue
-        value=field.unalias()
-        if isinstance(value,exp.Count) and isinstance(value.this,(exp.Star,exp.Column)) and not value.expressions:
-            counts.add(value.this.name)
-        elif (isinstance(value,exp.Avg) and isinstance(value.this,exp.Column) and value.this.name in MEASURES
-              and v['input_grain']=='pitch' and field.alias):means.add(value.this.name)
-        else:return False
-        if field.alias in tab['columns']:return False
-    return bool(counts) and means<=counts
+            or tree.find(exp.Subquery,exp.Window) or not tree.find(exp.AggFunc)
+            or any(a.columns for a in tree.find_all(exp.TableAlias))):
+        return {}
+    tab=next(iter(inputs.values()))
+    parent=tab.get('version',{})
+    if not parent.get('projection_fields') or parent['projection_fields']!=tab['columns']:
+        return {}
+    out=display_bindings(tree,extract=parent)
+    for k in ('subjects','display_ids','filters','input_grain','population_checks','method_fields'):
+        if k in parent:out[k]=parent[k]
+    out['aggregate_source']={'source':tab['source'],'years':tab['years'],'fields':tab['columns']}
+    return out
 
 
 def plain_aggregate(tree):
@@ -516,8 +480,14 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             info['filters']={**scope_info.get('filters',{}),**info['filters']}
         return scope_info
     scope_info={}
+    # Keep optional interpretations separate from mandatory source checks.
+    # A missing binding leaves the original method and rows open to review.
     if source!='artifacts':
-        scope_info=variants(tree,bind) or bind(tree)
+        try:
+            scope_info=variants(tree,bind) or bind(tree)
+        except (AttributeError, LookupError, TypeError, ValueError, RecursionError):
+            scope_info={'dimensions':[], 'aggregate_columns':[],
+                        'binding_warning':'No display binding. Review the SQL and returned columns directly.'}
         # Retrieval cues only. An identifier match is not lineage or a grant.
         scope_info['method_fields']=sorted({c.name for c in tree.find_all(exp.Column)} & set(COLUMNS))
         if notes:=method_notes(tree):scope_info['population_checks']=notes
@@ -543,30 +513,12 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         scope_info['relations']=sorted(native)
         if native & {'logs','fielding',*foundation_reader.MART}:scope_info['retrosheet']=True
         if 'player_identities' in native:scope_info['register_identity']=True
-    # Native pitch extracts stay worker-local. Only a grouped projection of
-    # private inputs can be a processor-facing result. SQL still has full use
-    # of intermediate records for joins, CTEs and downstream local work.
-    private_input=any(t.get('local_only') for t in inputs.values())
+    # Restrictions follow the actual inputs. No transformation grants new rights.
+    local=any(t.get('local_only') for t in inputs.values())
     cols=schema(source,years,work) if source!='artifacts' else {}
-    feedback=release_blocker(tree,inputs,pitch_columns=cols)
-    local=bool(feedback)
-    if local:
-        if ('logs' in native and tree.find(exp.Group)
-                and any(c.name.lower() in ('runs','against') for c in tree.find_all(exp.Column))):
-            feedback+=' '+LOG_SCORE
-        if source!='artifacts':scope_info.update(aggregate_input(tree,inputs))
-        if not scope_info.get('aggregate_input'):scope_info['release_feedback']=feedback
-    if source=='artifacts' and private_input and not local:
-        tab=next(iter(inputs.values()));parent=tab['version']
-        scope_info=display_bindings(tree,extract=parent)
-        for k in ('subjects','display_ids','filters','input_grain','population_checks','method_fields'):
-            if k in parent:scope_info[k]=parent[k]
-        scope_info['aggregate_source']={'source':tab['source'],'years':tab['years'],'fields':parent['aggregate_input']}
     if not local and (groups:=grouping_keys(tree)):scope_info['groupings_sql']=groups
-    required=set()
     if spatial_meta:
-        if local:raise ToolError('zone requires a publishable aggregate')
-        compiled,required=spatial.statement(tree,spatial_meta,source,cols)
+        compiled,_=spatial.statement(tree,spatial_meta,source,cols)
         scope_info['spatial']=spatial_meta
     pivot_check=None
     if source=='parquet' and not (local or inputs or spatial_meta):
@@ -577,34 +529,12 @@ def execute(source,sql,years,inputs,work,*,zone=None):
             # One statement under the original limits and source permissions.
             # A probe that would exceed them stays a review cue only.
             try:
-                checked,reads,parsed=compile_query(probe.sql(dialect='duckdb',identify=True),'parquet',allowed)
+                checked,reads,_=compile_query(probe.sql(dialect='duckdb',identify=True),'parquet',allowed)
             except ToolError:
                 pass
             else:
-                if reads==used and not release_blocker(parsed,{},pitch_columns=cols):
+                if reads==used:
                     compiled,pivot_check=checked,hint
-    from .providers import research
-    witness=False
-    if research() and source=='parquet' and 'pitches' in native and not (local or spatial_meta):
-        from . import sql_observation
-        probe,reason=sql_observation.probe(tree,cols)
-        if probe is not None:
-            samples=sql_observation.additive_checks(tree,probe)
-            if samples is None:
-                probe,reason=None,sql_observation.UNVERIFIED
-        if probe is not None:
-            try:
-                checked,reads,parsed=compile_query(probe.sql(dialect='duckdb',identify=True),'parquet',allowed)
-            except ToolError:
-                reason=sql_observation.UNVERIFIED
-            else:
-                if pivot_check or reads!=used or release_blocker(parsed,inputs,pitch_columns=cols):
-                    reason=sql_observation.UNVERIFIED
-                else:
-                    compiled,witness=checked,True
-        if reason:
-            local=True
-            scope_info['release_feedback']=reason
     command=f'SELECT * FROM ({compiled}) AS measured_result LIMIT {MAX_ROWS+1}'
     if source=='postgres':
         if any(inputs[k].get('local_only') for k in used & inputs.keys()):raise ToolError('local-only inputs cannot be forwarded to another source')
@@ -639,69 +569,46 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         return out|{'local_only':local},actual,{**scope_info,'snapshot':snapshot,'transaction_utc':stamp.isoformat(),'postgres_version':pg_version,'observed_at':meta['observed_at'],'years':years,'date_coverage':span}
     from .duck_worker import run_query
     out,stamps,spans=run_query(run,source,command=command,root=str(work.root) if source=='parquet' else None,
-        years=years,relations=sorted(native),columns=list(cols),spatial=spatial_meta,disclose=not local and not private_input,
+        years=years,relations=sorted(native),columns=list(cols),spatial=spatial_meta,disclose=not local,
         inputs={ref:{k:inputs[ref][k] for k in ('columns','rows')} for ref in used & inputs.keys()})
-    if witness:
-        position=-1-len(samples.get('hidden',()))
-        if out['columns'][position]!=sql_observation.MARK or any(type(row[position]) is not bool for row in out['rows']):
-            raise ToolError(sql_observation.UNVERIFIED)
-        single=any(row[position] for row in out['rows'])
-        overlap=sql_observation.overlap(work,years,samples,out,single)
-        out['columns'].pop()
-        for row in out['rows']:row.pop()
-        if single or overlap:
-            local=True
-            scope_info['release_feedback']=sql_observation.HINT if single else sql_observation.OVERLAP
     if pivot_check:
         if out['columns'].pop()!=sql_pivot.MARK or any(type(row[-1]) is not bool for row in out['rows']):
             raise ToolError('Unverified pivot shape. Use explicit grouped columns and distinct aliases.')
-        if any(row.pop() for row in out['rows']):
-            raise ToolError('No source group has both the qualifying count and statistic in a returned cell. '+pivot_check)
-    if stamps:scope_info['partitions']=stamps
+        mismatches=sum(row.pop() for row in out['rows'])
+        if mismatches:
+            scope_info['review_calculation']=True
+            scope_info['population_checks'][0]=(
+                f'No source group has both the qualifying count and statistic for a pair in {mismatches} returned row(s). '
+                'Do not treat these extrema as paired. '+pivot_check)
+    inventory=(run.source_catalog or {}).get('archive',{})
+    if stamps:
+        scope_info['partitions']=stamps
+        if seal:=inventory.get('edition_seal'):scope_info['edition_seal']=seal
     if spans:scope_info['source_spans_not_census']=spans
-    if not (private_input or local or spatial_meta):
-        from .observed_keys import trace
-        if observed:=trace(tree,inputs,out,years):
-            scope_info['observed_keys']=observed
-    if source=='parquet' and inputs and not (private_input or local or spatial_meta):
-        from .sql_lineage import shortlist_binding
+    if not (local or spatial_meta):
+        try:
+            scope_info.update(result_bindings(source,tree,inputs,out,years))
+        except (AttributeError, LookupError, TypeError, ValueError, RecursionError):
+            scope_info['binding_warning']='Incomplete display binding. Review the SQL and returned columns directly.'
+        populations.inspect(tree,out,scope_info)
+    return out|{'local_only':local},command,{**scope_info,'years':years,'inventory_ref':inventory.get('inventory_ref')}
+
+
+def result_bindings(source,tree,inputs,out,years):
+    """Infer optional labels and measurements without changing the native result."""
+    from .observed_keys import trace
+    from .sql_lineage import measured_projection, shortlist_binding
+    from .identity import joined_keys
+    info={}
+    if observed:=trace(tree,inputs,out,years):
+        info['observed_keys']=observed
+    if source=='artifacts':
+        info.update(rollup_bindings(tree,inputs))
+        info.update(measured_projection(tree,inputs,out))
+        info.update(joined_keys(tree,inputs,out))
+    elif inputs:
         if binding:=shortlist_binding(tree,inputs,out):
-            scope_info.update(statistical=binding,shortlist_digest=next(iter(inputs.values()))['digest'])
-    if source=='artifacts' and not private_input and not local:
-        from .sql_lineage import measured_projection
-        from .identity import joined_keys
-        scope_info.update(measured_projection(tree,inputs,out))
-        scope_info.update(joined_keys(tree,inputs,out))
-    if private_input and not local:
-        # A group of one would copy its dimension values without reducing
-        # any rows. Require an actual count witnessing aggregation, and never
-        # let a singleton average expose the sole non-null measurement.
-        counts=[i for i,e in enumerate(tree.expressions) if isinstance(e.unalias(),exp.Count)]
-        if tree.args.get('group') and any(max(row[i] for i in counts)<2 for row in out['rows']):local=True
-        # Recheck each actual AVG by projection position. Display metadata is
-        # optional and must never be part of the private-data release proof.
-        paired={}
-        for field in tree.expressions:
-            mean=field.unalias()
-            if not isinstance(mean,exp.Avg):continue
-            witness=next((i for i in counts if tree.expressions[i].unalias().this.name==mean.this.name),None)
-            if witness is None or any(row[witness]==1 for row in out['rows']):local=True
-            else:paired[mean.this.name]=witness
-        if local:
-            scope_info['release_feedback']=('Private extract: a group did not demonstrate reduction or a mean '
-                                            'had just one measurement. Use fewer dimensions or a broader eligible sample.')
-        elif paired and research() and tab['source']=='parquet':
-            # The attested extractor permits only direct pitch fields and
-            # native equality filters. Recover its exact predicates locally,
-            # independent of optional display bindings and user-facing SQL.
-            from . import sql_observation
-            original=compile_query(tab['code'],'parquet',{'pitches'})[2]
-            where=original.args.get('where')
-            terms=sql_observation.conditions(where.this if where else None)
-            samples=dict(specs={(k,terms):i for k,i in paired.items()},
-                         grouped=bool(tree.args.get('group')),partial=False)
-            if sql_observation.overlap(work,tab['years'],samples,out,False):
-                local=True
-                scope_info['release_feedback']=sql_observation.OVERLAP
-    if not (local or spatial_meta or private_input):populations.inspect(tree,out,scope_info)
-    return out|{'local_only':local},command,{**scope_info,'years':years,'inventory_ref':(run.source_catalog or {}).get('archive',{}).get('inventory_ref')}
+            info.update(statistical=binding,shortlist_digest=next(iter(inputs.values()))['digest'])
+    else:
+        info.update(projection_lineage(tree,inputs))
+    return info

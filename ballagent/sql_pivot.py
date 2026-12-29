@@ -2,7 +2,7 @@
 
 A dropped dimension alone doesn't prove an error. An explicit sample threshold
 and a corresponding statistic with no common source row are stronger evidence.
-Probe only reduced CTEs in an already releasable native query. The caller
+Probe only reduced CTEs in a checked native query. The caller
 recompiles and checks the entire instrumented SELECT before running it.
 """
 from collections import defaultdict

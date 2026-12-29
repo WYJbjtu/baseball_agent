@@ -1,4 +1,4 @@
-"""Checked SQL semantics and request-local aggregation on synthetic pitch rows."""
+"""Checked SQL semantics and artifact reuse on synthetic pitch rows."""
 import asyncio
 from datetime import date
 
@@ -27,47 +27,47 @@ def sql(work,statement,source='parquet'):
     return lab.tool(action,work,work.run.entity_candidates)
 
 
-def test_private_input_can_produce_an_independent_aggregate_not_private_ancestors(desk):
+def test_detail_and_aggregate_are_retained_with_complete_ancestry(desk):
     w=workbench(desk);r=w.run
     raw="SELECT pitcher,release_speed FROM pitches WHERE game_type='R'"
-    private=sql(w,raw)
-    assert private['aggregate_input']==['pitcher','release_speed'] and private['input_grain']=='pitch'
-    assert 'rows' not in private and 'method' not in private
+    detail=sql(w,raw)
+    assert detail['columns']==['pitcher','release_speed'] and len(detail['rows'])==6
+    assert [101,90.] in detail['rows'] and [101,None] in detail['rows']
     result=sql(w,'SELECT pitcher, AVG(release_speed) AS v, COUNT(release_speed) AS n FROM t0 GROUP BY pitcher ORDER BY pitcher','artifacts')
     assert result['rows']==[[101,80.0,3],[102,83.0,2]]
     assert result['native_bindings']['samples']=={'v':['n']}
     assert result['native_bindings']['filters']=={'game_type':'R'}
-    assert result['native_bindings']['aggregate_source']==dict(source='parquet',years=[2021],fields=private['aggregate_input'])
+    assert result['native_bindings']['aggregate_source']==dict(source='parquet',years=[2021],fields=detail['columns'])
     answer.assess(w.question,[],ProductVerdict(findings={'o0':['t0','t1']}),r)
-    assert r.assessment.refs==['t1'] and set(r.memory['native_tables'])=={'t1'}
+    assert r.assessment.refs==['t0','t1'] and set(r.memory['native_tables'])=={'t0','t1'}
     data=product_composer.context(w.question,r,True)
-    assert [t['ref'] for t in data['analysis_tables']]==['t1']
-    assert raw not in str(data) and raw not in str(r.memory)
+    assert [t['ref'] for t in data['analysis_tables']]==['t0','t1']
+    assert raw in [m['code'] for m in data['methods']] and r.memory['native_tables']['t0']['code']==raw
     new=product.Limits().run();lab.import_tables(new,r.memory)
-    assert len(new.tables)==1 and new.tables['t0']['inputs']==[r.id+':t0']
+    assert new.tables['t0']['rows']==detail['rows'] and new.tables['t1']['inputs']==['t0']
 
 
-def test_untrusted_derived_inputs_and_singletons_stay_local(desk,monkeypatch):
+def test_limited_detail_can_feed_artifact_sql_and_python(desk,monkeypatch):
     w=workbench(desk);r=w.run
-    assert 'aggregate_input' not in sql(w,'SELECT release_speed AS pitcher FROM pitches')
-    assert 'rows' not in sql(w,'SELECT pitcher, COUNT(*) AS n FROM t0 GROUP BY pitcher','artifacts')
-    assert 'aggregate_input' not in sql(w,'SELECT pitcher,release_speed FROM pitches LIMIT 2')
-    assert 'rows' not in sql(w,'SELECT AVG(release_speed) AS m,COUNT(release_speed) AS n FROM t2','artifacts')
-    sql(w,'SELECT game_pk,release_speed FROM pitches')
-    one=sql(w,'SELECT game_pk, AVG(release_speed) AS m,COUNT(release_speed) AS n FROM t4 GROUP BY game_pk','artifacts')
-    assert 'rows' not in one and 'aggregate_input' not in one
-    monkeypatch.setattr(lab.sandbox,'execute',lambda *a:[{'pitcher':999}])
-    child=lab.tool(lab.Action(tool='execute_python',input_artifacts=['t4'],code='result=t4'),w,{})
-    assert 'rows' not in child and 'aggregate_input' not in child
-    assert 'rows' not in sql(w,'SELECT COUNT(*) AS n FROM t6','artifacts')
-    assert 'rows' not in sql(w,'SELECT game_pk,COUNT(*) AS n FROM t4 GROUP BY game_pk','artifacts')
-    assert not lab.retain_tables(r,r.tables)
+    detail=sql(w,'SELECT game_pk,release_speed FROM pitches ORDER BY game_pk LIMIT 2')
+    assert detail['rows']==[[0,90.],[1,None]]
+    one=sql(w,'SELECT AVG(release_speed) AS m,COUNT(release_speed) AS n FROM t0','artifacts')
+    assert one['rows']==[[90.,1]]
+    def transform(code,inputs,seconds):
+        assert inputs['t0']['rows']==detail['rows']
+        return [{'adjusted':inputs['t0']['rows'][0][1]+1}]
+    monkeypatch.setattr(lab.sandbox,'execute',transform)
+    child=lab.tool(lab.Action(tool='execute_python',input_artifacts=['t0'],
+                  code="result=[{'adjusted': t0['rows'][0][1]+1}]"),w,{})
+    assert child['rows']==[[91.]] and child['inputs']==['t0']
+    assert sql(w,'SELECT adjusted FROM t2','artifacts')['rows']==[[91.]]
+    assert set(lab.retain_tables(r,['t3']))=={'t0','t2','t3'}
 
 
 def test_distinct_appearance_keys_are_not_pitch_counts(desk):
     w=workbench(desk)
     source=sql(w,"SELECT DISTINCT pitcher,game_pk FROM pitches WHERE game_type='R'")
-    assert source['input_grain']=='distinct keys'
+    assert len(source['rows'])==6 and source['native_bindings']['input_grain']=='distinct keys'
     v=sql(w,'SELECT pitcher,COUNT(*) AS appearances FROM t0 GROUP BY pitcher ORDER BY pitcher','artifacts')
     assert v['rows']==[[101,4],[102,2]]
     assert v['native_bindings']['input_grain']=='distinct keys' and 'pitch_counts' not in v['native_bindings']
@@ -82,17 +82,17 @@ def test_distinct_appearance_keys_are_not_pitch_counts(desk):
     'SELECT COUNT(*) AS n FROM t0 UNION ALL SELECT release_speed FROM t0',
     'SELECT MAX(release_speed) AS speed FROM t0',
     'SELECT AVG(release_speed) AS speed, COUNT(*) AS n FROM t0',
-    'SELECT AVG(release_speed) AS speed, COUNT(*) AS speed, COUNT(release_speed) AS n FROM t0',
     'SELECT pitcher,COUNT(*) AS n FROM t0 GROUP BY pitcher ORDER BY AVG(release_speed)',
     'SELECT COUNT(*) AS n FROM t0 WHERE release_speed=86',
     'SELECT AVG(release_speed) AS speed, COUNT(pitcher) AS n FROM t0',
     'SELECT AVG(release_speed) AS speed, COUNT(release_speed) AS n FROM t0 GROUP BY ALL',
     'WITH x AS (SELECT * FROM t0) SELECT COUNT(*) AS n FROM x',
 ])
-def test_private_aggregate_requires_checked_source_projection_and_method(desk,statement):
+def test_detail_supports_general_artifact_queries(desk,statement):
     w=workbench(desk);sql(w,'SELECT pitcher,release_speed FROM pitches')
-    tree=sql_tools.compile_query(statement,'artifacts',{'t0'})[2]
-    assert sql_tools.private_result(tree,w.run.tables)
+    result=sql(w,statement,'artifacts')
+    assert result['rows'] and result['inputs']==['t0']
+    assert w.run.tables[result['ref']]['code']==statement
 
 
 def two_way(desk):
@@ -106,14 +106,13 @@ def two_way(desk):
     return work
 
 
-def test_private_mean_release_does_not_depend_on_display_lineage(desk,monkeypatch):
+def test_singleton_mean_does_not_depend_on_display_lineage(desk,monkeypatch):
     w=two_way(desk)
     sql(w,'SELECT pitcher,release_speed FROM pitches')
-    # Two pitches from 101, but only one measured speed. Losing the optional
-    # display bindings must not turn a singleton mean into a public result.
+    # Two pitches from 101, only one measured speed and no visual metadata.
     monkeypatch.setattr(sql_tools,'display_bindings',lambda *a,**kw:{})
     out=sql(w,'SELECT pitcher,COUNT(*) AS pitches_seen,AVG(release_speed) AS v,COUNT(release_speed) AS n FROM t0 GROUP BY pitcher','artifacts')
-    assert 'rows' not in out and w.run.tables['t1']['local_only']
+    assert [101,2,90.,1] in out['rows'] and not w.run.tables['t1']['local_only']
 
 
 def test_conditional_role_keeps_the_opponent_from_the_outer_filter(desk):
@@ -178,21 +177,44 @@ def test_branch_specific_metrics_even_under_identical_alias_and_unit(desk):
     assert not row_version(tab,{'side':'unknown'})['aggregate_columns']
 
 
-def test_same_assignment_can_resume_from_new_aggregate_input_and_specific_repair(desk):
+def test_finished_detail_reuses_unchanged_inputs_and_resumes_on_specific_repair(desk):
     w=workbench(desk);calls=[]
     async def role(name,prompt,data,schema,run):
         calls.append(data)
         if len(calls)==1:return schema(tool='execute_sql',source='parquet',years=[2021],sql='SELECT pitcher,release_speed FROM pitches')
         if len(calls)==2:return schema(tool='finish')
         if len(calls)==3:
-            assert data['artifacts'][0]['aggregate_input']==['pitcher','release_speed']
+            assert data['artifacts'][0]['columns']==['pitcher','release_speed']
             return schema(tool='execute_sql',source='artifacts',sql='SELECT COUNT(*) AS n FROM t0',complete_on_success=True)
         return schema(tool='execute_sql',source='artifacts',sql='SELECT AVG(release_speed) AS mean, COUNT(release_speed) AS measured FROM t0',complete_on_success=True)
     def run():asyncio.run(lab.analyze(w.question,w,role))
-    run();run();run();run()
+    run();run()
+    assert len(calls)==2 and w.run.events[-1]['reason']=='unchanged inputs'
+    w.run.task.assessments.append({'repair_suggestion':'Count rows in the existing sample.','conflicts':[]})
+    run();run()
     assert len(calls)==3 and w.run.tables['t1']['rows']==[[7]]
     assert w.run.events[-1]['reason']=='unchanged inputs'
     w.run.task.assessments.append({'repair_suggestion':'Use the measured speed denominator.','conflicts':[]})
     run()
     assert len(calls)==4 and w.run.tables['t2']['rows'][0][1]==6
     assert sum(e['event']=='sql_execution' for e in w.run.events)==3
+
+
+def test_display_parser_failure_preserves_detail_and_mandatory_source_scope(desk,monkeypatch):
+    from ballagent import processing
+    monkeypatch.setenv('BASEBALL_PRODUCT_PROCESSING','research')
+    w=workbench(desk)
+    def unsupported(*args,**kwargs):
+        raise ValueError('synthetic unsupported binding')
+    monkeypatch.setattr(sql_tools,'display_bindings',unsupported)
+    monkeypatch.setattr(sql_tools,'result_bindings',unsupported)
+    statement='SELECT release_speed AS measured FROM pitches ORDER BY game_pk LIMIT 1'
+    view=sql(w,statement)
+    assert view['rows']==[[90.]] and view['native_bindings']['binding_warning']
+    table=w.run.tables['t0']
+    assert table['code']==statement and table['version']['source_relations']==['pitches']
+    processing.authorize(w.run,dict(analysis_tables=[view]))
+    w.run.context.local_source='logs'
+    with pytest.raises(sql_tools.ToolError,match='scope'):
+        sql(w,statement)
+    assert not processing.allowed_table(w.run,table)

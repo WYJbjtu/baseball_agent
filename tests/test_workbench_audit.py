@@ -21,14 +21,14 @@ def test_measured_distribution_and_matched_count(desk):
     assert bindings['measure_labels']['lo']=='continuous quantile 0.25 pitch speed'
     assert bindings['measure_labels']['hi']=='discrete quantile 0.75 pitch speed'
     assert 'fast' in bindings['statistical']['metrics']
-    assert 'rows' not in sql(work,'SELECT MEDIAN(release_speed) OVER () FROM pitches')
-    assert 'rows' not in sql(work,'SELECT COUNT_IF(release_speed>85) OVER () FROM pitches')
+    assert sql(work,'SELECT MEDIAN(release_speed) OVER () FROM pitches')['rows']==[[84.]]*7
+    assert sql(work,'SELECT COUNT_IF(release_speed>85) OVER () FROM pitches')['rows']==[[3]]*7
     sql(work,'SELECT release_speed FROM pitches')
-    assert 'rows' not in sql(work,'SELECT MEDIAN(release_speed),COUNT(release_speed) FROM t3','artifacts')
+    assert sql(work,'SELECT MEDIAN(release_speed),COUNT(release_speed) FROM t3','artifacts')['rows']==[[84.,6]]
 
 
 @pytest.mark.parametrize('terms',['GROUPING SETS ((pitcher,pitch_type),(pitcher),())','ROLLUP(pitcher,pitch_type)'])
-def test_subtotals_release_only_checked_dimensions(desk,terms):
+def test_subtotals_keep_checked_dimensions(desk,terms):
     work=workbench(desk)
     out=sql(work,f"""SELECT pitcher,pitch_type,GROUPING(pitcher) AS all_arms,
         GROUPING(pitch_type) AS all_types,COUNT(*) AS n
@@ -51,9 +51,11 @@ def test_subtotals_release_only_checked_dimensions(desk,terms):
     'SELECT pitch_type, GROUPING(pitch_type) FROM pitches GROUP BY ROLLUP(pitch_type)',
     'SELECT COUNT(*) FROM pitches GROUP BY GROUPING SETS ((release_speed),())',
 ])
-def test_unreleased_grouping_keys(query):
-    tree=sql_tools.compile_query(query,'parquet',{'pitches'})[2]
-    assert sql_tools.private_result(tree,{})
+def test_measured_grouping_keys_can_be_inspected(desk,query):
+    work=workbench(desk)
+    work.prior_ids['Jane Able']=101
+    view=sql(work,query)
+    assert view['rows'] and work.run.tables[view['ref']]['code']==query
 
 
 @pytest.mark.parametrize('query',[
@@ -75,7 +77,6 @@ def test_credited_lineup_grain_and_nonadditive_team_runs():
       FROM logs WHERE lineup_order=1 AND game_date=DATE '2021-07-02'
       GROUP BY 1,2,3,4,5,6,7,8,9,10"""
     tree=sql_tools.compile_query(query,'parquet',{'logs'})[2]
-    assert not sql_tools.private_result(tree,{})
     meta=sql_tools.display_bindings(tree)['statistical']
     assert meta['grain']=='logs' and len(meta['groups'])==10
     assert meta['scope']=={'lineup_order':1,'game_date':'2021-07-02'}
@@ -83,16 +84,7 @@ def test_credited_lineup_grain_and_nonadditive_team_runs():
     assert meta['metrics']['ba']['counts']=={'numerator':'h','denominator':'ab','multiplier':1}
     with pytest.raises(sql_tools.ToolError):
         sql_tools.compile_query(query,'parquet',{'pitches'})
-    raw=sql_tools.compile_query('SELECT gid,retro_id FROM logs','parquet',{'logs'})[2]
-    assert sql_tools.private_result(raw,{})
-
-
-def test_unverified_group_by_feedback_identifies_problem_without_copying_sql():
-    query="""SELECT release_speed,launch_speed AS secret_alias,COUNT(*) FROM pitches
-        WHERE game_type='secret_literal' GROUP BY release_speed,2"""
-    tree=sql_tools.compile_query(query,'parquet',{'pitches'})[2]
-    feedback=sql_tools.release_blocker(tree,{})
-    assert 'release_speed' in feedback and 'output 2' in feedback and 'secret' not in feedback
+    assert sql_tools.compile_query('SELECT gid,retro_id FROM logs','parquet',{'logs'})[1]=={'logs'}
 
 
 def test_isolated_group_keys_missing_cells_and_duplicate_names():
