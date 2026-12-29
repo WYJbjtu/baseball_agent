@@ -105,6 +105,12 @@ Only synthetic traces belong in the shared verification examples. Exclude operat
 queries, provider responses, configurations, credentials, serving files, temporary probes,
 browser packages and development history. The source sync makes no claim about live model performance.
 
+## Detailed data processing
+
+The reviewed base for this sync is public `main` at `484e90481f490c5c6ded90f258dec84085342213`. The first stage updates application text, the analytical playbook and regression tests. It removes the retired `ballagent/sql_release.py` and `ballagent/sql_observation.py` modules and adds `tests/test_detailed_processing.py` with synthetic provider requests. The second stage updates the README and documentation and adds `docs/engineering/DETAILED_DATA_PROCESSING_POLICY.md`. Both stages have separate development revision trailers.
+
+Keep installed observations, source archives, the knowledge index, private settings, accounting, local probes, browser traces and development ancestry outside the public clone. Recheck the exported project with disposable fixtures.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.

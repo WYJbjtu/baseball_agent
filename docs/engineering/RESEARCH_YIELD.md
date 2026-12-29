@@ -1,5 +1,7 @@
 # Research yield and statistical delivery
 
+> The aggregation restrictions described in this review have been retired. See the [current policy for detailed observations](DETAILED_DATA_PROCESSING_POLICY.md).
+
 The main finding is that **useful measurements, admissible findings, a composed answer and a delivered comparison are different things**. In the initial live check, a single grouped result reached both Judge and Composer. It contained all twelve annual measurements and denominators. No compatible statistical selector was offered. A rejected trend was followed by material beyond the visual delimiter, which the compiler correctly withheld. The visible response gave a contrast, but not the requested chart or a usable account of the counts. More acquisition would not have fixed that failure.
 
 This iteration changes the existing seven roles' interfaces and the native checks between them. There is no new workflow, outcome gate, data build, provider, model allocation, quota or startup command.

@@ -1,5 +1,7 @@
 # Workbench audit
 
+> The aggregation restrictions described in this review have been retired. See the [current policy for detailed observations](DETAILED_DATA_PROCESSING_POLICY.md).
+
 The test boundary runs from the model's Analytics action through the checked query, stored values, assessment inputs and measured display bindings. A successful query can still have the wrong grain. A legitimate aggregation can also be ineligible for a particular display. Those outcomes need different feedback.
 
 ## Engineering register

@@ -41,6 +41,8 @@ Development main remains at `40d226c`. The corrected DeepSeek branch point was `
 
 ## Evidence permissions
 
+> **Historical study permissions.** For ordinary interactive research, see the [current processing policy](DETAILED_DATA_PROCESSING_POLICY.md). Authorized observations can now reach the selected model individually. The study’s disclosure checks and findings below describe its original scope.
+
 **The information used here was obtained free of charge from and is copyrighted by Retrosheet. Interested parties may contact Retrosheet at "www.retrosheet.org".**
 
 Research applies the same boundary to every role, including the first DeepSeek role of a mixed turn. This is a scoped decision for an operator-authorized private study using an existing local edition. It confers no rights to acquire an archive, distribute a database or reuse another operator's material.

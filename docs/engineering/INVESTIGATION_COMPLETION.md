@@ -1,5 +1,7 @@
 # Investigation completion and editorial delivery
 
+> The aggregation restrictions described in this review have been retired. See the [current policy for detailed observations](DETAILED_DATA_PROCESSING_POLICY.md).
+
 The important distinction is between **a proposed investigation, an executed measurement, a supported claim and an answer the reader actually received**. They failed separately in these checks. This is an engineering review of specific turns, not a formal product score or a guarantee about another run.
 
 ## Where work was lost

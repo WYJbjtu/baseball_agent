@@ -12,7 +12,9 @@ Git contains the reader, reviewed contracts, processing and verification code, d
 
 The private foundation directory holds raw content-addressed objects and receipts, Retrosheet ZIPs, the authorized register, annual Parquets, directory projection, selection and checksums, SQLite indexes and verification receipts. The product directory holds a single private serving selection and retained copies. No network operation, inference, SQL service or build runs on behalf of data maintenance at application startup.
 
-The SQL worker binds selected annual Parquets with DuckDB. Every relation below has twelve physical files, sorted by reviewed keys. File-backed scans retain year restrictions and closed schemas. A fresh process can query the same bytes. The measurements are already stored before the worker starts. The existing release rules still apply to results, including the aggregate requirement for processor-facing data and the isolated Python boundary.
+The SQL worker binds selected annual Parquets with DuckDB. Every relation below has twelve physical files, sorted by reviewed keys. File-backed scans retain year restrictions and closed schemas. A fresh process can query the same bytes. The measurements are already stored before the worker starts.
+
+Under the [research processing policy](DETAILED_DATA_PROCESSING_POLICY.md), the operator authorizes bounded model access to individual observations and curated statistics from permitted analytical relations. A single decision, an ordered plate appearance or a season line can each be evidence. Choose the grain for the question and inspect the method before drawing conclusions. Research SQL remains read-only and isolated Python works on selected results. Source permissions, attribution and redistribution limits still apply. Edition activation and rollback remain offline operations.
 
 ### M1 inventory
 

@@ -36,7 +36,7 @@ These edges describe access and decisions. A direct explanation, focused measure
 
 | Information | Owner during a turn | What survives a commit |
 | --- | --- | --- |
-| Analytical relation, method, inputs, origin, release and optional raster | Workspace tables, registered by the existing SQL, isolated Python or lookup path | Complete eligible result and dependency sets in the conversation archive |
+| Analytical relation, method, inputs, origin, source permissions and optional raster | Workspace tables, registered by the existing SQL, isolated Python or lookup path | Complete eligible result and dependency sets in the conversation archive |
 | Typed outcomes and selected source passages | Workspace results and passages with runtime origin links | Validated, rights-filtered observations, operands and passages in conversation memory |
 | Specialist findings and revisions | Workspace entries with runtime author, revision and links | Eligible analytical histories in the corresponding archive packet |
 | Assessment scope and judgments | Task assessment ledger, with a workspace index into its reviews | Retained reference dispositions, eligible review history and terminal obligations |
@@ -136,6 +136,8 @@ flowchart LR
 | Revise | Analytics and Web Research include `updates` on normal actions. New evidence is registered by the tool path |
 | Synthesize | Composer can request one bounded inspection, for example `INSPECT f0:0` or `INSPECT t2:64`. Citations always refer to native evidence |
 
+A [permitted individual observation](DETAILED_DATA_PROCESSING_POLICY.md) uses the same table handles as a summary. Analytics can read a preview, filter by column values or inspect an exact page and its SQL. Judge can check pitch order and missing measurements. Composer can retrieve a cited page after assessment. A missing statistical or chart binding leaves those rows available. The workspace retains the complete bounded table independently of these selections. On reuse the runtime checks current source and processor permissions and the active dependencies.
+
 An explicit read takes priority over automatic suggestions. Fitting can reduce rows with offsets, omit redundant method text with a marker or report an omitted page by reference. Composer must have the full citation basis for an inspected finding. A missing basis produces a capacity diagnostic. A general assessment ID cannot expose the protected finding via a copied review. Before reservation, the model path rechecks projected finding versions, permissions and Composer citations. An intervening edit invalidates a stale view.
 
 ## Progress, assessment and recovery
@@ -161,7 +163,7 @@ flowchart TD
 
 Judge can support, qualify or reject one version independently of its native basis. A bad inference leaves sound inputs intact. A new revision needs its own review. For a shared population, identity or method defect the runtime follows affected dependencies. For a narrow output defect the [independence checks](../../ballagent/contributions.py) can preserve an exact projection of unaffected outputs. An opaque transformation may require a separate calculation. No general cell-level lineage is claimed.
 
-The [six lifecycle probes](../../tests/test_artifact_lifecycle_audit.py) continue to exercise alias handling, joined observations, omitted or dependent results, final page fitting, local defects and post-execution normalization failure. The [earlier fixes](ARTIFACT_ARCHITECTURE_IMPROVEMENTS.md) remain active. Missing chart bindings do not prevent use of an authorized native measurement. Registration failure records a remedy without exposing unchecked cells. A narrower aggregate or different representation can be attempted. Planner can distinguish a limited projection from absent coverage, check Shared Knowledge or use a curated lookup before requesting new work. No extra classification call is required.
+The [six lifecycle probes](../../tests/test_artifact_lifecycle_audit.py) continue to exercise alias handling, joined observations, omitted or dependent results, final page fitting, local defects and post-execution normalization failure. The [earlier fixes](ARTIFACT_ARCHITECTURE_IMPROVEMENTS.md) remain active. Missing chart bindings do not prevent use of an authorized native measurement. Registration failure records a remedy without exposing unchecked cells. Analytics can retry with selected columns, a stable ordered page or a different representation. Planner can distinguish a limited projection from absent coverage, check Shared Knowledge or use a curated lookup before requesting new work. No extra classification call is required.
 
 [Late recovery](../../ballagent/recovery.py) lets Composer signal a material problem such as `REVIEW o0 identity` before publishing. Orchestrator can reassess the existing basis or organize a focused extension within the remaining allowance. The same opportunity cannot recurse. Interruption checkpoints preserve newly unresolved objectives. When continuation is infeasible, the original evidence, temporal and source requirements travel with eligible outstanding work. Optional layout failures do not trigger research.
 

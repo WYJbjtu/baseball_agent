@@ -6,6 +6,8 @@ Identity linkage uses the [Chadwick Baseball Bureau Persons Register](https://gi
 
 Generated from reviewed metadata and validated Parquet schemas. Revision `dictionary-1` covers 16 tables and 465 columns.
 
+The Aggregation column describes how to combine observations when a summary is useful. Under the [research processing policy](DETAILED_DATA_PROCESSING_POLICY.md), authorized observations can also be inspected individually. Check join cardinality before summing repeated credits.
+
 The period and competition codes apply to all fields of the table. R covers regular games, S spring, F wild card, D division series, L league championship and W World Series. Check per-season tracking coverage and measured sample counts before aggregation.
 
 The default NULL meaning is unrecorded or inapplicable. Keep measured zeros. Pool additive components within a common role and competition before computing rates. Column types use DuckDB SQL spelling.

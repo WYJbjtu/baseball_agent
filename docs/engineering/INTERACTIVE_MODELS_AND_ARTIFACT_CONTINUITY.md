@@ -16,7 +16,7 @@ Use the original **`baseball_agent_v2` project root** for development and servin
 
 Open [the local desk](http://127.0.0.1:8765/). The launcher uses the existing private serving file and verifies the sealed edition and matching knowledge database. Keep the listener private. A restart ends conversations.
 
-Review [processing permissions](FULL_CAPABILITY_MODEL_SUBSTITUTION.md#evidence-permissions) before opting in. Shared research allows eligible aggregates, public identities, authorized knowledge, scoped web evidence and methods to reach both processors. Keep private material out of questions. Databases, raw observations, archives, execution and private directories stay local. Existing local SQL, isolated Python, the playbook, identity resolution, visual components, all seven analytical relations and separately authorized standalone Search and Fetch remain independent of allocation. PostgreSQL and native DeepSeek research remain disabled for this edition. Withheld raw extracts and single-measurement cells remain local. A role can still seek a permitted reduction or an independently supported finding.
+Review the [current processing policy](DETAILED_DATA_PROCESSING_POLICY.md) before opting in. The earlier study used narrower permissions. Shared research now allows bounded access to authorized individual observations and summaries, public identity labels, approved knowledge, scoped web evidence and methods across all three profiles. Database files, archives and private directories stay local. SQL, isolated Python, identity resolution, visual components and separately authorized Search and Fetch remain independent of allocation. PostgreSQL and native DeepSeek research remain disabled for M1.
 
 ## Model and effort controls
 

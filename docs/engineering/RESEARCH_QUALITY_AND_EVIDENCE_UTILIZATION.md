@@ -171,6 +171,8 @@ paths only. They cannot establish current article availability or autonomous sou
 
 ## SQL release audit
 
+> **Historical policy.** The [current policy](DETAILED_DATA_PROCESSING_POLICY.md) retires the recognizer, singleton suppression and complementary sample checks described below. These recovery instructions applied to the audited revision only.
+
 The shared processor can receive eligible aggregates and approved identities. Raw pitch
 observations and private extracts remain local. This policy is distinct from the SQL
 recognizer's ability to prove eligibility. A local-only disposition by itself cannot classify
