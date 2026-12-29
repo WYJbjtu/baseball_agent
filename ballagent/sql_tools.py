@@ -589,6 +589,10 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         from . import sql_observation
         probe,reason=sql_observation.probe(tree,cols)
         if probe is not None:
+            samples=sql_observation.additive_checks(tree,probe)
+            if samples is None:
+                probe,reason=None,sql_observation.UNVERIFIED
+        if probe is not None:
             try:
                 checked,reads,parsed=compile_query(probe.sql(dialect='duckdb',identify=True),'parquet',allowed)
             except ToolError:
@@ -638,12 +642,16 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         years=years,relations=sorted(native),columns=list(cols),spatial=spatial_meta,disclose=not local and not private_input,
         inputs={ref:{k:inputs[ref][k] for k in ('columns','rows')} for ref in used & inputs.keys()})
     if witness:
-        if out['columns'].pop()!=sql_observation.MARK or any(type(row[-1]) is not bool for row in out['rows']):
+        position=-1-len(samples.get('hidden',()))
+        if out['columns'][position]!=sql_observation.MARK or any(type(row[position]) is not bool for row in out['rows']):
             raise ToolError(sql_observation.UNVERIFIED)
-        flags=[row.pop() for row in out['rows']]
-        if any(flags):
+        single=any(row[position] for row in out['rows'])
+        overlap=sql_observation.overlap(work,years,samples,out,single)
+        out['columns'].pop()
+        for row in out['rows']:row.pop()
+        if single or overlap:
             local=True
-            scope_info['release_feedback']=sql_observation.HINT
+            scope_info['release_feedback']=sql_observation.HINT if single else sql_observation.OVERLAP
     if pivot_check:
         if out['columns'].pop()!=sql_pivot.MARK or any(type(row[-1]) is not bool for row in out['rows']):
             raise ToolError('Unverified pivot shape. Use explicit grouped columns and distinct aliases.')
@@ -672,13 +680,28 @@ def execute(source,sql,years,inputs,work,*,zone=None):
         if tree.args.get('group') and any(max(row[i] for i in counts)<2 for row in out['rows']):local=True
         # Recheck each actual AVG by projection position. Display metadata is
         # optional and must never be part of the private-data release proof.
+        paired={}
         for field in tree.expressions:
             mean=field.unalias()
             if not isinstance(mean,exp.Avg):continue
             witness=next((i for i in counts if tree.expressions[i].unalias().this.name==mean.this.name),None)
             if witness is None or any(row[witness]==1 for row in out['rows']):local=True
+            else:paired[mean.this.name]=witness
         if local:
             scope_info['release_feedback']=('Private extract: a group did not demonstrate reduction or a mean '
                                             'had just one measurement. Use fewer dimensions or a broader eligible sample.')
+        elif paired and research() and tab['source']=='parquet':
+            # The attested extractor permits only direct pitch fields and
+            # native equality filters. Recover its exact predicates locally,
+            # independent of optional display bindings and user-facing SQL.
+            from . import sql_observation
+            original=compile_query(tab['code'],'parquet',{'pitches'})[2]
+            where=original.args.get('where')
+            terms=sql_observation.conditions(where.this if where else None)
+            samples=dict(specs={(k,terms):i for k,i in paired.items()},
+                         grouped=bool(tree.args.get('group')),partial=False)
+            if sql_observation.overlap(work,tab['years'],samples,out,False):
+                local=True
+                scope_info['release_feedback']=sql_observation.OVERLAP
     if not (local or spatial_meta or private_input):populations.inspect(tree,out,scope_info)
     return out|{'local_only':local},command,{**scope_info,'years':years,'inventory_ref':(run.source_catalog or {}).get('archive',{}).get('inventory_ref')}

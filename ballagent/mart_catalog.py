@@ -35,8 +35,11 @@ JOINS = {
 }
 
 
+DIMENSION_RULE = 'Dimension. Group or match, never sum.'
+
+
 def _key(text, unit='code', dtype='VARCHAR'):
-    return dtype, text, unit, 'Dimension. Group or match, never sum.'
+    return dtype, text, unit, DIMENSION_RULE
 
 
 def _count(text, unit='events'):

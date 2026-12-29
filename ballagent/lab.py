@@ -744,6 +744,7 @@ def local_reason(table):
         (sql_release.LATERAL, 'unverified outer reference'),
         (sql_observation.HINT, 'single measured pitch'),
         (sql_observation.UNVERIFIED, 'unverified pitch sample'),
+        (sql_observation.OVERLAP, 'overlapping pitch samples'),
         ('Restricted extract:', 'unsupported aggregation of a restricted extract'),
         ('Private input', 'unverified private input'),
         ('Private extract:', 'insufficient aggregation of a private extract'),

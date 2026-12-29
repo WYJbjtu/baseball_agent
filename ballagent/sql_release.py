@@ -8,21 +8,29 @@ end that path. The separate registered-extract rule is in sql_tools.
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from . import mart_catalog
 from .sql_tools import COLUMNS, DIMENSIONS, GROUP_FIELDS, RELATIONS
 
 
-RAW = ('Unreduced native path. DISTINCT and OVER do not aggregate rows. Reduce every branch '
-       'with grouped measurements or counts before returning rows, UNION or scalar lookup.')
-KEY = ('Unverified grouping key. Group by native dimensions or CASE returning literal categories; '
-       'keep raw measures and window outputs inside aggregates. Use explicit GROUP BY keys, not ALL.')
+RAW = ('Unreduced native path. DISTINCT and OVER do not aggregate rows. For a cohort, group by '
+       'its stable keys with COUNT(*) in each native branch before joining, ranking or UNION. '
+       'Recover needed statistics at that grain. Individual records remain local.')
+KEY = ('Unverified grouping key. Use explicit keys from the input grain or CASE with literal categories. '
+       'Aggregate measures instead of grouping by them. For a repeated fact verify one distinct '
+       'non-null value per key before using MAX. Never encode an individual measurement.')
 PROJECTION = ('Ambiguous intermediate lineage. Use unique explicit columns across joins; avoid '
               'positional column renames, shadowed aliases and wildcard joins. Aggregate each grain first if needed.')
-SUBSET = ('Row selection before reduction. First group the native population; apply ranking or LIMIT '
-          'to aggregates and join selected keys back when needed.')
+SUBSET = ('Row selection before reduction. Rank or LIMIT the grouped population, then join '
+          'selected keys back for a separate aggregate. For a recorded role use a curated '
+          'indicator if available. Row order alone cannot establish role.')
 LATERAL = ('Unproven outer reference in a joined subquery. Qualify its columns with local source aliases '
            'or define it separately with WITH and join on explicit keys.')
 NATIVE = {'pitches': COLUMNS, 'players': ('player_id', 'player_name'), **RELATIONS}
 DIMENSION = DIMENSIONS | GROUP_FIELDS
+# The rule is part of the reviewed field contract. An identically named
+# column on a different relation or an alias cannot inherit it.
+MART_KEYS = {relation: {name for name, spec in fields.items() if spec[3] == mart_catalog.DIMENSION_RULE}
+             for relation, fields in mart_catalog.FIELDS.items()}
 
 
 def reduces(scope):
@@ -75,6 +83,19 @@ def grouping_error(select, sources):
     group = select.args.get('group')
     if not group:
         return None
+    if group.args.get('all'):
+        # DuckDB groups every unaggregated projection. Accept a checkable
+        # list, with no stars, windows, or implicit mixed expressions.
+        if any(v for k,v in group.args.items() if k!='all'):
+            return KEY
+        for i,item in enumerate(select.expressions,1):
+            term=item.unalias().unnest()
+            if (term.find(exp.AggFunc) and not term.find(exp.Query,exp.Window) and
+                    all(c.find_ancestor(exp.AggFunc,exp.Filter) for c in term.find_all(exp.Column))):
+                continue
+            if not groupable(term,sources):
+                return KEY+f' Check output {i}.'
+        return None
     allowed={'expressions','grouping_sets','grouping_sets_as_group_by_element','rollup'}
     if any(k not in allowed and v for k, v in group.args.items()):
         return KEY
@@ -121,14 +142,18 @@ def grouping_error(select, sources):
     return None
 
 
-def projection(select, sources):
+def projection(select, sources, *, qualified_stars=False):
     result = {}
     for item in select.expressions:
         if item.is_star:
-            star = item.this if isinstance(item, exp.Column) and item.table.casefold() in sources else item
-            if len(sources) != 1 or not isinstance(star, exp.Star) or any(star.args.values()):
+            if isinstance(item, exp.Column) and (len(sources)==1 or qualified_stars):
+                star,fields=item.this,sources.get(item.table.casefold())
+            elif len(sources)==1:
+                star,fields=item,next(iter(sources.values()))
+            else:
                 return None
-            fields = next(iter(sources.values()))
+            if not fields or not isinstance(star, exp.Star) or any(star.args.values()):
+                return None
             if result.keys() & fields.keys():
                 return None
             result.update(fields)
@@ -186,6 +211,10 @@ def native_blocker(tree, inputs, pitch_columns):
     if len(names) != len(set(names)):
         return PROJECTION
     raw, consumed = {}, set()
+    # Closed mart schemas alone determine a qualified star's expansion.
+    # Do not extend this proof to private pitch fields, arbitrary inputs,
+    # joins against unknown schemas, or a computed star.
+    mart_only = all(t.name in MART_KEYS or t.name.casefold() in names for t in tree.find_all(exp.Table))
     for scope in traverse_scope(tree):
         if ambiguous_lateral(scope, pitch_columns):
             return LATERAL
@@ -204,7 +233,8 @@ def native_blocker(tree, inputs, pitch_columns):
                 columns = NATIVE.get(obj.name)
                 if not columns and obj.name not in inputs:
                     return PROJECTION
-                sources[key] = {k:k in DIMENSION for k in columns} if columns else None
+                keys = DIMENSION | MART_KEYS.get(obj.name, set())
+                sources[key] = {k:k in keys for k in columns} if columns else None
         if all(s is None for s in sources.values()):
             continue
         select = scope.expression
@@ -230,7 +260,7 @@ def native_blocker(tree, inputs, pitch_columns):
             if not all(isinstance(e, exp.Column) and e.table in owners and groupable(e, sources)
                        for e in select.expressions):
                 return PROJECTION
-        fields = projection(select, sources)
+        fields = projection(select, sources, qualified_stars=mart_only)
         if not fields:
             return PROJECTION
         raw[scope] = fields
