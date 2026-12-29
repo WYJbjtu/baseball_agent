@@ -14,6 +14,18 @@ SWITCHES = {'BASEBALL_FOUNDATION_NAMES', 'BASEBALL_FOUNDATION_LOGS'}
 OFF = {'BASEBALL_PG_ENABLED', 'BASEBALL_DEEPSEEK_NATIVE_SEARCH'}
 
 
+def validate_settings(data):
+    keys = PATHS | SWITCHES | OFF
+    pin = 'BASEBALL_KNOWLEDGE_SHA256'
+    if (not isinstance(data,dict) or data.keys() not in (keys,keys | {pin})
+            or any(not isinstance(v,str) or not v.isprintable() for v in data.values())
+            or any(not Path(data[k]).is_absolute() for k in PATHS)
+            or any(data[k] not in ('0','1') for k in SWITCHES)
+            or any(data[k]!='0' for k in OFF)
+            or pin in data and not re.fullmatch('[0-9a-f]{64}',data[pin])):
+        raise ValueError('invalid serving settings')
+
+
 def local_defaults():
     if os.getenv('BASEBALL_PRODUCT_PROFILE', 'local') != 'local':
         return {}
@@ -24,12 +36,7 @@ def local_defaults():
         if len(raw) > 8192:
             raise ValueError
         data = json.loads(raw, object_pairs_hook=product.unique_object)
-        if (not isinstance(data, dict) or data.keys() != PATHS | SWITCHES | OFF
-                or any(not isinstance(v, str) or not v.isprintable() for v in data.values())
-                or any(not Path(data[k]).is_absolute() for k in PATHS)
-                or any(data[k] not in ('0', '1') for k in SWITCHES)
-                or any(data[k] != '0' for k in OFF)):
-            raise ValueError
+        validate_settings(data)
         return data
     except FileNotFoundError:
         return {}
@@ -44,16 +51,19 @@ def index_manifest():
     return manifest
 
 
-def verify_pair(root):
+def verify_pair(root,index=None):
     """Verify serving bytes once per launch, not per turn. The raw store stays offline."""
     from . import foundation
     seal=foundation.verify(root)
-    if os.getenv('BASEBALL_KNOWLEDGE_ENABLED') == '0':
+    if os.getenv('BASEBALL_KNOWLEDGE_ENABLED') == '0' and index is None:
         return
-    manifest = index_manifest()
+    manifest = knowledge.Knowledge(index).status() if index else index_manifest()
     catalog = json.loads((root / 'catalog.json').read_bytes())
     if manifest.get('edition_seal') != (seal if 'defense' in catalog else None):
         raise Stop('Knowledge index does not match the selected defense edition. Switch both paths together.')
+    if 'mart' in catalog:
+        from . import data_dictionary
+        data_dictionary.verify(root,index or knowledge.database())
     years = catalog['partitions']
     expected = {}
     for year in years:
@@ -77,13 +87,21 @@ def configure():
         return
     if os.environ.setdefault('BASEBALL_PG_ENABLED', '0') != '0':
         raise Stop('Set BASEBALL_PG_ENABLED=0 for a foundation edition; overlapping sources are unsafe.')
-    if defaults:
-        try:
+    try:
+        if defaults or (marked and (root/'READY').exists() and
+                        'mart' in json.loads((root/'catalog.json').read_bytes())):
+            from .foundation_store import digest
+            if (defaults.get('BASEBALL_KNOWLEDGE_SHA256') and
+                    str(knowledge.database())==defaults['BASEBALL_KNOWLEDGE_DB'] and
+                    digest(knowledge.database())!=defaults['BASEBALL_KNOWLEDGE_SHA256']):
+                raise ValueError('knowledge file changed since verification')
             if not root or not root.is_absolute() or not knowledge.database().is_absolute():
                 raise ValueError
+            if os.getenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH')=='1' and 'mart' in json.loads((root/'catalog.json').read_bytes()):
+                raise Stop('Native search is disabled for this serving selection.')
             verify_pair(root)
-        except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
-            raise Stop('Cannot verify serving.json edition and knowledge index. Check both paths and run offline verification.') from None
+    except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        raise Stop('Cannot verify serving.json edition and knowledge index. Check both paths and run offline verification.') from None
 
 
 def describe(run):
