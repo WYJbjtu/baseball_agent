@@ -146,9 +146,36 @@ def grain_checks(tree):
                 break
 
 
+def _curated_rates(tree):
+    """Read the actual aggregate argument, even behind a misleading output alias."""
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+    from . import mart_catalog
+    if any(alias.columns for alias in tree.find_all(exp.TableAlias)):return
+    for scope in traverse_scope(tree):
+        relations={k:source.name for k,(_,source) in scope.selected_sources.items()
+                   if isinstance(source,exp.Table) and source.name in mart_catalog.FIELDS}
+        if not relations:continue
+        sole=next(iter(relations.values())) if len(scope.selected_sources)==1 else None
+        for node in scope.walk():
+            if not isinstance(node,(exp.Avg,exp.Sum)) or not isinstance(node.this,exp.Column):continue
+            arg=node.this
+            table=relations.get(arg.table) if arg.table else sole
+            if table is None:continue
+            key=arg.name.casefold()
+            spec=mart_catalog.FIELDS[table].get(key)
+            if not spec or spec[0]!='DOUBLE' or spec[2]=='innings':continue
+            op='Mean' if isinstance(node,exp.Avg) else 'Sum'
+            yield (f'{op} of {table}.{key} gives equal weight to each defined row. '
+                   'To report a pooled rate, sum matching, non-missing components first '
+                   'and recompute the rate. Check any zero-opportunity rows. '+spec[1])
+
+
 def interpretation_checks(tree):
     """Explain the arithmetic without vetoing a novel method or introducing an extra pass."""
     from sqlglot import exp
+    from itertools import islice
+    yield from islice(dict.fromkeys(_curated_rates(tree)),3)
     used=fields(tree)
     if 'delta_run_exp' in used:
         yield ('delta_run_exp is a batting-side change in runs. A positive offensive gain is adverse '
@@ -161,6 +188,15 @@ def interpretation_checks(tree):
     if any(agg.this.find(exp.Div) for agg in tree.find_all(exp.Avg)):
         yield ('AVG of ratios gives each defined row one vote. For a pooled opportunity rate use sums '
                'of matching components and compare eligibility, including zero and missing denominators.')
+    for ratio in tree.find_all(exp.Div):
+        den=ratio.expression.unnest()
+        if isinstance(den,exp.Nullif):den=den.this.unnest()
+        if not isinstance(den,exp.Count) or not isinstance(den.this,exp.Star):continue
+        if 'description' in fields(ratio.this):
+            yield ('The base is COUNT(*) over every retained row in the group. Before calling this a '
+                   'per-swing rate, verify that the input population itself contains only eligible '
+                   'swings. Otherwise describe the actual per-row rate and compute swing counts separately.')
+            break
     for window in tree.find_all(exp.Window):
         rank=window.this
         if not isinstance(rank,(exp.DenseRank,exp.Rank,exp.RowNumber)):continue
@@ -268,6 +304,15 @@ def inspect(tree,out,version):
     if checks:
         version['review_calculation']=True
     checks.extend(interpretation_checks(tree))
+    from .mart_catalog import FIELDS
+    binding=version.get('statistical',{})
+    groups=binding.get('groups',{})
+    if (binding.get('grain') in FIELDS and 'retro_id' not in groups.values()
+            and any(field=='player_id' and key in out['columns']
+                    and any(row[out['columns'].index(key)] is None for row in out['rows'])
+                    for key,field in groups.items())):
+        checks.append('NULL player_id can pool unrelated players in the same group. Keep retro_id '
+                      'in the grouping for individual records and report unmatched identities separately.')
     used=fields(tree)
     if 'woba_value' in used:
         checks.append('If reporting a weighted rate, describe it as a source-weighted estimate and identify '

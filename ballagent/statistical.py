@@ -101,6 +101,21 @@ def _count_terms(definition):
     return list(test.flatten()) if isinstance(test,exp.And) else [test]
 
 
+def _count_subset(term, base):
+    """Prove containment of positive categorical tests on the same input.
+
+    A set of recorded outcomes can be a subset of another, independently
+    of whether either set constitutes a complete baseball definition.
+    """
+    from sqlglot import exp
+    if term==base:return True
+    if not (isinstance(base,exp.In) and isinstance(base.this,exp.Column)
+            and isinstance(term,(exp.EQ,exp.In)) and term.this==base.this):return False
+    smaller=term.expressions if isinstance(term,exp.In) else [term.expression]
+    return bool(smaller and all(item.is_string for item in [*smaller,*base.expressions])
+                and set(smaller)<=set(base.expressions))
+
+
 def _metrics(binding):
     """A count share is comparable only across categories of the same base.
 
@@ -125,7 +140,7 @@ def _metrics(binding):
         # fraction even for thresholds and other non-categorical conditions.
         # No category, baseball merit, or official metric name is implied.
         unit='fraction' if pair['multiplier']==1 else '%'
-        if all(term in num for term in den):
+        if all(any(_count_subset(term,base) for term in num) for base in den):
             result[col]=dict(m,unit=unit)
         for i,term in enumerate(num):
             split=condition_fields(term,allowed)
@@ -187,7 +202,8 @@ def player_record(run,view,ref,index,tab,values,role,selected,focus=()):
         pid=p.integer(tagged[role],1)
         club=scope.get('pitching_team' if role=='pitcher' else 'batting_team')
     else:
-        p.require(grain in ('player_seasons','appearances','logs'),'not a participant group')
+        p.require(grain in ('player_seasons','appearances','logs','player_batting_seasons',
+                            'player_pitching_seasons'),'not a participant group')
         pid=p.integer(scope['player_id'],1)
         club=scope.get('team')
     ranks=tab['version'].get('rank_columns',[])
@@ -200,7 +216,14 @@ def player_record(run,view,ref,index,tab,values,role,selected,focus=()):
         sole={m.get('credit_role') for m in known.values()}-{None}
         pick=role or (sole.pop() if len(sole)==1 else None)
         columns=metric_labels.defaults(tab['version'],preferred(known, pick if grain=='logs' else None),focus,6)
-    if grain=='logs':
+    if grain=='player_batting_seasons':
+        # These tables also include participants with no PA.
+        lineups._batter(scope,b,values)
+        actual='batter'
+    elif grain=='player_pitching_seasons':
+        # The mart is built from actual pitching lines, including zero-out outings.
+        actual='pitcher'
+    elif grain=='logs':
         roles={known[key].get('credit_role') for key in columns}
         p.require(len(roles)==1 and None not in roles,'mixed or unknown credit roles')
         actual=roles.pop()

@@ -282,8 +282,9 @@ def preview(ref, tab, offset=0, limit=10, *, method=False, budget=3500, columns=
     if method:
         out.update(method=tab['code'], version=tab.get('version',{}))
         if tab['source'] in ('parquet','postgres'):
+            from .foundation_reader import MART
             relations=version.get('relations',['pitches'])
-            out['runtime_filter']={name+('.season IN' if name in ('team_seasons','player_seasons','savant_defense') else '.game_date year IN'):tab['years']
+            out['runtime_filter']={name+('.season IN' if name in MART or name in ('team_seasons','player_seasons','savant_defense') else '.game_date year IN'):tab['years']
                                    for name in relations}
     return out
 
@@ -310,7 +311,7 @@ def reduce_page(page, budget):
     # Never clip a program or silently invent the omitted tail of a page.
     base={k:v for k,v in page.items() if k not in ('rows','structured_sample','next_offset','complete','computed_ratios')}
     base.update(complete=False,projection_limited=True)
-    for field in ('','method','version'):
+    for field in ('','executed_sql_including_runtime_checks','method','version'):
         if field and field in base:
             del base[field]
             base[field+'_omitted']=True
@@ -420,7 +421,7 @@ def split_checks(tables):
     checks=[]
     for ref,tab in tables.items():
         v=tab.get('version',{})
-        if tab.get('local_only') or not v.get('statistical') or heterogeneous(tab):continue
+        if tab.get('local_only') or v.get('withdrawn_outputs') or not v.get('statistical') or heterogeneous(tab):continue
         groups={}
         for i,col in enumerate(tab['columns']):
             measure=v.get('measure_labels',{}).get(col)
@@ -431,7 +432,7 @@ def split_checks(tables):
         for (measure,unit),pair in groups.items():
             if len(pair)!=2:continue
             (a,left,first),(b,right,second)=pair
-            if first==second or first.keys()!=second.keys():continue
+            if first.keys()!=second.keys() or sum(first[k]!=second[k] for k in first)!=1:continue
             values=[]
             for index,row in enumerate(tab['rows'][:6]):
                 x,y=row[a],row[b]
@@ -456,6 +457,9 @@ def comparisons(tables):
         # Neither row number nor a descending rank has a "higher" winner.
         ignored=set(version.get('rank_columns',()))|set(version.get('circular_columns',()))
         binding=version.get('statistical',{})
+        ignored.update(binding.get('groups',{}))
+        ignored.update(k for k,m in version.get('source_fields',{}).items()
+                       if m.get('unit') in ('ID','year','code','ordinal','slot'))
         roles=[k for k,v in binding.get('groups',{}).items() if v=='role']
         if roles and any(len({r[tab['columns'].index(k)] for r in tab['rows']})>1 for k in roles):
             # Keep the scoped series in comparison.checked. A flat ranking
@@ -470,13 +474,22 @@ def comparisons(tables):
         for i,j,values in ratios(tab,tab['rows']):
             if all(x is not None and math.isfinite(x) for x in values):
                 yield f"{tab['columns'][i]} / {tab['columns'][j]}",list(enumerate(values))
-    visible={k:t for k,t in tables.items() if not t.get('local_only') and t['rows'] and not heterogeneous(t)}
+    visible={k:t for k,t in tables.items() if not t.get('local_only') and t['rows']
+             and not heterogeneous(t) and not t.get('version',{}).get('withdrawn_outputs')}
     for ref,t in visible.items():
         if not 2<=len(t['rows'])<=40:continue
         clubs=t.get('version',{}).get('club_columns',{})
         from .statistical import _metrics
+        from .comparison import ordered_pair
         binding=t.get('version',{}).get('statistical')
         metrics=_metrics(binding) if binding and 'metrics' in binding else {}
+        # Keep each rank or pair within a single varying dimension. The
+        # scoped series can still compare multiple splits independently.
+        dimensions=set((binding or {}).get('groups',{}))
+        dimensions.update(t.get('version',{}).get('dimensions',()))
+        dimensions.update(t.get('version',{}).get('dimension_columns',{}).values())
+        varying=[key for i,key in enumerate(t['columns']) if key in dimensions and
+                 any(r[i]!=t['rows'][0][i] for r in t['rows'][1:])]
         # Only name ranks for one row per bound club. A split or repeated
         # season is not a club ranking. Keep order positions for all tables.
         club_keys=[]
@@ -489,12 +502,12 @@ def comparisons(tables):
             if len(pairs)<2:continue
             groups={}
             for i,value in sorted(pairs,key=lambda p:-p[1]):groups.setdefault(value,[]).append(i)
-            item={'ref':ref,'column':name,'descending_row_groups':list(groups.values())}
+            item={'ref':ref,'column':name}
+            if len(varying)<=1:item['descending_row_groups']=list(groups.values())
+            else:item['check_scope']={'varying':varying,'comparison':'Hold the other keys fixed for each contrast.'}
             if unit:=metrics.get(name,{}).get('unit'):
                 item['value_unit']=unit
-                if len(t['rows'])==2:
-                    item['row1_minus_row0_unit']='percentage points' if unit=='%' else unit
-            if 3<=len(t['rows'])<=12 and t.get('labels') and len(pairs)==len(t['rows']):
+            if len(varying)<=1 and 3<=len(t['rows'])<=12 and t.get('labels') and len(pairs)==len(t['rows']):
                 ids=id_columns(t)&set(t['columns'])
                 if len(ids)==1:
                     j=t['columns'].index(next(iter(ids)))
@@ -502,7 +515,7 @@ def comparisons(tables):
                     top=next(iter(groups.values()))
                     if all(names) and len(set(names))==len(names) and len(top)<=3:
                         item['max_in_returned_rows']={'value':max(groups),'subjects':[names[i] for i in top]}
-            if club_keys:
+            if club_keys and len(varying)<=1:
                 ranks={};rank=1
                 for group in groups.values():
                     ranks.update((club_keys[i],rank) for i in group)
@@ -512,22 +525,34 @@ def comparisons(tables):
                 item['within_group_changes']=checks
             if len(t['rows'])>2 and (steps:=annual_steps(t,name,pairs)) and size(steps)<1200:
                 item['largest_adjacent_annual_changes']=steps
-            if len(t['rows'])==2:
+            if len(t['rows'])==2 and len(varying)<=1:
                 a,b=pairs[0][1],pairs[1][1]
                 if math.isfinite(b-a):
-                    item['row1_minus_row0']=b-a
-                    item['higher_value_row']=0 if a>b else 1 if b>a else 'tie'
+                    delta=b-a
+                    if varying and name in metrics and varying[0] in binding['groups']:
+                        try:
+                            pair=ordered_pair(t,varying[0],name,metrics[name])
+                        except (ValueError, KeyError, TypeError, ArithmeticError):
+                            continue
+                        if not pair:continue
+                        item.update(pair)
+                        delta=pair['second_minus_first']*(1 if pair['ordered_rows'][0]==0 else -1)
+                    else:
+                        if unit:item['row1_minus_row0_unit']='percentage points' if unit in ('fraction','%') else unit
+                        item['row1_minus_row0']=delta*100 if unit=='fraction' else delta
+                    item['higher_value_row']=0 if delta<0 else 1 if delta>0 else 'tie'
                     # Only name a side using the same verified ID edge used
                     # for directory labels. Never use an arbitrary name cell.
                     ids=id_columns(t)&set(t['columns'])
-                    if len(ids)==1 and a!=b and t.get('labels'):
+                    if len(ids)==1 and delta and t.get('labels'):
                         col=t['columns'].index(next(iter(ids)))
                         names=[t['labels'].get(str(r[col])) for r in t['rows']]
                         if all(names) and names[0]!=names[1]:
                             item['higher_value_subject']=names[item['higher_value_row']]
-                if type(a)==type(b)==int and min(a,b)>=0:
+                if (type(a)==type(b)==int and min(a,b)>=0 and
+                        metrics.get(name,{}).get('quantity','').startswith(('SUM(','COUNT(','row count'))):
                     item['sum_if_disjoint_additive_counts']=a+b
-                if b>=0 and (q:=quotient(b,a)) is not None:item['row1_over_row0']=q
+                if 'ordered_rows' not in item and b>=0 and (q:=quotient(b,a)) is not None:item['row1_over_row0']=q
             aids.append(item)
             if size(aids)>3200:return aids[:-1]
     if len(visible)==2 and all(len(t['rows'])==1 for t in visible.values()):
@@ -617,7 +642,7 @@ def review_views(tables,budget,focus=()):
         if meta:view['version']=meta
         code=t['code']
         if code in seen:view['method_ref']=seen[code]
-        elif size(code)<=min(12000 if ref in focus else 5200,room):
+        elif size(code)<=min(20000 if ref in focus else 9000,max(0,room-256*len(order))):
             view['method']=code;seen[code]=ref;room-=size(code)
         else:view['method_omitted']=True
     room=budget-size(list(views.values()))
@@ -629,12 +654,12 @@ def review_views(tables,budget,focus=()):
             page=location_view(t,old,size(old)+min(room,18000 if primary else 4000))
             views[ref]=page;room-=size(page)-size(old)
             continue
-        cap=min(room,3600 if primary else 800)
+        cap=min(room,9000 if primary else 2400)
         if cap<150:continue
         # Keep a small comparison together when it fits the same byte budget.
         # A prefix ordered by season can otherwise hide an entire period.
         compact=len(t['rows'])<=48 and size(t['rows'])<=cap
-        page=preview(ref,t,limit=len(t['rows']) if compact else 10 if primary else 2,budget=cap)
+        page=preview(ref,t,limit=len(t['rows']) if compact else 24 if primary else 6,budget=cap)
         if not page['complete'] and primary:
             page['full_table_summary']=profile(t['columns'],t['rows'],budget=min(1200,cap),tab=t)
         page.update({k:v for k,v in old.items() if k in ('version','method','method_ref','method_omitted')})

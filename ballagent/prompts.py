@@ -393,6 +393,7 @@ class Prompts:
                         visible.update(r['ref'] for r in step['result'] if isinstance(r,dict) and 'ref' in r)
                 objective=data.get('objective')
                 notes=knowledge_runtime.baseball_hints(self.run,role,visible=visible,
+                    views=data.get('artifacts' if role=='analytics' else 'analysis_tables',()),
                     objective=objective if role=='analytics' and isinstance(objective,str) else '')
                 if notes:data={**data,'knowledge_guidance_not_evidence':[*prior,*notes]}
         original=data

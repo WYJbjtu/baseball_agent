@@ -241,7 +241,7 @@ def _batter(scope, binding, values):
     grain=binding['grain']
     if grain in ('pitches','plate_appearances'):
         return integer(scope['batter'],1),scope.get('batting_team')
-    if grain=='logs':
+    if grain in ('logs','player_batting_seasons'):
         require(scope.get('lineup_slot') in range(1,10) or
                 any(m.get('batting_credit') and values[name] is not None and integer(values[name])>0
                     for name,m in binding['metrics'].items()), 'no credited batting participation')
@@ -478,7 +478,7 @@ def proposals(ref, tab, needs, focus=()):
         return
     # A pool small enough for the normal player-card pages may also support
     # an editorial order. Offering the shape creates no research obligation.
-    pool=(b['grain']=='logs' and len(tab['rows'])<=10*MAX_VIEWS and
+    pool=(b['grain'] in ('logs','player_batting_seasons') and len(tab['rows'])<=10*MAX_VIEWS and
           any(m.get('batting_credit') for m in b['metrics'].values()))
     if not recorded and ('lineup' in needs or pool) and len(tab['rows'])>=9:
         indices,clubs,years={},set(),set()

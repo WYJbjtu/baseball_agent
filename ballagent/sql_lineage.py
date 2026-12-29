@@ -229,6 +229,26 @@ def grouping_keys(tree):
     return groups if len(groups)>1 and sum(len(k) for g in groups for k in g)<=320 else []
 
 
+def _mart_credit(relation, column):
+    """Season credit lineage for display, never a release rule.
+
+    Resolve at the native relation. Strikeouts change perspective across
+    relations and a numeric dimension or precomputed rate is not additive.
+    """
+    from . import mart_catalog as mart
+    if relation == 'player_batting_seasons':
+        if column in mart.BATTING or column in ('singles', 'total_bases'):
+            return 'batter'
+    elif relation == 'player_pitching_seasons':
+        if column in mart.PITCHING or column in ('games', 'starts', 'relief', 'wins', 'losses', 'saves'):
+            return 'pitcher'
+    elif relation == 'club_seasons':
+        if column in mart.BATTING or column in ('singles', 'total_bases'):
+            return 'batter'
+        if column in mart.TEAM_PITCHING:
+            return 'pitcher'
+
+
 def ratio_components(tree, *, arithmetic_only=False):
     """Bind projected operands of explicit count ratios. No metric inference.
 
@@ -251,7 +271,8 @@ def ratio_components(tree, *, arithmetic_only=False):
         relation=tree.find(exp.Table).name if direct else None
         total=(direct and isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column)
                and agg.this.name in RELATIONS.get(relation,())
-               and agg.this.name in (LOG_TOTALS if relation=='logs' else FIELDING_TOTALS if relation=='fielding' else TOTALS.split())
+               and (agg.this.name in (LOG_TOTALS if relation=='logs' else FIELDING_TOTALS if relation=='fielding' else TOTALS.split())
+                    or _mart_credit(relation,agg.this.name))
                and not any(a.columns for a in tree.find_all(exp.TableAlias)))
         if total or isinstance(agg,(exp.Count,exp.CountIf)) or (isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Case)
                 and agg.this.args.get('default')==exp.Literal.number(0)
@@ -294,7 +315,7 @@ def count_ratio_scale(expr):
         return factor
 
 
-def _per_nine(value,cols):
+def _per_nine(value,cols,relation):
     """Only the same projected, unrounded K or ER and credited outs."""
     from sqlglot import exp
     if not isinstance(value,exp.Div) or not isinstance(value.this.unnest(),exp.Mul):return
@@ -302,13 +323,14 @@ def _per_nine(value,cols):
     if isinstance(den,exp.Nullif) and den.expression==exp.Literal.number(0):den=den.this
     factor,term=num.this,num.expression
     if not isinstance(factor,exp.Literal):factor,term=term,factor
+    strikeouts='pitching_strikeouts' if relation=='club_seasons' else 'strikeouts'
     if (not isinstance(factor,exp.Literal) or factor.is_string or factor.this not in ('27.0','27')
             or factor.this=='27' and value.args.get('typed') is not False
             or not all(isinstance(a,exp.Sum) and isinstance(a.this,exp.Column) for a in (term,den))
-            or den.this.name!='outs' or term.this.name not in ('earned_runs','strikeouts')):return
+            or den.this.name!='outs' or term.this.name not in ('earned_runs',strikeouts)):return
     a,b=([k for k,v in cols.items() if v==expr] for expr in (term,den))
     if len(a)==len(b)==1:
-        return dict(label='K / 9 IP' if term.this.name=='strikeouts' else 'ER / 9 IP',
+        return dict(label='K / 9 IP' if term.this.name==strikeouts else 'ER / 9 IP',
                     counts=dict(numerator=a[0],denominator=b[0],multiplier=27),credit_role='pitcher')
 
 
@@ -327,6 +349,10 @@ def _credit_share(relation,num,den):
         subsets={'pa':{'hits','ab','home_runs','batting_strikeouts'},
                  'ab':{'hits','home_runs','batting_strikeouts'},'hits':{'home_runs'},
                  'batters_faced':{'strikeouts'}}
+    elif relation in ('player_batting_seasons','club_seasons','player_pitching_seasons'):
+        subsets={'pa':{'hits','ab','home_runs','strikeouts','walks','hbp'},
+                 'ab':{'hits','home_runs'},'hits':{'home_runs','doubles','triples','singles'},
+                 'batters_faced':{'pitching_strikeouts' if relation=='club_seasons' else 'strikeouts'}}
     elif relation in ('plate_appearances','appearances','player_seasons','team_seasons'):
         subsets={'completed_pa':{'hits','at_bats','walks','strikeouts'},
                  'at_bats':{'hits','strikeouts'},'pitch_rows':{'automatic_rows'}}
@@ -1013,7 +1039,19 @@ def statistical_binding(tree, out):
             if credit in BATTER_CREDITS:
                 metric['batting_credit']=True
             metric['credit_role']='batter' if metric.get('batting_credit') else 'pitcher'
-        elif relation=='logs' and (rate:=_per_nine(value,cols)):
+        elif (group and isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column)
+              and (role:=_mart_credit(relation,agg.this.name))):
+            from .data_dictionary import describe
+            label=describe(relation,agg.this.name)['name']
+            if agg.this.name=='strikeouts':
+                label='batting strikeouts' if role=='batter' else 'pitching strikeouts'
+            metric=dict(label='total '+label,
+                        quantity=agg.sql(),credit_role=role)
+            # A pinch-runner can score or steal without taking a turn.
+            if role=='batter' and agg.this.name not in ('runs','steals','caught_stealing','rbi'):
+                metric['batting_credit']=True
+        elif (relation in ('logs','player_pitching_seasons','club_seasons')
+              and (rate:=_per_nine(value,cols,relation))):
             metric=rate
         elif relation=='pitches' and (mean:=_explicit_mean(value,cols)):
             metric=mean

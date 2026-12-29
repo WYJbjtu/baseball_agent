@@ -171,7 +171,8 @@ def test_dependency_only_and_unselected_access(desk):
     t0, t1, t2 = run.tables.values()
     assert t0['code']==raw and t0['executed']!=raw
     assert t1['code']==t1['executed']==program
-    assert artifacts.review_views(run.tables,48000)[1]['method_omitted']
+    assert artifacts.review_views(run.tables,48000)[1]['method']==program
+    assert artifacts.review_views(run.tables,5000)[1]['method_omitted']
     assert knowledge_runtime.inspect_task(run,'t1','judge')['method']==program
     assert admit(run,'t1').refs==['t1']
     ctx = product_composer.context(run.task.question,run,True)

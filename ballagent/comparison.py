@@ -71,8 +71,25 @@ def _pair(first, second, scale):
     if a is None or b is None:
         return None
     delta = (b - a) * scale
-    return dict(second_minus_first=float(delta), absolute_gap=float(abs(delta)),
-                higher='second' if delta > 0 else 'first' if delta < 0 else 'tie'), abs(delta)
+    result=dict(second_minus_first=float(delta), absolute_gap=float(abs(delta)),
+                higher='second' if delta > 0 else 'first' if delta < 0 else 'tie')
+    if delta:
+        hi,lo=(second,first) if delta>0 else (first,second)
+        result.update(higher_key=hi['key'],lower_key=lo['key'])
+    return result, abs(delta)
+
+
+def ordered_pair(tab, axis, name, metric):
+    """Use the same key order and unit in small arithmetic aids as in checked series."""
+    rows = [dict(zip(tab['columns'],r,strict=True)) for r in tab['rows']]
+    field = tab['version']['statistical']['groups'][axis]
+    unit,scale,difference_unit = _scale(metric)
+    operands = sorted([dict(key=row[axis], row=i, **statistical._value(dict(metric,column=name),row))
+                       for i,row in enumerate(rows)],key=lambda c:c['key'])
+    if any(c['key'] is None for c in operands):return
+    if pair:=_pair(*operands,scale):
+        return dict(varying=field,ordered_rows=[c['row'] for c in operands],
+                    value_unit=unit,difference_unit=difference_unit,**pair[0])
 
 
 def _relation(tab, rows, columns, metrics, axis):
@@ -142,6 +159,8 @@ def _relation(tab, rows, columns, metrics, axis):
                 definitions={k: metrics[k]['definition'] for k in columns},
                 ranks='returned groups only, ties share competition rank, nulls excluded',
                 groups=result, chart_metrics=list(columns))
+    if clauses:=tab['version']['statistical'].get('clauses'):
+        item['selection']=clauses
     if first.get('credit_role'):
         item['credit_role'] = first['credit_role']
     if first.get('quantity', '').startswith('avg:'):
@@ -150,6 +169,10 @@ def _relation(tab, rows, columns, metrics, axis):
         item['weighting'] = 'indicator mean over all rows including null-tested rows'
     if first.get('counts'):
         item['weighting'] = 'ratio of projected counts within each group'
+        item['components']={k:metrics[k]['counts'] for k in columns}
+        item['definitions'].update({pair[part]:metrics[pair[part]]['definition']
+                                    for pair in item['components'].values()
+                                    for part in ('numerator','denominator') if pair[part] in metrics})
     return item
 
 
@@ -157,6 +180,7 @@ def checked(ref, tab, tables=None, budget=9500):
     """Return complete series only. No rank over a preview or mixed SQL branches."""
     binding = tab.get('version', {}).get('statistical')
     if (not _enabled.get() or not binding or tab.get('local_only') or artifacts.heterogeneous(tab)
+            or tab['version'].get('withdrawn_outputs')
             or not 1 <= len(tab['rows']) <= 40 or not statistical._native(tab, tables or {})):
         return []
     try:
@@ -212,6 +236,13 @@ def checked(ref, tab, tables=None, budget=9500):
                 for group in item['groups']:
                     group.pop('adjacent_ranks', None)
                 cost = artifacts.size(item) + 2
+            if cost > budget:
+                # The containing native binding still carries the clauses
+                # and component definitions. Preserve a previously fitting pair.
+                item.pop('selection', None)
+                item.pop('components', None)
+                item['definitions']={k:item['definitions'][k] for k in keys}
+                cost=artifacts.size(item)+2
             if cost <= budget:
                 output.append(item)
                 budget -= cost
@@ -224,7 +255,8 @@ def checked(ref, tab, tables=None, budget=9500):
 def _equation(tab, axis, group, item):
     """Compact optional inline arithmetic. Only verified labels and native units."""
     unit = item['value_unit']
-    if unit not in ('mph', 'rpm', '%', 'fraction', 'ft', 'in', 'count', 'degrees', '°'):
+    if unit not in ('mph', 'rpm', '%', 'fraction', 'ft', 'in', 'count', 'degrees', '°',
+                    'ER / 9 IP', 'K / 9 IP'):
         return
     def label(key, value):
         if key in ('batter', 'pitcher', 'player_id'):
@@ -265,15 +297,42 @@ def _equation(tab, axis, group, item):
             f"{left} {number(x)}{suffix} → {right} {number(y)}{suffix} (Δ {gap})")
 
 
+def _scope_advice(views):
+    """Describe differences in visible groupings without ruling out other methods."""
+    axes={}
+    for view in views:
+        if view.get('access'):continue
+        binding=(view.get('native_bindings') or view.get('version', {})).get('statistical')
+        if binding and binding.get('groups') and binding.get('grain') and view.get('ref'):
+            axes[view['ref']]=(binding['grain'],set(binding['groups'].values()))
+    for ref,(grain,fields) in axes.items():
+        for other,(other_grain,other_fields) in axes.items():
+            if (grain==other_grain and fields-other_fields and other_fields-fields and
+                    not any(g==grain and keys>=(fields | other_fields) for g,keys in axes.values())):
+                return ref,(f'{ref} groups by {", ".join(sorted(fields))} and {other} by '
+                            f'{", ".join(sorted(other_fields))}. Separate marginal distributions '
+                            'cannot establish a joint relationship. Check filters, conditional measures '
+                            'and matched opportunities before combining. A tactical inference remains '
+                            'a hypothesis without that link. Consider selection and small samples '
+                            'when comparing many splits.')
+
+
 def enrich(run, role, views, room):
     """Use spare projection capacity only. Never evict a method, row or request."""
     remaining = min(18000, room)
     inserted = []
     count = 0
     result = []
+    eligible=[v for v in views if (tab:=run.tables.get(v.get('ref'))) and not tab.get('local_only')
+              and (role=='judge' or run.assessment and v['ref'] in run.assessment.refs)]
+    advice=_scope_advice(eligible)
     for view in views:
         ref = view.get('ref')
         tab = run.tables.get(ref)
+        if advice and ref==advice[0] and (cost:=artifacts.size(advice[1])+48)<=remaining:
+            view=dict(view,scope_check=advice[1])
+            remaining-=cost
+            advice=None
         if (tab and view.get('complete') and not view.get('where') and not view.get('access')
                 and (role == 'judge' or run.assessment and ref in run.assessment.refs)
                 and (view.get('native_bindings') or view.get('version', {})).get('statistical')

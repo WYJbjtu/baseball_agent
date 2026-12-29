@@ -266,8 +266,37 @@ def _concepts(run):
     return ''
 
 
-def baseball_hints(run, caller, *, objective='', visible=()):
-    """Two short instructional sections via the edition's existing alias index.
+def _method_definitions(run, store, views, visible):
+    """An alias can hide the statistic from ordinary question-based retrieval."""
+    from .mart_schema import FIELDS
+    permitted=_dictionary_tables(run)
+    if not permitted:return []
+    selected={}
+    for view in views:
+        tab=run.tables.get(view.get('ref'))
+        if not tab or view.get('access') or tab.get('local_only'):continue
+        version=tab.get('version',{})
+        if version.get('withdrawn_outputs'):continue
+        bindings=view.get('native_bindings') or view.get('version') or {}
+        for key,meta in bindings.get('source_fields',{}).items():
+            if key not in view.get('columns',()) or meta!=version.get('source_fields',{}).get(key):continue
+            relation,_,field=meta.get('source','').partition('.')
+            spec=FIELDS.get(relation,{}).get(field)
+            if relation in permitted and spec and spec[0]=='DOUBLE':
+                selected[f'schema:{relation}:{field}']=set(tab.get('years',()))
+    notes=[]
+    for identifier,years in list(selected.items())[:6]:
+        row=store.inspect(identifier)
+        if (not row or row['ref'] in visible or row['collection']!='schema' or row['source']!='contract'
+                or not years.issubset(row['years']) or row['attributes']['table'] not in permitted):continue
+        note=dict(ref=row['ref'],kind='schema',guidance=row['text'])
+        if len(kb.canon([*notes,note]).encode())<=1200:notes.append(note)
+        if len(notes)==2:break
+    return notes
+
+
+def baseball_hints(run, caller, *, objective='', visible=(), views=()):
+    """Two instructional sections plus up to two matched field definitions.
 
     Only project-authored notes and schema definitions are eligible. No game, player or
     historical observation can become evidence through this path.
@@ -275,7 +304,13 @@ def baseball_hints(run, caller, *, objective='', visible=()):
     from .knowledge_wiki import BASEBALL_VERSION
     if (caller not in ('semantic_interpreter','planner','analytics','judge','composer')
             or not method_allowed(run) or not ready(run)):return []
+    reading=run.task.understanding
+    # Reuse explicit research objectives for search vocabulary only. Keep
+    # applicability dates anchored to the question, not a model suggestion.
+    purpose=' '.join([getattr(reading,'delegated',None) or '',*(getattr(reading,'objectives',None) or [])])
+    purpose=re.sub(r'\d+', ' ', purpose).strip()[:400]
     q=' '.join(dict.fromkeys(filter(None,(run.task.question,objective,_concepts(run)))))
+    if purpose and len((q+' '+purpose).encode())<=2400:q+=' '+purpose
     if not q or len(q.encode())>2400:return []
     terms=kb.GAME_ID.sub(' ',kb.PLAYER_ID.sub(' ',kb.query_form(q))).strip()
     if not terms:return []
@@ -311,6 +346,13 @@ def baseball_hints(run, caller, *, objective='', visible=()):
                 if other[0] is baseball_hints:del cache[other]
             cache[key]=tuple(r['ref'] for r in rows)
         else:return []
+        if purpose:
+            # Favor the highest matching strategy note alongside rules and
+            # workload guidance when the Interpreter identified a decision.
+            strategies=[row for row in rows if row and row['id'].startswith('strategy:')]
+            if strategies and getattr(reading,'delegated',None):
+                rows.remove(strategies[0])
+                rows.insert(1,strategies[0])
         result=[]
         for r in rows:
             if not r or r['ref'] in visible:continue
@@ -324,6 +366,8 @@ def baseball_hints(run, caller, *, objective='', visible=()):
             if 'effective' in a:note['effective']=a['effective']
             if len(kb.canon([*result,note]).encode())<=1200:result.append(note)
             if len(result)==2:break
+        if views and caller in ('analytics','judge','composer'):
+            result+=_method_definitions(run,store,views,set(visible)|{v['ref'] for v in result})
     except _UNAVAILABLE:return []
     if result:
         run.event('baseball_guidance',caller=caller,refs=[v['ref'] for v in result],
