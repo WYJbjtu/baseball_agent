@@ -229,9 +229,40 @@ def research_context(run):
 
 class IncompleteOrder(ValueError):
     """Only the diagnostic (positions and slot numbers) may reach a model."""
-    def __init__(self, issues, retained):
+    def __init__(self, issues, retained, *, corrections=None):
         super().__init__('. '.join(issues))
         self.retained = retained
+        self.corrections = corrections
+
+
+def position_correction(rows, rule, experience):
+    '''One feasible repair for Composer's own nine, never a personnel choice.
+
+    Minimize changes with dynamic programming over subsets of the nine
+    positions. Only slot numbers and positions leave this calculation.
+    '''
+    if (experience is None or len(rows)!=9 or {r['slot'] for r in rows}!=set(range(1,10))
+            or len({r['player'] for r in rows if r['player'] is not None})!=9):
+        return
+    # Never decide which batting rule applies to an unspecified scenario.
+    if not rule:
+        extra={r.get('position') for r in rows} & {'DH','P'}
+        if len(extra)!=1:return
+        rule,=extra
+    best={frozenset():{}}
+    for row in rows:
+        choices=[p for p in (*FIELD,rule) if p=='DH' or any(
+            row['player'] in group.get(p,()) for group in experience.values())]
+        candidates={}
+        for used,edits in best.items():
+            for pos in choices:
+                if pos in used:continue
+                key=used|{pos}
+                new=edits if pos==row.get('position') else {**edits,str(row['slot']):pos}
+                if key not in candidates or len(new)<len(candidates[key]):
+                    candidates[key]=new
+        best=candidates
+    return next(iter(best.values()),None)
 
 
 def validate(rows, *, complete=False, rule=None, experience=None):
@@ -275,4 +306,5 @@ def validate(rows, *, complete=False, rule=None, experience=None):
         issues.append('P and DH cannot occupy separate batting slots')
         invalid.update(assignments['P'] + assignments['DH'])
     if issues:
-        raise IncompleteOrder(issues, [r for r in rows if r['slot'] not in invalid])
+        raise IncompleteOrder(issues, [r for r in rows if r['slot'] not in invalid],
+                              corrections=position_correction(rows,rule,experience) if complete else None)

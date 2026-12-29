@@ -237,7 +237,22 @@ def indexed_choice(raw,index):
     A repeated player can represent different periods or clubs. In that
     case the author must choose an actual row, never the first occurrence.
     """
-    if 'player_ids' not in raw:return raw
+    if 'player_ids' not in raw:
+        # A multi-table proposal may name each batter by an offered ID.
+        # Resolve only one-to-one bindings, never guess an eligible row.
+        if raw.get('mode')!='proposed' or not isinstance(raw.get('order'),list):return raw
+        rows=[]
+        for entry in raw['order']:
+            if isinstance(entry,dict) and 'player_id' in entry:
+                ref=entry.get('ref')
+                pid=entry['player_id']
+                presentation.require(isinstance(ref,str) and ref in index and type(pid) is int
+                                     and 'row' not in entry,'Use one offered ref and player_id per hitter.')
+                matches=[i for i,key,_ in index[ref]['rows'] if key==pid]
+                presentation.require(len(matches)==1,'Missing or ambiguous hitter. Use an exact row.')
+                entry={k:v for k,v in entry.items() if k!='player_id'}|dict(row=matches[0])
+            rows.append(entry)
+        return {**raw,'order':rows}
     ref=raw.get('ref')
     ids=raw['player_ids']
     presentation.require(isinstance(ref,str) and ref in index and raw.get('mode')=='proposed'
@@ -278,13 +293,28 @@ def bind_order(run,raw):
     view=lineups.Lineup.model_validate(normalized)
     try:spec,records=lineups.batting_order(view,run)
     except KeyError:
-        if not view.metrics or not view.ref or view.order or view.mode!='proposed':raise
-        tab,_=presentation.table(run,view.ref)
-        metrics=lineups._order_table(tab,view)['version']['statistical']['metrics']
-        columns=[c for c in view.metrics if c in metrics]
-        if len(columns)==len(view.metrics):raise
-        spec,records=lineups.batting_order(view.model_copy(update=dict(metrics=columns)),run)
-        run.event('order_metric_omitted',count=len(view.metrics)-len(columns))
+        if view.mode!='proposed':raise
+        def supported(ref,columns):
+            tab,_=presentation.table(run,ref)
+            metrics=lineups._order_table(tab,view)['version']['statistical']['metrics']
+            return [c for c in columns if c in metrics]
+        if view.metrics and view.ref and not view.order:
+            columns=supported(view.ref,view.metrics)
+            omitted=len(view.metrics)-len(columns)
+            corrected=view.model_copy(update=dict(metrics=columns))
+        elif view.order and all(isinstance(p,lineups.MeasuredPick) for p in view.order):
+            order=[]
+            omitted=0
+            for pick in view.order:
+                columns=pick.metrics or view.metrics
+                kept=supported(pick.ref,columns)
+                omitted+=len(columns)-len(kept)
+                order.append(pick.model_copy(update=dict(metrics=kept or None)))
+            corrected=view.model_copy(update=dict(metrics=[],order=order))
+        else:raise
+        if not omitted:raise
+        spec,records=lineups.batting_order(corrected,run)
+        run.event('order_metric_omitted',count=omitted)
     return dict(after=1,spec=dict(v=1,**spec),records=records)
 
 
@@ -414,7 +444,7 @@ On correction keep all resolved slots. When the choice is yours replace an ambig
         prompt+=' Check position_groups_to_check by ID. Use each ID at most once, with a different eligible hitter at each position. DH can be another eligible batter. If no measurement selector is offered, choose proposed order with player:ID keys from identity_options and position. Do not use a ref from a ranking table without an offered selector.'
         if index:
             prompt+=' For a one-row-per-hitter table in verified_batting_rows, prefer player_ids INSTEAD of rows. Use an array of nine numeric IDs from that ref. Supply the matching positions array in the same order, plus ref and metrics. The system resolves each ID to its own batting row.'
-            prompt+=' If mixing tables, including a separate DH, use order with nine ref,row,position objects from verified_batting_rows. The ref and zero-based row together select the player. Use a top-level metrics array of common column names, or per-player metrics for unlike columns. Do not use player_ids when mixing tables.'
+            prompt+=' If mixing tables, including a separate DH, use order with nine ref,row,position objects from verified_batting_rows. The ref and zero-based row together select the player. When a hitter maps to one row on that ref you may give player_id instead of row. Use a top-level metrics array of common column names, or per-player metrics for unlike columns. Do not use player_ids when mixing tables.'
         else:
             prompt+=' Identity-only order: omit metrics, year, team, rows and ref altogether. Any supported statistics belong in prose.'
     if reordering:
@@ -469,7 +499,10 @@ Change only authorized players or positions. Omitted fields stay intact. Optiona
                     if isinstance(exc,assignments.IncompleteOrder) and assignments.playable(run):
                         if recovery is not None and (exc.retained or not recovery):
                             recovery.update(problem=problem,retained=[] if keep_prior else exc.retained)
-                        if schema is OrderChoice and exc.retained:
+                        if schema is OrderChoice and exc.corrections:
+                            packet['possible_reassign_not_evidence']=exc.corrections
+                            prompt+=' possible_reassign_not_evidence preserves your hitters and sequence with few position changes. It checks observed pairs only. Check actual scope, workload, user constraints and tradeoffs. Use reassign only if you endorse it.'
+                        if schema is OrderChoice and (exc.retained or exc.corrections):
                             repairable=raw
                             prompt+=' For position-only corrections you may instead return {"reassign":{"2":"RF"}} mapping ONLY changed batting slots to new position codes. Preserve sound assignments. Use a full corrected selector for permitted personnel changes.'
                 else:
@@ -483,6 +516,7 @@ Change only authorized players or positions. Omitted fields stay intact. Optiona
                         return item,for_writer(item,catalog,prior)
                     else:
                         problem='The selected text cannot be published.'
+            run.event('order_binding_issue',stage='assignment' if repairable else 'binding')
             # Only return a bounded selector for correction, never private
             # register matches or unvalidated source excerpts.
             packet={**packet,'binding_issue':problem,'previous_selector_not_evidence':raw}
