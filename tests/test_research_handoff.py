@@ -25,8 +25,10 @@ def test_method_and_finding_reach_the_wire_and_answer(desk,monkeypatch):
         body=json.loads(req.content)
         role,decision=pending.pop()
         bodies.append((role,body))
+        # Article responses use Markdown on the actual wire. Other roles use JSON.
+        content=decision['answer'] if role=='composer' else json.dumps(decision)
         return reply(dict(model=body['model'],choices=[dict(finish_reason='stop',
-                     message=dict(content=json.dumps(decision)))],
+                     message=dict(content=content))],
                      usage=dict(prompt_tokens=40,completion_tokens=8,total_tokens=48,prompt_cache_hit_tokens=0)))
     wire(monkeypatch,respond)
     async def decide(role,prompt,d,schema,r):
@@ -66,7 +68,8 @@ def test_method_and_finding_reach_the_wire_and_answer(desk,monkeypatch):
         role_settings.activate(run.product_meter.selection)
         return await agent.ask(question,root=desk,run=run,call=decide)
     text=asyncio.run(exercise())
-    assert 'estimate velocity. [1]' in text and '{{finding' not in text
+    assert text.split('\n\nEvidence:')[0]=='Five of six pitches have speeds. Use those five to estimate velocity. [1]'
+    assert '{{finding' not in text
     judge=[b for role,b in bodies if role=='judge']
     assert len(judge)==2 and statement in judge[0]['messages'][-1]['content'] and purpose in str(judge[0])
     assert 'executed_sql_including_runtime_checks' in str(judge[-1])

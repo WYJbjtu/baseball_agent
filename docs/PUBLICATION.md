@@ -90,6 +90,21 @@ Start from public `f2a5d1c6a724a9b9c3b82aa22de73c7135e2ee02`. Preserve four stag
 
 The reviewed update starts at public `036c41ad4c8629cb571533bf7be626450f5f94bc`. New shareable files are `ballagent/workspace.py`, `ballagent/metric_labels.py`, `tests/test_shared_workspace.py`, `tests/test_objective_progress.py`, `tests/test_metric_labels.py` and the [workspace guide](engineering/SHARED_RESEARCH_WORKSPACE.md). Other edits cover tracked runtime, presentation, tests and documentation. Keep archive ownership, workspace integration, visual semantics, inspection coverage and documentation as separate changes on the public parent with exact `Development-Revision:` trailers. Only aggregate synthetic measurements belong in the guide. Exclude live questions, private findings and evidence, intermediate files, replays, configuration, accounting, serving data, browser captures, credentials and development ancestry. Publication does not establish independent live acceptance.
 
+## Research quality and evidence utilization
+
+The reviewed source update starts on public `b6c66c232e9a8f5d82294b0162c33cea1546b1ac`.
+It preserves bounded diagnostics, then updates statistical interpretation, SQL release checks,
+research handoffs and decision recovery. New files are `ballagent/model_errors.py`,
+`tests/test_model_diagnostics.py`, `tests/test_method_review.py`, `tests/test_release_recovery.py`,
+`tests/test_cross_source_investigation.py`, `tests/test_research_handoff.py`,
+`tests/test_decision_recovery.py` and the
+[engineering review](engineering/RESEARCH_QUALITY_AND_EVIDENCE_UTILIZATION.md).
+Other changes are reviewed text edits to existing application, browser, test and documentation
+files. Keep stages separate with a `Development-Revision:` trailer on each public commit.
+Only synthetic traces belong in the shared verification examples. Exclude operator records,
+queries, provider responses, configurations, credentials, serving files, temporary probes,
+browser packages and development history. The source sync makes no claim about live model performance.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
