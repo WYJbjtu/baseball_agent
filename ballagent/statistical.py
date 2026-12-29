@@ -3,7 +3,7 @@ from collections import defaultdict
 import math
 import re
 
-from . import presentation as p
+from . import metric_labels, presentation as p
 from .teams import ALIASES, CLUBS
 from .visual_delivery import requested
 
@@ -167,7 +167,7 @@ def _native(tab, tables):
             parent['version'].get('statistical'))
 
 
-def player_record(run,view,ref,index,tab,values,role,selected):
+def player_record(run,view,ref,index,tab,values,role,selected,focus=()):
     """Bind one checked group, independently of the legacy pitch-metric path.
 
     Only direct, retained group keys or a verified selection on those
@@ -199,7 +199,7 @@ def player_record(run,view,ref,index,tab,values,role,selected):
     else:
         sole={m.get('credit_role') for m in known.values()}-{None}
         pick=role or (sole.pop() if len(sole)==1 else None)
-        columns=preferred(known, pick if grain=='logs' else None)[:6]
+        columns=metric_labels.defaults(tab['version'],preferred(known, pick if grain=='logs' else None),focus,6)
     if grain=='logs':
         roles={known[key].get('credit_role') for key in columns}
         p.require(len(roles)==1 and None not in roles,'mixed or unknown credit roles')
@@ -285,6 +285,10 @@ def chart(view, run):
             metrics=[dict(available[name],column=name) for name in view.metrics]
             if view.display=='scatter':p.require(len(metrics)==2,'scatter needs two measured axes')
             else:p.require(len(metrics)==1 or _comparable(metrics),'different quantities or missing split')
+            # A combined chart uses one shared quantity title for all split series.
+            if len(metrics)==1 or view.display=='scatter':
+                for metric in metrics:
+                    metric['label']=metric_labels.title(run,view,metric['column'],metric)
             text=' '.join([*binding['clauses'],*(m['definition'] for m in metrics)])
             # Comparisons are plain SQL in the definition disclosure, not
             # markup. Check all other text and the original copy boundary.
@@ -409,7 +413,7 @@ def units(run,item,separate,scoped):
     for group in points.values():yield tuple(sorted(group)),list(group.values())
 
 
-def proposals(tables, needs):
+def proposals(tables, needs, focus=None):
     """Propose native selectors. The same compiler still checks every offer."""
     related=defaultdict(list)
     for ref,t in tables.items():
@@ -440,13 +444,21 @@ def proposals(tables, needs):
         sets.extend([k] for k in columns if k not in together)
         # Keep measurements with sample sizes ahead of incidental row counts
         # in the limited selector list. Leave paired-axis order intact.
-        sets.sort(key=lambda cols: not any('sample' in metrics[k] or 'counts' in metrics[k] for k in cols))
+        preferred_columns = (focus or {}).get(ref, ())
+        sets.sort(key=lambda cols: (not set(cols).intersection(preferred_columns),
+                                   not any('sample' in metrics[k] or 'counts' in metrics[k] for k in cols)))
         for cols in sets[:4]:
             if PERIODS.intersection(b['groups'].values()):yield dict(select,display='lines',metrics=cols)
             if 'bars' in needs or set(b['groups'].values())-PERIODS or len(cols)>1:yield dict(select,display='bars',metrics=cols)
-        if len(columns)>=2:yield dict(select,display='scatter',metrics=columns[:2])
+        if len(preferred_columns)==2 and set(preferred_columns)<=set(columns):
+            yield dict(select,display='scatter',metrics=preferred_columns)
+        elif len(columns)==2:
+            yield dict(select,display='scatter',metrics=columns)
     for refs in related.values():
         if not 1<len(refs)<=10:continue
-        binding=tables[refs[0]]['version']['statistical']
-        for col in list(binding['metrics'])[:3]:
+        version=tables[refs[0]]['version']
+        fields=preferred(version['statistical']['metrics'])
+        hints={(tuple(focus[ref])) for ref in refs if focus and ref in focus}
+        selected=list(hints.pop()) if len(hints)==1 else ()
+        for col in metric_labels.defaults(version,fields,selected):
             yield dict(kind='chart',refs=refs,display='lines',metrics=[col])

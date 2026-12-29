@@ -853,6 +853,7 @@ def statistical_binding(tree, out):
     alias. This is only display metadata; it never authorizes SQL or release.
     """
     from sqlglot import exp
+    from . import metric_labels
     from .foundation_catalog import DERIVED, FIELDING_TOTALS, TOTALS, RELATIONS
     from .sql_tools import COLUMNS, DIMENSIONS, GROUP_FIELDS, ID, where_terms
     if (not isinstance(tree,exp.Select) or tree.find(exp.Join,exp.Union)
@@ -982,14 +983,17 @@ def statistical_binding(tree, out):
             # CASE ... ELSE 0 includes every input row, even a NULL tested
             # field. Never describe this as a share among measured rows.
             label='row count' if isinstance(agg,exp.Sum) else 'fraction of rows'
-            metric=dict(label=label if split else value.sql(),quantity=label)
+            metric=dict(label=label,quantity=label)
+            if not split:
+                metric.update(label='Qualifying rows' if isinstance(agg,exp.Sum) else 'Share of rows',custom=True)
             if isinstance(agg,exp.Avg):
                 metric['unit']='fraction'
                 witness=next((k for k,v in cols.items() if isinstance(v,exp.Count) and isinstance(v.this,exp.Star)),None)
                 if witness:metric['sample']=witness
         elif isinstance(agg,exp.Count):
-            label='row count' if isinstance(agg.this,exp.Star) else agg.sql()
-            metric=dict(label=value.sql() if predicate is not None and not split else label)
+            metric=dict(label=metric_labels.count(relation, agg))
+            if isinstance(agg.this,exp.Case) or predicate is not None and not split:
+                metric['custom']=True
             if isinstance(agg.this,(exp.Star,exp.Column)) and not agg.expressions:metric['quantity']=agg.sql()
             if relation=='logs' and scope.get('outing') and predicate is None:
                 if (isinstance(agg.this,exp.Distinct) and len(agg.this.expressions)==1
@@ -998,7 +1002,7 @@ def statistical_binding(tree, out):
                 elif isinstance(agg.this,exp.Star):
                     metric.update(label='Pitching lines',credit_role='pitcher',participation=True)
         elif isinstance(agg,exp.CountIf):
-            metric=dict(label=value.sql())
+            metric=dict(label='Qualifying rows',custom=True)
         elif isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column) and relation in DERIVED and agg.this.name in TOTALS.split():
             metric=dict(label='total '+agg.this.name.replace('_',' '),quantity=agg.sql())
         elif (relation=='fielding' and isinstance(agg,exp.Sum) and isinstance(agg.this,exp.Column)
@@ -1014,12 +1018,13 @@ def statistical_binding(tree, out):
         elif relation=='pitches' and (mean:=_explicit_mean(value,cols)):
             metric=mean
         elif pair:=out.get('ratio_components',{}).get(name):
-            metric=dict(label=value.sql(),counts=pair)
+            metric=dict(label='Custom ratio',custom=True,counts=pair)
         elif count_ratio_scale(value):
-            metric=dict(label=value.sql())
+            metric=dict(label='Custom ratio',custom=True)
         else:continue
         if split:metric['split']=split
-        elif predicate is not None:metric['label']=value.sql()
+        elif predicate is not None and not flag and not metric['label'].endswith(' (conditional)'):
+            metric['label']+=' (conditional)'
         # Distinct predicates in a wide table are comparable only if the
         # underlying quantity itself (not just its physical unit) agrees.
         metrics[name]=dict(metric,definition=value.sql())
@@ -1036,6 +1041,7 @@ def statistical_binding(tree, out):
         if (pair['multiplier'] in (1,100) and num['label'].startswith('total ')
                 and den['label'].startswith('total ')):
             m['label']=('100 × ' if pair['multiplier']==100 else '')+num['label'][6:]+' / '+den['label'][6:]
+            m.pop('custom',None)
         if pair['multiplier'] in (1,100) and _credit_share(relation,cols[pair['numerator']],cols[pair['denominator']]):
             m['unit']='fraction' if pair['multiplier']==1 else '%'
     if lookup:
@@ -1230,6 +1236,9 @@ def display_bindings(tree, *, extract=None):
         if out.get('role_columns'):out['identity_columns']={}
         out.update(keys)
         statistical_binding(tree,out)
+        from .metric_labels import source_fields
+        if names := source_fields(tree, out):
+            out['source_fields'] = names
         if outing:=outing_binding(tree):out['statistical']=outing
         if order:=joined_order(tree):out['recorded_order']=order
     return out

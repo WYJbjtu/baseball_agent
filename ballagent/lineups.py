@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
-from . import assignments, identity, teams, lineup_names
+from . import assignments, identity, teams, lineup_names, metric_labels
 from .domain import Strict, normal
 
 
@@ -26,6 +26,7 @@ class Selection(Strict):
     year: Year | None = None
     ref: Table | None = None
     metrics: list[Column] = Field(default_factory=list,max_length=3)
+    custom_labels: metric_labels.CustomLabels = Field(default_factory=dict)
 
     @field_validator('metrics',mode='before')
     @classmethod
@@ -104,7 +105,7 @@ def _editorial(run, value):
     return value
 
 
-def _row(run, view, i, *, player_columns=None, table_ref=None):
+def _row(run, view, i, *, player_columns=None, table_ref=None, focus=()):
     """Repurpose the statistical compiler's physical grouping and metric checks."""
     from . import presentation as p, statistical as stats
     from .product_composer import publishable
@@ -126,7 +127,7 @@ def _row(run, view, i, *, player_columns=None, table_ref=None):
     if (isinstance(view,Lineup) and view.mode!='recorded' and 'metrics' not in view.model_fields_set):
         # Omitted measures opt in to the same checked defaults as an
         # offered proposal. An explicit [] requests no measures.
-        columns=stats.preferred(b['metrics'],'batter' if b['grain']=='logs' else None)[:3]
+        columns=metric_labels.defaults(tab['version'],stats.preferred(b['metrics'],'batter' if b['grain']=='logs' else None),focus)
     p.require(len(columns) == len(set(columns)), 'duplicate measure')
     result = dict(source=source, sourceRow=f'{table_ref or view.ref}:{i}',
                   years=tab['years'], year=scope['year'], grain=b['grain'], metrics={},
@@ -143,12 +144,12 @@ def _row(run, view, i, *, player_columns=None, table_ref=None):
         splits.append({**scope,**split})
         definition = meta['definition']
         text += ' '+definition
-        label = meta['label']
+        label = metric_labels.title(run,view,name,meta)
         if meta.get('split'):
             label += ' · '+stats._series(meta)
         item=stats._value(dict(meta,column=name), values)
         result['metrics'][f'm{j}'] = dict(item, column=name,
-            unit=meta.get('unit',''), label=label if len(label)<=64 else name, definition=definition,
+            unit=meta.get('unit',''), label=label if len(label)<=64 else 'Scoped measure · see method', definition=definition,
             sampleColumn=meta.get('sample'),places=0 if type(item['value']) is int else 3)
     # Individual conditional aggregates may have different scopes. Only
     # advertise a split common to every selected measure on the card.
@@ -337,6 +338,7 @@ def batting_order(view, run, *, offer=False):
     game = None
     counted=False
     pools={}
+    focus=metric_labels.focus(run) if not recorded and 'metrics' not in view.model_fields_set else {}
     team = club(view.team,view.year) if view.team else None
     require(not team or view.year, 'club sample requires a season')
     for i,row in enumerate(rows):
@@ -384,7 +386,7 @@ def batting_order(view, run, *, offer=False):
                 years=[], year=None, grain='Batter identity only', metrics={}, scope={},
                 group=f'MLBAM {pid}', clauses=[])
         elif binding.ref:
-            scope, measurement, tab = _row(run,binding,row)
+            scope, measurement, tab = _row(run,binding,row,focus=focus.get(binding.ref,()))
             grain = measurement['grain']
             pid,code = _batter(scope,tab['version']['statistical'],dict(zip(tab['columns'],tab['rows'][row],strict=True)))
             require(not chosen or chosen[0]==pid,'batter measurement mismatch')
@@ -448,7 +450,7 @@ def batting_order(view, run, *, offer=False):
                 vs=view.vs,game=game,**({'display':view.display} if view.display else {})),records
 
 
-def proposals(ref, tab, needs):
+def proposals(ref, tab, needs, focus=()):
     """Offer starts by game and editable row bindings in source order."""
     from .presentation import MAX_VIEWS
     from .statistical import _scope, preferred
@@ -494,7 +496,8 @@ def proposals(ref, tab, needs):
             years.add(scope['year'])
             if len(indices)==9:
                 fields=preferred(b['metrics'],'batter' if b['grain']=='logs' else None)
-                choice=dict(kind='lineup',mode='proposed',ref=ref,rows=list(indices.values()),metrics=fields[:3])
+                choice=dict(kind='lineup',mode='proposed',ref=ref,rows=list(indices.values()),
+                            metrics=metric_labels.defaults(tab['version'],fields,focus))
                 if len(years)==1 and None not in years:
                     choice['year']=years.pop()
                     if len(clubs)==1 and clubs<=teams.CLUBS.keys():
@@ -506,7 +509,8 @@ def proposals(ref, tab, needs):
             scope = _scope(tab,dict(zip(tab['columns'],row,strict=True)))
             code = scope.get('team') or scope.get('batting_team') or scope.get('pitching_team')
             if code:
-                yield dict(kind='team',team=code,ref=ref,row=i,metrics=preferred(b['metrics'])[:3])
+                if fields:=metric_labels.defaults(tab['version'],preferred(b['metrics']),focus):
+                    yield dict(kind='team',team=code,ref=ref,row=i,metrics=fields)
 
 
 def annotate_starts(run, selectors, tables):

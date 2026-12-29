@@ -205,7 +205,7 @@ def heterogeneous(tab):
 def bindings(version):
     """The same native meaning travels with previews and non-cited input methods."""
     from .foundation_catalog import GRAINS
-    keys=('measure_labels','measure_filters','units','samples','count_columns','pitch_counts','dimensions','dimension_columns',
+    keys=('measure_labels','measure_filters','source_fields','units','samples','count_columns','pitch_counts','dimensions','dimension_columns',
           'filters','role_columns','identity_columns','club_columns','season_column','subjects','display_ids','variants',
           'role_bindings','binding_warning','aggregate_source','input_grain','ratio_components','projected_arithmetic','groupings_sql','relations',
           'population_metrics','population_scales','source_spans_not_census','statistical','projection_of','designated_side','rank_order')

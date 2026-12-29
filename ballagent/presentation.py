@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
-from . import assignments, identity, lineups
+from . import assignments, identity, lineups, metric_labels
 from .domain import Strict
 from .teams import ALIASES, CLUBS, badge_options
 from .visual_delivery import component, requested
@@ -79,7 +79,7 @@ TACTICS = '''• For tactics check outs and give conditional timing and a safe f
 • For each play verify the sequence: fielder → receiver → next receiver. Movement {"type":"move","points":["F3","1B"]} (blue dotted) starts at the COVERING fielder, not the thrower. A throw {"type":"throw","points":["SS","2B"]} (brick solid) goes to the receiving bag or exact cutoff point. Actions are chronological. After a move, the named defender is at that destination for subsequent actions. Start the next throw THERE. One per leg, in order. Draw NO throw when holding. For an aligned relay use ONE {"type":"relay","points":["LF","3B"],"via":"SS","fraction":0.55} instead of manual coordinates. Choose your own thrower, target bag and distinct pivot fielder. The pivot moves onto the line this fraction of the way from thrower to target, then receives and throws on. Use type:"cutoff" with the same keys for lining up but letting the throw go through. Do not also move that pivot manually. Show one decision only and explain the other options in prose. This is illustrative positioning, never evidence of flight, timing or a successful out. No simultaneous alternative outcomes: use separate boards near their paragraphs or explain the alternative in prose. Only use view:"zone" for pitching targets, never a field or decision tree. Catcher view [0,0] lower left to [1,1] upper right, numbered markers for illustrative targets, not trajectories.
 • Dated schematic: {"kind":"park","park":"CODE@2025","after":1} (ONLY these three keys, never title or view) or add "park":"CODE@2025" to a field board. Replace CODE with the club abbreviation. Markers use short position initials; describe responsibilities in legend instead of long marker labels. For a named park lesson use the same dated park key on both the field board and any requested park profile; these built-in presentation assets work without research or images. Select the exact key from park_editions for an appropriate venue, never depict another season with it. For unsupported years omit park; generic field. Park assets are not evidence for facts in prose. Do not claim you cannot show an illustration simply because no figures are attached.
 '''
-MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. Copy a measured offer, using rows ONLY for the selected subjects in your actual comparison. Sample rows on large tables demonstrate syntax only and imply no ranking. Example {"kind":"players","ref":"t0","after":1} includes all rows, known measures, verified units, sample sizes and any single computed rank. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. With no metrics it uses EACH table's own measures, scope, n and citation; it does not join rows. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. A compatible single-table annual population trend can also show contact shares or measured characteristics without player cards. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Optional unit mph|rpm|ft|in|°|%|pp|pitches|PA|AB|BF|runs|games|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Use a native player ID column or unique scoped subject. Pooled cards retain the measured period, never assign a year. For lines across years COPY the compatible selector (chart with display lines, or trend when offered). Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
+MEASURES = '''• Table-backed cards: {"kind":"players","ref":"t0","rows":[0,1],"metrics":[{"column":"mean_mph","unit":"mph","n":"sample_column","places":2}]}. Use EXACT native column names, NEVER values. Select up to six metrics relevant to the conclusion and rows ONLY for subjects in the comparison. Sample rows on large tables demonstrate syntax only and imply no ranking. Omit metrics only for a compact set or the unique ranking criterion. Do NOT list player_name, IDs, rank or sample columns as metrics. For one player across roles, seasons or related tables, prefer one profile such as {"kind":"players","refs":["t0","t1"]} alongside the most informative trend if useful. Each table keeps its own scope, n and citation. A trend must be one subject, role, population and metric; copy its exact selector, including any rows or role. A compatible single-table annual population trend can also show contact shares or measured characteristics without player cards. Don't repeat the same data as many cards. Zero-based row indices (default all; automatic pages of ≤10 cards, ≤10 points per trend). Omit optional n when no matching count column. Prefer verified units. Optional unit mph|rpm|ft|in|°|%|pp|s, places 0–5. % expects 0–100 already; use unit:"fraction" ONLY to display 0–1 as %. Optional rank:"position_column" for an actual computed rank; role:"pitcher" or "batter" if both present. Use a native player ID column or unique scoped subject. Pooled cards retain the measured period, never assign a year. For lines across years COPY the compatible selector (chart with display lines, or trend when offered). Use the same scope across years. You may combine a trend and cards on separate JSON lines. For repertoire grouped by pitch_type use {"kind":"mix","ref":"t0","count":"pitch_count_column"}; shares of listed groups are computed. Do not relabel unrelated measures or give arbitrary sample sizes. Avoid duplicating a figure already attached.
 • For a native plate distribution use {"kind":"locations","ref":"t0","display":"heat"} (or display:"density" or "scatter" for binned locations). Use all groups for the requested comparison; one selector automatically splits up to 36 groups into ≤6 panels per page with a common scale. Optional zero-based rows in desired order. Use refs:["t0","t1"] instead of ref for separate comparable tables. Use separate selectors with different rows and after for distinct comparisons near their interpretations; each selector has its own scale. Six pages TOTAL across all visuals. Never draw measured locations yourself. No locations without a native distribution.\n'''
 
 
@@ -120,6 +120,14 @@ def suggestions(run):
         guide += '• For published observations use kind players, mix (one breakdown) or trend with refs:["o0","o1"], no metrics.\n'
     if run.assessment and run.assessment.table_lines:
         catalog['compatible_selectors'] = selectors(run)
+        guide += ('• Choose the measures that explain the conclusion. Treat offers as syntax examples. '
+                  'Use explicit metrics for broad results. Use ordinary statistical names only for matching '
+                  'methods and populations. Keep SQL and aliases in the inspector. Explain custom formulas '
+                  'and denominators in prose. If no view expresses the result, use text or a short table.\n')
+        if not run.restricted and not run.assessment.private_lines:
+            guide += ('• A custom measure on one table can add "custom_labels":{"column_name":"Contact gap"} '
+                      'to its selector. Use the actual column key and a plain descriptive phrase, '
+                      'up to 32 letters and spaces. Standard labels are automatic.\n')
         available=needs | {s['kind'] for s in catalog['compatible_selectors']}
         if 'lineup' in available and not orders:guide+=lineups.GUIDE.removeprefix(lineups.CLUB_GUIDE)
         if orders or 'lineup' in available:guide+=lineups.MEASURED
@@ -128,7 +136,7 @@ def suggestions(run):
             guide+=cards_guide+' Use player_ids:[...] instead of rows on a single table with one unique native row per player.\n'
         if 'locations' in available:guide+=location_guide
         if any(s['kind']=='chart' for s in catalog['compatible_selectors']):
-            guide += '''• For statistical groups COPY a compatible kind:"chart" selector, adding only after. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset (full native pitch COUNT(*) by zone also shows a Gameday count map), scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Keep the exact metric and scope. If a ranking table includes extra groups to check a cutoff, select only the requested ranked groups using zero-based rows, preserving ties. Exclude reference rows from the graphic and name the subset.\n'''
+            guide += '''• For statistical groups use a compatible kind:"chart" selector. Choose exact metrics from the native binding when the offer is irrelevant. lines plots one or several comparable seasonal series, bars compares categories or a ranked subset (full native pitch COUNT(*) by zone also shows a Gameday count map), scatter pairs two measured columns (x then y) by group, not pitch locations. No player required. Prefer one clear chart to many cards. Keep the exact metric and scope. If a ranking table includes extra groups to check a cutoff, select only the requested ranked groups using zero-based rows, preserving ties. Exclude reference rows from the graphic and name the subset.\n'''
             if any(s.get('display')=='lines' and len(s['metrics'])>1 for s in catalog['compatible_selectors']):
                 guide += '• For several series in one plot, copy ONE chart with display:"lines" and all corresponding metric columns together. Two separate trends cannot deliver a shared plot.\n'
     if run.published or any(s['kind']=='players' for s in catalog.get('compatible_selectors',())):
@@ -373,6 +381,7 @@ class Cards(Selection):
     kind: Literal['players', 'trend', 'mix']
     display: Literal['profile'] | None = None
     metrics: list[Metric] = Field(default_factory=list, max_length=6)
+    custom_labels: metric_labels.CustomLabels = Field(default_factory=dict)
     rank: Column | None = None
     count: Column | None = None
     role: Literal['pitcher', 'batter'] | None = None
@@ -399,6 +408,7 @@ class Chart(Selection):
     kind: Literal['chart']
     display: Literal['lines','bars','scatter']
     metrics: list[Column] = Field(min_length=1,max_length=6)
+    custom_labels: metric_labels.CustomLabels = Field(default_factory=dict)
 
 
 SPEC = TypeAdapter(Annotated[Board | Park | Cards | Movement | Locations | Identity | Chart | lineups.Lineup | lineups.Team, Field(discriminator='kind')])
@@ -734,7 +744,7 @@ def measurement_scope(version, columns):
     return version
 
 
-def measure(m, values, version):
+def measure(m, values, version, *, run=None, view=None):
     require(m.column in values, 'metric column not found')
     value = values[m.column]
     require(m.column not in ('pitcher', 'batter', 'season', 'year', 'game_pk', 'player_id'))
@@ -745,6 +755,10 @@ def measure(m, values, version):
     require(not m.unit or m.unit == unit, 'metric unit mismatch')
     if unit in ('mph', 'rpm', 'ft', 'in', '°', 's'):
         require(unit == version.get('units', {}).get(m.column), 'unverified physical unit')
+    if (unit in ('PA','AB','BF','runs','games','pitches')
+            and not (unit == 'pitches' and m.column in version.get('pitch_samples', ()))
+            and unit != version.get('units', {}).get(m.column)):
+        unit = ''  # An editorial hint cannot turn a row or an arbitrary formula into credits.
     if m.column in version.get('count_columns', []):
         require(not unit or unit == 'pitches' and m.column in version.get('pitch_samples', []))
     # Preserve both operands without claiming the denominator is an
@@ -769,20 +783,29 @@ def measure(m, values, version):
     sample = m.n if m.n in valid else next(iter(valid), None)
     n = integer(values[sample]) if sample and values[sample] is not None else None
     places = m.places if m.places is not None else (0 if type(value) is int else 4 if scale==1 and not unit else 2)
-    label = version.get('measure_labels', {}).get(m.column, m.column.replace('_', ' '))
-    if extra := version.get('measure_filters', {}).get(m.column):
+    meta = (version.get('statistical', {}).get('metrics', {}).get(m.column)
+            or version.get('source_fields', {}).get(m.column, {}))
+    fallback = 'Count' if m.column in version.get('count_columns', ()) else 'Custom measure'
+    label = metric_labels.title(run, view, m.column, meta,
+                                fallback=version.get('measure_labels', {}).get(m.column, fallback))
+    if extra := version.get('measure_filters', {}).get(m.column) or meta.get('split'):
         label += ' · ' + ', '.join(f'{k}={v}' for k,v in extra.items())
-        require(len(label)<=64, 'metric scope too long')
+    if len(label)>64:
+        label = 'Scoped measure · see method'
     return dict(value=value, n=n, label=label, unit='%' if unit == 'fraction' else unit,
                 places=places, column=m.column, sampleColumn=sample, **extra_fields)
 
 
-def default_columns(t, version):
+def default_columns(t, version, focus=()):
     """Each relation owns its measures. A count used for n isn't a second statistic."""
     physical = [k for k in t['columns'] if k in version.get('units', {})]
     samples = {k for group in version.get('samples', {}).values() for k in group}
-    return physical or [k for k in version.get('aggregate_columns', ())
-                        if k in t['columns'] and k not in samples and k != 'player_name']
+    samples.update(pair[k] for pair in version.get('ratio_components', {}).values()
+                   for k in ('numerator','denominator'))
+    columns = physical + [k for k in version.get('aggregate_columns', ())
+                          if k in t['columns'] and k not in samples and k not in physical
+                          and k not in ('player_name', version.get('pitcher_name_column'))]
+    return metric_labels.defaults(version, columns, focus, 6)
 
 
 def series_scope(version, values):
@@ -809,7 +832,7 @@ def role_metrics(view, version):
     return list(groups.items())
 
 
-def cards(view, run):
+def cards(view, run, *, focus=None):
     from .sql_lineage import row_version
     from . import statistical
     keys = view.handles()
@@ -839,8 +862,11 @@ def cards(view, run):
             require(not view.count, 'incompatible count selection')
         parts = []
         scopes, methods = set(), set()
+        if focus is None:
+            focus = metric_labels.focus(run) if not view.metrics and not mix else {}
         for key in keys:
             t, source = table(run, key)
+            preferred = () if t['version'].get('variants') else focus.get(key, ())
             if mix:
                 require(view.count in t['version'].get('pitch_counts', []) and 'pitch_type' in t['version']['dimensions'],
                         'mix needs pitch_type and a verified pitch row count')
@@ -848,6 +874,13 @@ def cards(view, run):
             limit = 18 if mix else 10 if view.kind == 'trend' else 10 * MAX_VIEWS - len(records)
             require(len(indices) == len(set(indices)) and 0 < len(indices) <= limit, 'invalid row selection or card limit')
             for role, selected in role_metrics(view, t['version']):
+                if view.kind == 'players' and len(keys)==1 and len(selected)>1:
+                    # A missing optional column cannot change any retained assignment,
+                    # conversion, sample or row. A present but incompatible field still fails.
+                    present = [m for m in selected if m.column in t['columns']]
+                    if present and len(present)<len(selected):
+                        selected = present
+                        run.event('visual_skipped', reason='optional player measure unavailable')
                 for i in indices:
                     values = dict(zip(t['columns'], t['rows'][i], strict=True))
                     pitch = values.pop('pitch_type') if mix else None
@@ -858,7 +891,7 @@ def cards(view, run):
                             or binding.get('shortlist')
                             or len(t['years'])>1 and not version.get('season_column')
                             or not version.get('aggregate_columns')):
-                        records[f'{key}:{i}']=statistical.player_record(run,view,key,i,t,values,role,selected)
+                        records[f'{key}:{i}']=statistical.player_record(run,view,key,i,t,values,role,selected,preferred)
                         continue
                     if mix and 'pitch_name' in version.get('dimensions',()):
                         # The companion native label need not be the same
@@ -867,7 +900,7 @@ def cards(view, run):
                         values.pop('pitch_name',None)
                     if not mix:
                         defaults=version.get('population_metrics') if view.kind=='trend' else None
-                        metrics = selected or [Metric(column=k) for k in (defaults or default_columns(t, version))[:6]]
+                        metrics = selected or [Metric(column=k) for k in (defaults or default_columns(t, version, preferred))]
                         version = measurement_scope(version, [m.column for m in metrics])
                     if view.kind=='trend' and version.get('population_metrics'):
                         require(len(keys)==1 and not role and not view.rank and not view.rows
@@ -916,7 +949,9 @@ def cards(view, run):
                     require(fields, 'missing measured metric')
                     if rank and statistical.rank_matches(version,rank,[m.column for m in fields]):
                         record['rank'] = integer(values[rank], 1)
-                    record['metrics'] = {f'm{j}': measure(m, values, version) for j, m in enumerate(fields)}
+                    record['metrics'] = {f'm{j}': measure(m, values, version, run=run,
+                                                         view=None if t['version'].get('variants') else view)
+                                         for j, m in enumerate(fields)}
                     suffix = ':' + role if t['version'].get('role_bindings') else ''
                     records[f'{key}:{i}{suffix}'] = record
         if mix:
@@ -1113,14 +1148,22 @@ def selectors(run):
     result = []
     from . import statistical
     profiles, split_methods, tables = {}, {}, {}
+    focus = metric_labels.focus(run)
 
     def offer(**selector):
         try:
             view = SPEC.validate_python(selector)
             bind = {Chart:statistical.chart, Locations:locations, Movement:movement, lineups.Team:lineups.team,
                     lineups.Lineup:lineups.batting_order}.get(type(view),cards)
-            spec, records = (bind(view, run, offer=True) if isinstance(view,lineups.Lineup)
-                             else bind(view, run))
+            if bind is cards:
+                spec, records = cards(view, run, focus=focus)
+                if (view.kind=='players' and (preferred:=focus.get(view.ref))
+                        and all([m['column'] for m in row['metrics'].values()]==preferred for row in records.values())):
+                    selector['metrics'] = preferred
+            elif isinstance(view,lineups.Lineup):
+                spec, records = bind(view, run, offer=True)
+            else:
+                spec, records = bind(view, run)
             # A proposed nine is also an editorial choice with a plain-text
             # representation. Defer the optional card's layout to delivery.
             if not isinstance(view,lineups.Lineup):
@@ -1145,7 +1188,7 @@ def selectors(run):
             continue
         tables[ref] = t
         try:
-            for option in lineups.proposals(ref,t,needs):
+            for option in lineups.proposals(ref,t,needs,focus.get(ref,())):
                 offer(**option)
         except (KeyError,TypeError,ValueError,IndexError,OSError):
             pass  # Do not lose other offers for an unsupported team or game.
@@ -1154,7 +1197,8 @@ def selectors(run):
             if 'pitch_type' in version.get('statistical',{}).get('groups',{}).values():
                 offer(ref=ref,kind='movement')
         if version.get('population_metrics'):
-            for column in version['population_metrics'][:6]:
+            series = sorted(version['population_metrics'], key=lambda k:k not in focus.get(ref, ()))
+            for column in series[:6]:
                 offer(ref=ref,kind='trend',metrics=[column])
             continue
         if not (version.get('variants') or default_columns(t, version) or version.get('statistical')):
@@ -1215,7 +1259,7 @@ def selectors(run):
         if len(refs) > 1:
             for column in columns:
                 offer(refs=refs, kind='trend', metrics=[column])
-    for option in statistical.proposals(tables, requested(run)):
+    for option in statistical.proposals(tables, requested(run), focus):
         if option['display']=='lines':
             trend={k:v for k,v in option.items() if k!='display'} | {'kind':'trend'}
             if trend in result:continue
@@ -1404,7 +1448,7 @@ def same_component(old, new):
         if not isinstance(metrics,list):metrics=[metrics]
         return (item.get('refs',[item.get('ref')]),
                 [dict(column=m) if isinstance(m,str) else m for m in metrics],
-                [item.get(k) for k in ('role','rows','display','count','rank')])
+                [item.get(k) for k in ('role','rows','display','count','rank','custom_labels')])
     return scope(old)==scope(new)
 
 
