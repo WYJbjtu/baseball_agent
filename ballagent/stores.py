@@ -250,7 +250,7 @@ class MemoryService:
 
 
 class ConversationStore:
-    """Two independent logical stores under one expiry/ownership index. No disk or client history."""
+    """The conversation archive owns retained tables. Memo and browser store pointers only."""
     def __init__(self,clock=monotonic,*,busy=()):
         # The API owns this live set. Every access can trigger expiration,
         # including a page request in a different conversation.
@@ -267,23 +267,60 @@ class ConversationStore:
     def get(self,k):
         self.expire()
         if k not in self.expiry:return None
-        return {**MemoryService.retrieve(self.memory.get(k)), 'conversation_context':self.context[k],
+        return {**self._memo(k), 'conversation_context':self.context[k],
                 'preferences':self.preferences.get(k,[]),
                 **({'research_archive':self.archives[k]} if self.archives.get(k) else {})}
 
+    def _packet(self,k,request):
+        return next((p for p in self.archives.get(k,())
+                     if p['analytical_focus']['request']==request),None)
+
     def artifact(self,k,request,ref):
         self.expire()
-        return self.pages.get(k,{}).get(request,{}).get(ref)
+        if ref not in self.pages.get(k,{}).get(request,()):return None
+        if packet:=self._packet(k,request):
+            from .continuity import origin
+            from .contributions import closures
+            if ref not in packet['native_tables']:return None
+            if origin(packet,ref) in packet['invalid'] or ref in closures(packet['native_tables'])[0]:return None
+            return packet['native_tables'][ref]
+
+    def _memo(self,k):
+        """Materialize only the automatically nominated subset of surviving packets."""
+        from .continuity import origin
+        from .contributions import closures
+        def resolve(index):
+            memo={key:value for key,value in index.items() if key not in
+                  ('table_refs','analytical_focus','earlier_measurements')}
+            focus=index.get('analytical_focus')
+            if focus and (packet:=self._packet(k,focus['request'])):
+                tables=packet['native_tables']
+                quarantined=closures(tables)[0]
+                selected={ref:tables[ref] for ref in index['table_refs']
+                          if ref in tables and origin(packet,ref) not in packet['invalid']}
+                views=[v for v in focus['tables'] if v['ref'] in selected and v['ref'] not in quarantined]
+                if views:
+                    from .artifacts import fit_closures, AUTOMATIC_BYTES
+                    native=fit_closures(selected,[v['ref'] for v in views],AUTOMATIC_BYTES,automatic=True)
+                    views=[v for v in views if v['ref'] in native]
+                    if views:memo.update(native_tables=native,analytical_focus={**focus,'tables':views})
+            earlier=[p for old in index.get('earlier_measurements',()) if (p:=resolve(old))]
+            if earlier:memo['earlier_measurements']=earlier
+            return memo
+        return MemoryService.retrieve(resolve(self.memory.get(k,{})))
+
+    @staticmethod
+    def _index(memo):
+        index={k:v for k,v in memo.items() if k not in ('native_tables','earlier_measurements','research_archive','research_content')}
+        if focus:=memo.get('analytical_focus'):
+            index['table_refs']=tuple(memo['native_tables'])
+            index['analytical_focus']={**focus,'tables':[{'ref':v['ref']} for v in focus['tables']]}
+        if earlier:=memo.get('earlier_measurements'):
+            index['earlier_measurements']=[ConversationStore._index(p) for p in earlier]
+        return index
 
     def commit(self,k,q,run):
         self.expire();self.expiry[k]=self.clock()+900
-        # An old browser card remains inspectable, not automatic prompt context.
-        if focus:=(run.memory or {}).get('analytical_focus'):
-            from .artifacts import size
-            pages=self.pages.setdefault(k,{})
-            visible={v['ref'] for v in focus['tables']}
-            pages[run.id]={ref:t for ref,t in run.memory['native_tables'].items() if ref in visible and not t.get('local_only')}
-            while len(pages)>3 or size(pages)>4_000_000:pages.pop(next(iter(pages)))
         # Fresh turn replaces the factual focus; never resurrect an older ambiguous selection.
         # A failed follow-up is not a retraction. A successful new focus or
         # an explicit change of subject supersedes the conversational referent.
@@ -298,7 +335,7 @@ class ConversationStore:
         continuing=bool(run.product_meter and prior and not (focus or {}).get('changed') and
                         not any(e['event']=='prior_scope_excluded' for e in run.events) and
                         (pending or focus.get('reuse') or focus.get('resumed')))
-        self.memory[k]=(MemoryService.continue_measurements(run,self.memory[k])
+        memo=(MemoryService.continue_measurements(run,self._memo(k))
                         if continuing and k in self.memory else MemoryService.automatic(run.next_turn()))
         originals={**prior.get('originals',{}),run.id:q};due=[];unresolved=[]
         for item in term.get('requirements',[]):
@@ -337,21 +374,12 @@ class ConversationStore:
         if run.product_meter:
             from . import continuity
             continuity.capture(run)
-            if any(e['event'] in ('invalid_prior_tables','invalid_prior_columns') for e in run.events):
-                history=self.archives.get(k,[])
-                rejected=continuity.invalid_origins(run,history)
-                for packet in history:
-                    packet,blocked=continuity.reviewed_packet(run,packet)
-                    rejected.update(continuity.origin(packet,ref) for ref in blocked)
-                checkable={packet['analytical_focus']['request'] for packet in history}
-                for request,items in self.pages.get(k,{}).items():
-                    for ref,t in list(items.items()):
-                        # A small derived page can outlive its archived operands.
-                        # After a retraction, keep it only with a checkable chain.
-                        orphaned=request!=run.id and request not in checkable and t.get('inputs')
-                        if orphaned or t['version'].get('retained_from',request+':'+ref) in rejected:
-                            del items[ref]
             self.archives[k]=continuity.archive(self.archives.get(k,[]),run,q,prior if continuing else {})
+            # The three most recent analytical packets supply browser addresses.
+            # Eviction and retraction remove access from every dependent view.
+            self.pages[k]={f['request']:frozenset(v['ref'] for v in f['tables'])
+                           for f in [p['analytical_focus'] for p in self.archives[k]
+                                     if p['analytical_focus']['tables']][:3]}
             ctx=self.context[k]
             ctx['subject_request']=prior.get('subject_request',run.id) if continuing else run.id
             order=(run.context.editorial_decision or {}).get('ordered_selection')
@@ -398,6 +426,7 @@ class ConversationStore:
                 else:ctx['refinement']=q
                 if prior.get('obligations') and pending:
                     for field in ('obligations','originals','unresolved','source_scope'):ctx[field]=prior[field]
+        self.memory[k]=self._index(memo)
         # Only an explicit user-directed preference is retained as such, never a model inference.
         match=re.match(r'(?i)^(?:my preference is|for future turns[:,])\s*(.{1,240}?)(?:[.!?](?:\s|$)|$)',q)
         if match:self.preferences[k]=[match[0]]

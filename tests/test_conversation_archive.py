@@ -391,3 +391,17 @@ def test_selected_native_id_can_be_measured_without_authorizing_other_candidates
     assert r.tables['t1']['version']['register_identity']
     monkeypatch.setenv('BASEBALL_FOUNDATION_NAMES','0')
     with pytest.raises(ToolError,match='unbound'):sql(next_work,count+'102')
+
+
+def test_browser_and_automatic_views_resolve_one_native_packet(desk):
+    store=ConversationStore()
+    r=retain(store,desk)
+    packet=store.archives['thread'][0]
+    assert 'native_tables' not in store.memory['thread']
+    assert store.pages['thread'][r.id]==frozenset({'t0'})
+    assert store.artifact('thread',r.id,'t0') is packet['native_tables']['t0']
+    assert store.get('thread')['native_tables']['t0'] is packet['native_tables']['t0']
+    # An address alone cannot outlive the authoritative record.
+    store.archives['thread'].clear()
+    assert not store.artifact('thread',r.id,'t0')
+    assert 'native_tables' not in store.get('thread')
