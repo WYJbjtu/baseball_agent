@@ -51,7 +51,7 @@ def history_view(run,tables):
     return rows
 
 
-def authorize(run,data):
+def authorize(run,data,*,role=None):
     """Fail before provider-specific serialization, even on a DeepSeek handoff."""
     if not shared():return
     def deny():
@@ -104,7 +104,12 @@ def authorize(run,data):
             if view!=preview(ref,t,limit=0):deny()
         elif 'rows' in view and (not isinstance(view['rows'],list) or view.get('columns')!=t['columns']):
             deny()
+    inert=set()
+    if role and run.workspace.entries:
+        if not run.workspace.authorized(run,role,data):deny()
+        inert=run.workspace.authored_trees(data)
     def check(value):
+        if id(value) in inert:return
         if isinstance(value,(tuple,list)):
             for item in value:check(item)
         elif isinstance(value,dict):
@@ -175,7 +180,9 @@ def verify_wire(run,role,body,openai,instructions,content,images,*,cache_key=Non
     data=json.loads(actual[0]['text'] if images else actual,object_pairs_hook=unique_object)
     if data.get('attached_images_in_order',[])!=images:deny()
     tables=set();methods=set()
+    inert=run.workspace.authored_trees(data)
     def collect(value):
+        if id(value) in inert:return
         if isinstance(value,dict):
             ref=value.get('ref')
             if isinstance(ref,str) and ref in run.tables:

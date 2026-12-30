@@ -45,6 +45,22 @@ class Task:
     supporting_goals: dict[str,dict] = field(default_factory=dict)
     pending_objectives: dict[str,dict] = field(default_factory=dict)
 
+    jobs: dict[str,dict] = field(default_factory=lambda:{'j0':{'role':'investigation'}})
+
+    def assign(self,plan):
+        for role,active in [('analytics',plan.analysis),('web_research',plan.research or plan.read is not None),
+                            ('knowledge',plan.knowledge)]:
+            if active:
+                self.jobs[f'j{len(self.jobs)}']=dict(role=role,objective=active if isinstance(active,str) else self.question)
+
+    def current_job(self,role):
+        return next((ref for ref in reversed(self.jobs) if self.jobs[ref]['role']==role),'j0')
+
+    def references(self):
+        return dict(tasks={ref:row['role'] for ref,row in self.jobs.items()},
+                    requirements=[f'o{i}' for i in range(len(self.requirements))],
+                    goals=[k for k,v in self.supporting_goals.items() if 'retired' not in v])
+
     def revise_goals(self, proposal, revision):
         """Stable gN handles cannot retire user requirements or be reassigned."""
         retired=[]

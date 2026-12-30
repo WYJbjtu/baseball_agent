@@ -231,7 +231,9 @@ def measured_action(cached=0,written=0):
 
 
 @pytest.mark.parametrize('effort',['low','medium','high'])
-def test_static_analytics_breakpoint_and_settlement(profile,monkeypatch,effort):
+@pytest.mark.parametrize('workspace',[False,True])
+def test_static_analytics_breakpoint_and_settlement(profile,monkeypatch,effort,workspace):
+    from ballagent.workspace import GUIDE
     from ballagent import lab, retrosheet
     monkeypatch.setenv('BASEBALL_PRODUCT_EFFORT_ANALYTICS',effort)
     bodies=[]
@@ -255,7 +257,7 @@ def test_static_analytics_breakpoint_and_settlement(profile,monkeypatch,effort):
     for i in range(2):
         data=dict(question='private_fixture · 中文',logical_schema=dict(fields=['day','id']),
                   recent_tools=[dict(page=i)],history_index={})
-        action=asyncio.run(model.complete('analytics',lab.PROMPT,data,lab.Action,profile))
+        action=asyncio.run(model.complete('analytics',lab.PROMPT+(GUIDE if workspace else ''),data,lab.Action,profile))
         assert action.tool=='inspect_artifact'
     initial,followup=bodies
     assert initial['input'][0]==followup['input'][0] and initial['input'][1]!=followup['input'][1]

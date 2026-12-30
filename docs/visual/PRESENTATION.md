@@ -45,6 +45,18 @@ For direct projected count ratios with matching `COUNT` or binary `SUM(CASE…)`
 
 The compiler does **not** prove the meaning of arbitrary derived formulas or the adequacy of the population. Custom numeric columns may retain requested display precision and appropriate units. `fraction` converts a 0–1 value to a percentage, `%` expects 0–100. Filters on simple native dimensions are displayed when established. Complex result sets may say “Scoped sample”, lack sample labels, or have no view. Inspect the native method and accompanying analysis, not a badge or photograph, for exact coverage. Names, team spans, reviewed photo assets and samples are separate bindings.
 
+## Using an authored selection
+
+A single-table visual can read a complete, current, supported research array that Composer received with an admitted citation for that table. For example, the following selector addresses a list of objects. The `player_id` property is chosen by the author.
+
+```json
+{"kind":"players","ref":"t0","player_ids":{"artifact":"f0","revision":2,"path":["choices"],"field":"player_id"}}
+```
+
+Omit `field` for an integer list. `player_ids` requires one native row per ID and works for player cards and proposed orders. The same reference can provide zero-based `rows` for single-table charts, trends, locations, player cards and lineups. Only integers cross this boundary. The original evidence still determines identities, labels, measurement values and scope. A stale or unsupported selection cannot supply a component. A mixed-table proposed order may use `ref` plus `player_id` on each measured pick when that pair resolves to a unique row.
+
+A missing extra metric can be omitted from single-table bar or line charts and measured team cards when another measure remains. Scatter plots require both axes. A proposed order can keep only the verified identities. Present incompatible columns remain subject to full validation.
+
 ## Measure selection and labels
 
 Composer can explicitly choose the columns that explain a conclusion. An Analytics contribution based on a single table can also include an optional hint such as `"details":{"metrics":"reach_rate,opportunities"}`. Only a supported, currently readable revision can guide the default choice. The application checks each exact column against the candidate measures for the table and role. This hint gives no new eligibility, unit, visual binding, rank or permission. A selection in the answer takes precedence.

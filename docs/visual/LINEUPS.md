@@ -1,6 +1,6 @@
 # Club cards and batting orders
 
-These are ordinary Composer choices in [the native presentation contract](PRESENTATION.md). Composer can settle a single batting order before writing its explanation or append compact selectors to the finished answer. The server resolves identities and measurements. The browser receives inert records, displays them in context, records insertion failures locally and preserves useful prose and valid siblings. There is no new model role, optimization service or acquisition for layout.
+These are ordinary Composer choices in [the native presentation contract](PRESENTATION.md). Research roles can develop a proposal incrementally. Composer writes an independent article and can append compact selectors to the finished answer. The server resolves identities and measurements. The browser receives inert records, displays them in context, records insertion failures locally and preserves useful prose and valid siblings. There is no new model role, optimization service or acquisition for layout.
 
 ## Club identification
 
@@ -28,7 +28,7 @@ No reusable redistribution grant for official club artwork was identified in [ML
 
 ## Batting orders
 
-An order contains exactly nine distinct entries in slots one through nine. Measured and recorded entries require MLBAM identities. The card is an ordered list with explicit numbers, full names or an ID fallback, and [licensed portrait credits](PORTRAITS.md) or a generic silhouette. A dated team card prefers the matching uniform or a neutral portrait. A photo never establishes membership or availability.
+A complete order card contains exactly nine distinct entries in slots one through nine. Measured and recorded entries require MLBAM identities. The card is an ordered list with explicit numbers, full names or an ID fallback, and [licensed portrait credits](PORTRAITS.md) or a generic silhouette. A dated team card prefers the matching uniform or a neutral portrait. A photo never establishes membership or availability.
 
 For a proposed fantasy order with no research requirements, the editor can repeat a name supplied literally in the question when the authorized register confirms the label but cannot resolve a unique identity. The UI marks that entry as unresolved, omits any ID, photograph and role commentary, and uses only the user's name and proposed assignment. An unrecognized name is still rejected. This exception cannot bind an identity card, measured or historical order, or a later edit. A duplicate entry, including a potentially overlapping suffixed name, invalidates the order.
 
@@ -44,7 +44,7 @@ Semantic Interpreter distinguishes requested orders from optional illustrations 
 
 ### One editorial order across text and graphics
 
-For a single eligible order, Composer can select a structured proposal first. The same checked slots supply the text order, graphic and facts for the explanation. The server checks identity, order, position conflicts, scope and measured values. Composer decides the batting order and the reasons for it. An assigned position makes no claim about fielding experience. The evidence must support any claim of real eligibility.
+Composer can write an order directly in prose or a table. A compatible card also supplies a plain list of the checked slots when the article omits the list. The server checks identity, order, position conflicts, scope and measured values. Composer decides the batting order and the reasons for it. An assigned position makes no claim about fielding experience. The evidence must support any claim of real eligibility.
 
 This example uses zero-based row indices from one cited table. The parallel position list follows the new batting order. Use `null` for an unassigned position. A repeated position or a conflict with an explicitly supplied pick rejects the order.
 
@@ -56,13 +56,13 @@ For multiple measured populations, supply `order` with nine objects such as `{"r
 
 ### Playable proposals
 
-Semantic Interpreter identifies a proposed `batting_order` that needs `fielding=alignment` or evidence of actual `fielding=experience`. An offensive ranking, a pure sequence and a `specified` partial assignment retain their own scope. Starting assignments recorded in the source remain a separate mode. See [MLB Rule 5.11](https://www.mlb.com/glossary/rules/designated-hitter-rule) for DH usage.
+Semantic Interpreter can identify an explicit constraint of `fielding=alignment` or evidence of actual `fielding=experience`. An offensive ranking, a pure sequence and a `specified` partial assignment retain their own scope. Starting assignments recorded in the source remain a separate mode. See [MLB Rule 5.11](https://www.mlb.com/glossary/rules/designated-hitter-rule) for DH usage.
 
 The conventional alignment covers C, 1B, 2B, 3B, SS, LF, CF and RF with eight different players. The remaining hitter occupies DH under `batting_rule=dh` or P under `no_dh`. A starting pitcher also designated as DH has one batting slot marked DH. If the scenario leaves the choice open, either configuration is accepted. The model determines the applicable rule from the request and era. This check concerns conventional starting assignments. It does not simulate substitutions or validate a player's current roster eligibility.
 
 Research roles can see a diagnostic about candidate position groups. It reports absent groups and positions competing for too few distinct players. A maximum matching across visible candidates bounds how many defensive roles they could cover before checking filters and batting eligibility. It chooses no players. Further investigation can focus on one unresolved role and use a separate, small result. In an experience-constrained proposal each non-DH assignment must match an admitted player and position pair. Native fielder IDs and fielding group or filter keys can supply these pairs. Computed labels alone cannot establish experience. Judge still checks methods, periods and suitability. A Savant split alone cannot establish the listed position. Appearance, regular workload and defensive performance answer different questions.
 
-The server checks the proposed order before Composer writes the explanation. In the existing bounded correction, Composer can return a replacement selector or a position-only change such as `{"reassign":{"3":"CF","8":"RF"}}`. This keeps the nine identities, measurements and batting slots fixed. When a structural problem remains, the server withholds the invalid nine and can return individually bound, unaffected proposals and the reviewed evidence with the specific gap. Plural orders and limited-budget article selectors undergo the same structural checks. A name-only fantasy ambiguity cannot complete a playable proposal. These safeguards depend on the interpretation of the request and the supplied evidence. They cannot certify an arbitrary prose assertion about fit, strategy or historical rules.
+After composition the server checks explicit selectors independently. Invalid assignments yield slot diagnostics. The article and independent components survive. A conventional numbered nine with explicit conflicting positions can also trigger an unresolved-proposal warning in prose. Arbitrary tactical prose has no mechanical certification. Neither a position reassignment nor a completed selector is required to share an evolving proposal.
 
 ### Verified player cards
 

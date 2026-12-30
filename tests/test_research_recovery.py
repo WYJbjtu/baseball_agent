@@ -115,7 +115,7 @@ def test_unresolved_playable_decision_is_retained_independently(desk):
     admit(w.run,'t0')
     w.run.event('objective_terminal',status='supported',reason='sufficient_evidence',
                 requirements=w.run.task.terminal_view(None))
-    product_composer.partial_order(w.run,{'problem':'An assignment is missing'})
+    recovery.unresolved(w.run,recovery.Reconsider(None,'assignment'))
     store=ConversationStore()
     store.commit('turn',w.question,w.run)
     state=store.get('turn')['conversation_context']

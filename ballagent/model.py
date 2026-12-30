@@ -72,10 +72,10 @@ def role_contract(schema, product):
     if product and schema.__name__ in ('Acquisitions','Strategy','Assignment'):
         for field in ('pick','lookups','rank','after_pick','focus','revisit','search','source'):
             contract['properties'].pop(field,None)
-        contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext','SupportingGoal')}
+        contract['$defs']={k:v for k,v in contract.get('$defs',{}).items() if k in ('KnowledgeQuery','PlanningContext','SupportingGoal','Contribution')}
         if schema.__name__ in ('Strategy','Assignment'):
             props=contract['properties']
-            contract['properties']={k:props[k] for k in ('approach','deliverable','supporting','retire_goals','reinterpret','retrieve','use_history','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
+            contract['properties']={k:props[k] for k in ('approach','deliverable','updates','supporting','retire_goals','reinterpret','retrieve','use_history','analysis','independent_outcome','research','knowledge','research_first','strategy','read','publishers','no_alternative') if k in props}
     def compact(v):
         if isinstance(v,dict):return {k:compact(x) for k,x in v.items() if k!='title' or not isinstance(x,str)}
         if isinstance(v,list):return [compact(x) for x in v]
@@ -145,7 +145,7 @@ async def complete(role, instructions, data, schema, run: Run):
         raise Stop('research projection no longer accessible')
     if shared:
         from .processing import authorize
-        authorize(run,data)
+        authorize(run,data,role=role)
     if product is not None:
         # Linked fielding measurements and retained selections can reach
         # either permitted product processor, including existing DeepSeek.
@@ -217,7 +217,8 @@ async def complete(role, instructions, data, schema, run: Run):
                 and not data.get('format_errors') and not run.recovering_role
                 and not (run.simple_analysis and not run.role_calls.get(role))):
             from .lab import Action, PROMPT
-            if schema is Action and original_instructions == PROMPT:
+            from .workspace import GUIDE
+            if schema is Action and original_instructions in (PROMPT,PROMPT+GUIDE):
                 cache_key = responses.analytics_key(run,config,parameters,instructions)
         body = responses.request(config,instructions,content,fmt,stream,parameters=parameters,cache_key=cache_key)
     else:
@@ -435,8 +436,8 @@ async def complete(role, instructions, data, schema, run: Run):
                     if reason!='stop' or not isinstance(content,str) or not content.strip():
                         raise ResponseSchemaError('model_output_incomplete')
                     if re.search(r'(?i)</?(?:think|reasoning)>',content):raise Stop('invalid_model_output')
-                    if re.fullmatch(r'INSPECT(?: [fpt][0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
-                        request={k:int(v) for k,v in re.findall(r'([fpt]\d+):(\d+)',content)}
+                    if re.fullmatch(r'INSPECT(?: [kfpt][0-9]{1,3}:[0-9]{1,4}){1,2}',content.strip()):
+                        request={k:int(v) for k,v in re.findall(r'([kfpt]\d+):(\d+)',content)}
                         run.event('model_operation',role=role,operation='inspect')
                         return schema(inspect=request)
                     if signal:=re.fullmatch(r'REVIEW (o(?:[0-9]|1[0-5])) (scope|identity|method|measurement|source)',content.strip()):
@@ -485,7 +486,7 @@ async def complete(role, instructions, data, schema, run: Run):
                     if isinstance(refs,list) and len(refs)<=12 and all(isinstance(v,str) and v in run.tables for v in refs):
                         role_object['input_artifacts']=refs  # optional focus only, never admission
                 if product and isinstance(role_object,dict) and role_object.keys()-schema.model_fields.keys() and not any(k in role_object for k in ('refusal','error','denied')):
-                    labels=[k for k in role_object if re.fullmatch(r'[a-z_]{1,32}',k)][:12]
+                    labels=[k for k in role_object if k not in schema.model_fields and re.fullmatch(r'[a-z_]{1,32}',k)][:12]
                     run.event('schema_error',role=role,issues=[{'type':'unexpected fields','field':labels}]);raise ResponseSchemaError('model_schema_mismatch')
                 if not isinstance(role_object,dict) or not role_object.keys() <= schema.model_fields.keys():
                     raise Stop('unrecognized_model_message')
@@ -512,7 +513,7 @@ async def complete(role, instructions, data, schema, run: Run):
                 if role=='judge' and 'notes' in fields:
                     fields['notes']=[{k:v for k,v in note.items() if k!='summary'} for note in fields['notes']]
                 if role=='planner' and product:
-                    for key in ('approach','deliverable','supporting','reinterpret'):fields.pop(key,None)
+                    for key in ('approach','deliverable','updates','supporting','reinterpret'):fields.pop(key,None)
                     if fields.get('retrieve'):fields['retrieve']=list(fields['retrieve'])
                 if role=='composer':fields={'lead_count':len(fields.get('lead',[])),'order':fields.get('order',[])}
                 run.event('role_decision',role=role,decision=fields)

@@ -139,3 +139,33 @@ def test_venue_and_distinct_graphics_not_interchangeable():
     assert not publish(run, PARK, BOARD)['missing']
     assert publish(run, dict(PARK,park='NYY@2025'),BOARD)['missing'] == {'park':1}
     assert publish(run, PARK,dict(BOARD,park=None))['missing'] == {'field':1}
+
+
+
+@pytest.mark.parametrize('kind',['bars','relationship','trend'])
+@pytest.mark.parametrize('phrase',['Include one clear chart.', '请附上一张图表。'])
+def test_generic_chart_is_satisfied_by_a_delivered_python_figure(kind,phrase):
+    from test_native_deepseek import image_run
+    run,_=image_run()
+    q='Compare regular season results in 2025. '+phrase
+    need=delivery.VisualNeed(kind=kind,quote=phrase,
+                             members=[dict(game_type='R',year=2025)])
+    delivery.record(run,q,[need])
+    assert run.task.visuals==[dict(kind='chart',count=1,quote=need.quote)]
+    assert delivery.delivered(run)=={'python':1}
+    assert not delivery.outstanding(run)
+    run.memory=None
+    assert delivery.outstanding(run)==run.task.visuals
+
+
+@pytest.mark.parametrize('kind,phrase',[
+    ('bars','bar chart'),('trend','line chart'),('relationship','scatter chart'),
+    ('trend','chart of both series'),('bars','chart for each club'),('bars','chart with one value per team'),
+])
+def test_short_quote_does_not_weaken_an_explicit_graphic(kind,phrase):
+    from test_native_deepseek import image_run
+    run,_=image_run()
+    q='Compare results in 2025 and include a '+phrase+'.'
+    need=delivery.VisualNeed(kind=kind,quote='chart',members=[dict(year=2025)])
+    delivery.record(run,q,[need])
+    assert delivery.outstanding(run)==[dict(kind=kind,quote='chart',count=1,members=[dict(year=2025)])]

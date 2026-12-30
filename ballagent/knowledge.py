@@ -71,6 +71,23 @@ def collection_limit(text):
     return named_collection(m[0]) if m else None
 
 
+def _statistical_scope(target):
+    """Identify time-qualified analytical inputs without guessing publisher names."""
+    match=re.fullmatch(
+        r'(?:(?:18|19|20)\d{2}(?:[-–](?:\d{2}|\d{4}))? )?'
+        r'(?:(?:regular[- ]season|postseason|spring training) )?(.+)',target.casefold())
+    if not match or match[1]==target.casefold():return False
+    from . import mart_catalog
+    from .foundation_catalog import PITCHES,RELATIONS
+    # Use exact dictionary field names and the reviewed names of credited
+    # statistics. A domain, a title suffix or an unknown qualifier fails closed.
+    labels={k.replace('_',' ') for fields in [PITCHES,*RELATIONS.values()] for k in fields}
+    for credits in (mart_catalog.TEAM_CREDITS,mart_catalog.CATCHING):
+        for _,description in credits.values():
+            labels.update(description.casefold().split(', '))
+    return all(part in labels for part in re.split(r' (?:and|or) ',match[1]))
+
+
 def _source_targets(q):
     # A request to read a named adapter's actual page is a source
     # assignment, not permission to fan out to unrelated publishers.
@@ -89,6 +106,10 @@ def _source_targets(q):
         # The period in U.S. is not a sentence boundary before a publisher name.
         tail=re.sub(r'\bU\.S\.(?=\s+National\b)','US',q[m.end():],flags=re.I)
         target=re.split(r'[,;:!?，；：。！？]|\.(?!\w)|\s+(?:for|to)\s+',tail,maxsplit=1,flags=re.I)[0]
+        # Restricting the variables in a calculation does not designate a
+        # publisher. Keep the literal constraint in the user requirements.
+        if re.search(r'\b(?:use|using)\b',m[0],re.I) and _statistical_scope(target.strip()):
+            continue
         yield target.strip(),not m[0].lower().startswith('according to ')
     for m in re.finditer(rf'\b{_USE} (?:the )?((?:[^,;.!?]|\.(?=\S))+?) {_SUFFIX}{_END}|\b{_SOLE_SOURCE}\b',q,re.I):
         yield (m[1] or re.split(r'\b(?:use|cite|consult)\s+(?:the )?',q[:m.start()],flags=re.I)[-1]).strip(),True

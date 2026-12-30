@@ -131,6 +131,7 @@ def test_proposal_without_metric_binding_retains_batter_row_references(tmp_path)
 def test_late_recovery_uses_batting_cohort_and_linked_fielding_once(tmp_path,request,monkeypatch):
     """An initially supported analysis omits defense. Reconsider only that gap."""
     import asyncio
+    import json
     import test_fielding
     from ballagent import agent, editorial, product, recovery, visual_delivery
 
@@ -154,12 +155,12 @@ def test_late_recovery_uses_batting_cohort_and_linked_fielding_once(tmp_path,req
         if name=='orchestrator':
             if data['phase']=='initialize':return schema()
             if data['phase']=='material decision dependency':
-                assert data['decision_dependency_not_evidence']['issue']=='experience'
+                assert data['decision_dependency_not_evidence']['issue']=='measurement'
                 return schema(action='plan',reason='dependent_work',focus='Check observed positions')
             return schema(action='finalize',reason='sufficient_evidence')
         if name=='planner':
             if not run.reconsideration:return schema(analysis='Measure batting opportunities')
-            assert data['coordination']['decision_dependency']['issue']=='experience'
+            assert data['coordination']['decision_dependency']['issue']=='measurement'
             return schema(analysis='Look up defensive usage for this exact batting cohort')
         if name=='analytics':
             if not run.tables:
@@ -171,13 +172,11 @@ def test_late_recovery_uses_batting_cohort_and_linked_fielding_once(tmp_path,req
             return schema(tool='finish',input_artifacts=list(run.tables))
         if name=='judge':
             return schema(findings={'o0':list(run.tables)})
-        assert name=='composer' and run.reconsideration
-        if schema is editorial.OrderChoice:
-            groups=data['presentation_options_not_evidence']['position_groups_to_check']['t1']
-            assert set(groups)==set(assignments.FIELD)
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),
-                                        positions=['DH',*assignments.FIELD]))
-        return schema(answer='The order uses recorded appearances [1] and verified assignments [2].')
+        assert name=='composer'
+        if not run.reconsideration:return schema(review='o0 measurement')
+        assert set(assignments.admitted_groups(run)['t1'])==set(assignments.FIELD)
+        spec=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),positions=['DH',*assignments.FIELD])
+        return schema(answer='The order uses recorded appearances [1] and verified assignments [2].\n:::visuals\n'+json.dumps(spec))
     article=asyncio.run(agent.ask(q,root=root,run=r,call=role))
     assert '⑨' in article and 'RF' in article and not recovery.pending(r)
     assert visual_delivery.terminal(r)['status']=='supported'

@@ -74,11 +74,11 @@ class Lineup(Selection):
 
 CLUB_GUIDE = '''• Club identity: {"kind":"team","team":"CODE","display":"badge","after":1} or larger display:"card", include year for historical references, optional note (short editorial angle, no figures). Use the atlas code even for earlier names. No evidence needed to identify a club. For a measured card include ref plus zero-based row and metrics (one to three exact columns of a measured club group). No claims about current membership.
 '''
-GUIDE = CLUB_GUIDE + '''• Present each resolved order once. Cite and explain it without repeating the nine selections in different formats. For recorded starts use the verified slots in order, identify a DH only with a positive flag and limit commentary to requested facts backed by the cited results. {"kind":"lineup","mode":"hypothetical","order":["Full Name",{"player":"player:ID","position":"DH","role":"Drive in runners"},...]} Replace placeholders with nine distinct players in batting order; every entry is a unique full name or exact identity_options key, or an object as shown. Optional vs:"L" or "R" = opposing pitcher in the scenario. A matchup label cannot establish a measured split. Use compatible groups for every hitter, and never put opposite-hand statistics under that label. Positions are proposed, use only unique P or DH, C, 1B, 2B, 3B, SS, LF, CF, RF. Omit unneeded positions. Preserve cross-team/era freedom. No claims of optimization, announcement, availability or roster status. Different orders get separate selectors. Optional display:"compact" for a short list or display:"alignment" to accompany a fully assigned proposal with a schematic of the same defenders. Do not add positions to get a drawing.
+GUIDE = CLUB_GUIDE + '''• Explain the proposed choices or supported portion in the article. A complete optional card also supplies an exact plain list. Never invent missing entries to draw it. For recorded starts use the verified slots in order, identify a DH only with a positive flag and limit commentary to requested facts backed by the cited results. {"kind":"lineup","mode":"hypothetical","order":["Full Name",{"player":"player:ID","position":"DH","role":"Drive in runners"},...]} Replace placeholders with nine distinct players in batting order; every entry is a unique full name or exact identity_options key, or an object as shown. Optional vs:"L" or "R" = opposing pitcher in the scenario. A matchup label cannot establish a measured split. Use compatible groups for every hitter, and never put opposite-hand statistics under that label. Positions are proposed, use only unique P or DH, C, 1B, 2B, 3B, SS, LF, CF, RF. Omit unneeded positions. Preserve cross-team/era freedom. No claims of optimization, announcement, availability or roster status. Different orders get separate selectors. Optional display:"compact" for a short list or display:"alignment" to accompany a fully assigned proposal with a schematic of the same defenders. Do not add positions to get a drawing.
 '''
 MEASURED = '''• For measured orders prefer {"kind":"lineup","mode":"proposed","ref":"t0","rows":[0,2,1,3,4,5,6,7,8],"metrics":["pa","avg"]} with 1–3 useful EXACT checked columns. An offer demonstrates source order only. Reorder the nine zero-based row indices into YOUR batting order. Optional positions:["LF","SS","CF","DH","1B","3B","RF","C","2B"] aligned with rows, null for unassigned. No names with rows. Across multiple tables use order of nine {"ref":"t0","row":1,"position":"SS","metrics":["avg"]} objects instead of top-level ref and rows. Add team and year only if verified on all nine. For recorded starts copy a checked mode:"recorded" selector exactly. Never rearrange a recorded order.
 '''
-BRIEF = '''A batting order is nine distinct players, separate from pitching order. Preserve hypothetical choices and cross-era freedom. Composer can choose additional hitters and arrange grounded identities without statistics. A supplied player name in a fantasy order is a choice, not by itself a historical finding. Use explanation for a purely editorial exercise and investigate any actual factual requirements. Verify factual constraints including current availability when requested. A measured club sample can use one group per player_id, team, season with role='batter' and a count or sum. Preserve native IDs for directory labels. Never cast an ID to a name. Missing names need not exclude qualified hitters. Check factual eligibility, not optimality of a proposed order.'''
+BRIEF = '''A complete batting order has nine distinct players, separate from pitching order. Partial proposals can evolve in shared artifacts. Preserve hypothetical choices and cross-era freedom. A supplied player name in a fantasy order is a choice, not by itself a historical finding. Use explanation for a purely editorial exercise and investigate any actual factual requirements. Verify factual constraints including current availability when requested. A measured club sample can use one group per player_id, team, season with role='batter' and a count or sum. Preserve native IDs for directory labels. Never cast an ID to a name. Missing names need not exclude qualified hitters. Check factual eligibility, not optimality of a proposed order.'''
 LOGS = '''When requested, Retrosheet Daily Logs are directly queryable as logs via execute_sql parquet. Use normalized logs.team codes (AZ, ATH, otherwise directory codes), NOT Retrosheet codes (retro_team). For player totals on that source, group directly by team, player_id and retro_id and sum batting credits e.g. SUM(pa), SUM(hits), SUM(home_runs). Include substitutes. Order the aggregate and keep enough rows to check any cutoff. Only for an actual recorded starting nine, filter lineup_order=1 and team/date. GROUP BY game_date, game_number, team, lineup_slot, player_id, optionally is_dh and game_type. Include COUNT(*) per group. Retain gid or game_pk or date + game_number to distinguish doubleheaders.'''
 
 
@@ -94,7 +94,7 @@ def club(code, year):
 def _editorial(run, value):
     from .presentation import safe_label, require
     from .product_composer import publishable
-    if not value or run.assessment and run.assessment.private_lines:
+    if not value or run.copy_protected:
         return None
     require(publishable(run, value), 'copy protection')
     safe_label(value)
@@ -129,6 +129,14 @@ def _row(run, view, i, *, player_columns=None, table_ref=None, focus=()):
         # offered proposal. An explicit [] requests no measures.
         columns=metric_labels.defaults(tab['version'],stats.preferred(b['metrics'],'batter' if b['grain']=='logs' else None),focus)
     p.require(len(columns) == len(set(columns)), 'duplicate measure')
+    if columns and getattr(view,'mode',None)!='recorded':
+        # Keep the exact members and native scope. A present ineligible
+        # column still fails below, even when another column is usable.
+        kept=[name for name in columns if name in tab['columns']]
+        if len(kept)<len(columns):
+            p.require(kept or isinstance(view,Lineup),'measured team card needs a measure')
+            run.event('visual_skipped',reason='optional measure unavailable',omitted=len(columns)-len(kept))
+            columns=kept
     result = dict(source=source, sourceRow=f'{table_ref or view.ref}:{i}',
                   years=tab['years'], year=scope['year'], grain=b['grain'], metrics={},
                   group=stats._labels(tab,scope), clauses=b['clauses'])
@@ -437,12 +445,16 @@ def batting_order(view, run, *, offer=False):
             record['portraitYears']=years
         picks.append((key,record))
     # The selector menu shows a batting population before positions have
-    # been chosen. Every actual decision and native card takes the full check.
+    # been chosen. Check the actual presentation separately.
     complete = not (recorded or offer) and assignments.playable(run)
     experience = complete and run.task.understanding.fielding == 'experience'
     assignments.validate([row for _,row in picks], complete=complete,
                          rule=assignments.ninth(run) if complete else None,
                          experience=assignments.admitted_groups(run,year=view.year) if experience else None)
+    if (not offer and not recorded and getattr(run.task.understanding,'change_hitters',None) is False):
+        previous=prior_order(run)
+        require(previous and {row['player'] for row in previous.values()}=={r['player'] for _,r in picks},
+                'preserve all prior identities for this edit')
     records = dict(picks)
     refs = sorted(records,key=lambda k:records[k]['slot'])
     require([records[k]['slot'] for k in refs] == list(range(1,10)), 'invalid batting slots')

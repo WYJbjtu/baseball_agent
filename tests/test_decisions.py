@@ -58,14 +58,10 @@ def test_measured_order_and_revisions_outlive_optional_display_only_with_authori
     calls=[]
     async def choose(role,prompt,data,schema,r):
         calls.append(schema)
-        if schema is editorial.OrderChoice:
-            assert 'sequencing' in prompt and 'starts and workload' in prompt
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=POSITIONS,
-                                        metrics=['h','absent_metric'],team='SEA',year=2024))
-        slots=data['selected_order']['slots']
-        assert slots[0]['name']=='Test Hitter 8' and slots[0]['metrics']=={'h':52}
-        assert 'executed model' in prompt
-        return schema(answer='The leadoff choice has 52 hits [1].')
+        assert schema is product_composer.Article and 'executed model' in prompt
+        spec=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=POSITIONS,
+                  metrics=['h','absent_metric'],team='SEA',year=2024)
+        return schema(answer='The leadoff choice has 52 hits [1].\n:::visuals\n'+json.dumps(spec))
     if not layout:
         pages=presentation.pages
         def unavailable(spec,*args):
@@ -73,7 +69,7 @@ def test_measured_order_and_revisions_outlive_optional_display_only_with_authori
             return pages(spec,*args)
         monkeypatch.setattr(presentation,'pages',unavailable)
     text=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert calls==[editorial.OrderChoice,product_composer.Article]
+    assert calls==[product_composer.Article]
     assert bool(run.presentation['items'])==layout
     assert text.startswith('① Test Hitter 8 (C)') and 'absent_metric' not in text
     store.commit('thread',run.task.question,run)
@@ -88,9 +84,11 @@ def test_measured_order_and_revisions_outlive_optional_display_only_with_authori
     revision.task.understanding=Understanding(intent='Reorder',outcome='Swap',depth='Brief',
                                               deliverables=['batting_order'],change_hitters=False)
     async def reorder(role,prompt,data,schema,r):
-        if schema is editorial.Reorder:return schema(slots=[2,1,3,4,5,6,7,8,9])
-        assert data['selected_order']['slots'][0]['name']=='Test Hitter 1'
-        return schema(answer='I swapped the first two hitters.')
+        assert schema is product_composer.Article
+        slots=[2,1,3,4,5,6,7,8,9]
+        order=[dict(player=f'slot:{n}',position=POSITIONS[n-1]) for n in slots]
+        spec=dict(kind='lineup',mode='proposed',order=order)
+        return schema(answer='I swapped the first two hitters.\n:::visuals\n'+json.dumps(spec))
     text=asyncio.run(product_composer.compose('Swap one and two.',revision,reorder))
     assert text.startswith('① Test Hitter 1 (SS) · ② Test Hitter 8 (C)')
     assert 'https://github.com/chadwickbureau/register' in text
@@ -138,13 +136,12 @@ def test_delivered_markdown_and_sparse_personnel_edit_preserve_other_positions()
                                           change_hitters=True,deliverables=['batting_order'])
     candidate=next(v[0] for k,v in identity.directory()[0].items() if k.startswith('player:') and v[0] not in names
                    and identity.directory()[1].get(identity.normal(v[0]).rstrip('.'))==k)
-    async def change(role,prompt,data,schema,r):
-        assert schema is editorial.OrderEdit
-        return schema(changes={'2':{'player':candidate}},slots=[1,3,2,4,5,6,7,8,9])
-    card,order=asyncio.run(editorial.select_order(later,dict(question='Substitute and reorder.',
-            presentation_options_not_evidence=presentation.suggestions(later)[1]),change))
-    assert [s['name'] for s in order['slots']]==[names[0],names[2],candidate,*names[3:]]
-    assert [s['position'] for s in order['slots']]==['C','2B','SS',*POSITIONS[3:]]
+    picks=[dict(player=f'slot:{n}',position=POSITIONS[n-1]) for n in [1,3,2,4,5,6,7,8,9]]
+    picks[2]['player']=candidate
+    card,=views(later,dict(kind='lineup',mode='proposed',order=picks))
+    order=[card['records'][k] for k in card['spec']['refs']]
+    assert [s['name'] for s in order]==[names[0],names[2],candidate,*names[3:]]
+    assert [s['position'] for s in order]==['C','2B','SS',*POSITIONS[3:]]
 
 
 def test_unique_final_quotation_supplies_card_and_selection_without_proofreading():

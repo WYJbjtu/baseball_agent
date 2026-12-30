@@ -6,21 +6,16 @@ from dataclasses import dataclass
 class Reconsider(Exception):
     outcome: int | None
     issue: str
-    selection: dict | None = None
 
     def guidance(self, run):
         data={'issue':self.issue, 'handling':'Inspect available evidence first. Correct only this material dependency. Preserve independent work.'}
         if self.outcome is not None:
             data['outcome']=f'o{self.outcome}'
-        if self.issue=='experience':
-            from . import assignments
-            data['coverage']=assignments.coverage(assignments.admitted_groups(run),assignments.ninth(run))
-            data['local_option']='Use lookup_positions with the requested period and source if needed and permitted. Check candidate IDs against admitted evidence.'
         return data
 
     def snapshot(self, run):
         target=run.task.requirements[self.outcome] if self.outcome is not None else None
-        return dict(guidance=self.guidance(run), refs=list(run.assessment.refs), selection=self.selection,
+        return dict(guidance=self.guidance(run), refs=list(run.assessment.refs),
                     direct=run.task.supporting_refs(target) if target else (),
                     assessment=target.assessment if target else None)
 
@@ -46,10 +41,9 @@ def resolve_after_delivery(run):
     if label:=earlier['guidance'].get('outcome'):
         target=run.task.requirements[int(label[1:])]
         if not earlier.get('confirmed') or target.assessment!=earlier['confirmed']:return
-    elif run.task.status!='supported' or not getattr(run,'delivered_order',None):return
+    else:return
     composition=next((e for e in reversed(run.events) if e['event']=='composition'),None)
-    if (composition and not composition.get('comparison_incomplete')
-            and not any(e['event']=='lineup_incomplete' for e in run.events)):
+    if composition and not composition.get('comparison_incomplete'):
         run.event('decision_resolved')
 
 
@@ -102,6 +96,5 @@ def with_obligation(result, event):
                                  relations=matching[0]['relations'] if matching else [],
                                  needs=matching[0]['needs'] if matching else [],**scope,
                                  status='partial',refs=(),assessment=None,reason=event['issue']))
-    reason='lineup_incomplete' if event['issue'] in ('experience','assignment') else 'decision_incomplete'
-    return dict(result,status='partial',reason=reason,requirements=requirements,
+    return dict(result,status='partial',reason='decision_incomplete',requirements=requirements,
                 open=list(dict.fromkeys(tuple(a) for a in [*result.get('open',()),anchor])))

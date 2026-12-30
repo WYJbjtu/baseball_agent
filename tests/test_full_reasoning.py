@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from ballagent import agent, domain, editorial, interactive, lab, model, product, research, role_settings, semantic
+from ballagent import agent, domain, interactive, lab, model, product, research, role_settings, semantic
 from ballagent.product_composer import Article, Proofread, VisualRepair
 from ballagent.telemetry import RATES
 from test_interactive import configure
@@ -122,8 +122,7 @@ def test_research_contracts_on_wire(monkeypatch, profile, effort):
         await send('judge', domain.BranchCheck, dict(direction=None))
         await send('judge', domain.TableReview, dict(findings={}), inspection_complete=True)
         await send('judge', domain.ProductVerdict, dict(findings={}), format_errors=['bad key'], expert_low=True)
-        await send('composer', editorial.OrderChoice, dict(selector=None), selecting_order=True, expert_low=True)
-        await send('composer', Article, 'First draft.', selected_order=dict(slots=[]))
+        await send('composer', Article, 'First draft.', research_contributions=[])
         await send('composer', Article, 'Revision.', editorial_retry=['scope'], expert_low=True)
         await send('composer', Article, 'Short article.', article_only=True, expert_low=True)
         await send('composer', VisualRepair, dict(replacements=[]), failed_selections=[{}], expert_low=True)

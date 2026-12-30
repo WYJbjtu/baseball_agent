@@ -99,7 +99,7 @@ def title(run, view, column, meta, *, fallback='Custom measure'):
     base = meta.get('label') or fallback
     if (run and view and (view.ref or len(getattr(view, 'refs', None) or ()) == 1)
             and not getattr(view, 'order', None)
-            and not run.restricted and not (run.assessment and run.assessment.private_lines)
+            and not run.restricted and not run.copy_protected
             and (custom := view.custom_labels.get(column))
             and (meta.get('custom') or not meta and base == 'Custom measure')):
         return 'Custom · ' + custom
@@ -120,7 +120,9 @@ def focus(run):
         ref, = finding['evidence']
         if not ref.startswith('t') or ref in by_table:
             continue
-        columns = [k.strip() for k in finding.get('details', {}).get('metrics', '').split(',')]
+        metrics = finding.get('details', {}).get('metrics')
+        if not isinstance(metrics,str):continue
+        columns = [k.strip() for k in metrics.split(',')]
         if (len(columns) == len(set(columns)) <= 6 and
                 all(k in run.tables[ref]['columns'] and re.fullmatch('[A-Za-z_][A-Za-z0-9_]{0,62}', k)
                     for k in columns)):

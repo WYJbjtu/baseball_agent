@@ -32,6 +32,8 @@ def test_long_annual_comparison_and_explicit_delivery_scope(tmp_path):
     run.presentation=presentation.compile_views(run,json.dumps(selector),q)
     item,=run.presentation['items']
     assert item['spec']['metrics'][0]['unit']=='mph'
+    assert views(run,chart('lines','v','unknown'))==[item]
+    assert not views(run,chart('scatter','v','unknown'))
     assert len(item['records'])==12 and list(item['records'])[0]=='t0:10'
     for row in item['records'].values():
         assert row['values']==[dict(value=93.,n=2) if row['group']=='pitch type=FF' else dict(value=90.,n=1)]

@@ -60,6 +60,8 @@ def test_statistical_team_card_and_siblings():
     good=dict(kind='team',team='CHW',year=2024,ref='t0',row=0,metrics=['h','ab'])
     item,=views(run,good|dict(team='BOS'),good|dict(year=2020),good|dict(metrics=[32]),good|dict(row=5),good)
     assert item['records']['team:CWS']['measurement']['metrics']['m0']['value']==32
+    assert views(run,good|dict(metrics=['h','ab','absent']))==[item]
+    assert not views(run,good|dict(metrics=['absent']))
     assert any(v['kind']=='team' and v['team']=='CWS' for v in presentation.selectors(run))
     run.assessment.refs=[]
     assert not views(run,good)
@@ -82,7 +84,7 @@ def test_explicit_hypothetical_via_semantics_and_composer(desk):
             return schema(action='explain')
         assert name=='composer' and '"kind":"lineup"' in prompt and data['requested_visuals_minimum']=={'lineup':1}
         return schema(answer='A fantasy batting order.\n:::visuals\n'+json.dumps(dict(kind='lineup',mode='hypothetical',order=order)))
-    assert asyncio.run(agent.ask(q,root=desk,run=run,call=role)).startswith('A fantasy')
+    assert 'A fantasy' in asyncio.run(agent.ask(q,root=desk,run=run,call=role))
     assert calls==['semantic_interpreter','orchestrator','composer']
     assert visual_delivery.report(run)['delivered']=={'lineup':1} and not visual_delivery.outstanding(run)
     run.task.visuals[0]['members'][0]['mode']='proposed'
@@ -143,7 +145,10 @@ def test_measured_proposals_hold_the_membership_and_measurement():
     item,=views(run,v)
     assert item['spec']['refs'][0]=='player:900009'
     assert item['records']['player:900009']['measurement']['metrics']['m0']['value']==9
-    assert not views(run, v|dict(metrics=['speed']),v|dict(year=2025),v|dict(team='BOS'),v|dict(order=player_names()))
+    no_speed,=views(run,v|dict(metrics=['speed']))
+    assert no_speed['spec']['refs']==item['spec']['refs']
+    assert all(not row['measurement']['metrics'] for row in no_speed['records'].values())
+    assert not views(run,v|dict(year=2025),v|dict(team='BOS'),v|dict(order=player_names()))
     run.memory['native_tables']['t0']['local_only']=True
     assert not views(run,v)
 
@@ -313,8 +318,11 @@ def test_editable_pool_without_visual_debt_accepts_only_bare_bound_columns():
     assert item==views(run,sel)[0]
     assert item['records']['player:999102']['slot']==1
     for bad in [dict(column='trips',value=500),dict(column='trips',unit='mph'),
-                dict(column='h',n='trips'),dict(column='team'),dict(column='unknown')]:
+                dict(column='h',n='trips'),dict(column='team')]:
         assert not views(run,sel|dict(metrics=[bad]))
+    partial,=views(run,sel|dict(metrics=[dict(column='unknown'),'h']))
+    assert all([v['column'] for v in row['measurement']['metrics'].values()]==['h']
+               for row in partial['records'].values())
     tab['local_only']=True
     assert not presentation.selectors(run)
 

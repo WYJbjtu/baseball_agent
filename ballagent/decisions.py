@@ -46,7 +46,7 @@ def markdown_order(run,text):
     """
     from .domain import normal
     from .editorial import scope
-    if ('batting_order' not in scope(run) or 'recorded_order' in scope(run)
+    if (not (assignments.playable(run) or 'batting_order' in scope(run)) or 'recorded_order' in scope(run)
             or sum(v.get('count',1) for v in run.task.visuals if v['kind']=='lineup')>1):
         return
     rows=[]
@@ -82,6 +82,28 @@ def markdown_order(run,text):
     except assignments.IncompleteOrder:
         return
     return dict(mode='proposed',slots=picks)
+
+
+def assignment_conflict(run,text):
+    """Diagnose explicit assignments only. An unparsed answer stays prose.
+
+    Never interpret a leaderboard, partial list or narrative as nine slots.
+    This checks rule conflicts, not quality or empirical eligibility.
+    """
+    if not assignments.playable(run):return
+    picks=[]
+    for line in text.splitlines():
+        match=re.match(r'^\s*\|?\s*[*]*([1-9])[*]*\s*[.)、|]\s*(.*)',line)
+        if not match:continue
+        rest=match[2].strip(' *|')
+        roles=re.findall(r'(?:^|[|(（])\s*[*]*(P|C|[123]B|SS|[LCR]F|DH)[*]*\s*(?=[|)）]|$)',rest)
+        if len(roles)!=1:continue
+        label=rest.partition('|')[0].partition('(')[0].partition('（')[0].strip(' *')
+        identity=label.casefold() if label and label not in assignments.ROLES else int(match[1])
+        picks.append(dict(slot=int(match[1]),position=roles[0],player=identity))
+    if [row['slot'] for row in picks]!=list(range(1,10)):return
+    try:assignments.validate(picks,complete=True,rule=assignments.ninth(run))
+    except assignments.IncompleteOrder as error:return str(error)
 
 
 def ordered_selection(run,item):

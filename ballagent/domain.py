@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated, Literal, get_args
+from typing import Any, Annotated, Literal, get_args
 import unicodedata
 import re
 
@@ -140,10 +140,6 @@ class Ranking(Strict):
 TemporalBasis = Literal['historical','timeless','current_state','current_utc_year','previous_year','latest_archive','latest_entity_season','unresolved']
 
 
-Deliverable = Literal['batting_order','recorded_order','defense','rotation','bullpen',
-                      'roster','recommendation','comparison','play_analysis']
-
-
 class Understanding(Strict):
     """A reading of the request, not facts, obligations or a research strategy."""
     intent: str = Field(min_length=1,max_length=1200)
@@ -151,7 +147,7 @@ class Understanding(Strict):
     depth: str = Field(min_length=1,max_length=320)
     # Optional editorial scope. Neither the categories nor the research
     # dependencies can create a ledger entry or authorize a source.
-    deliverables: list[Deliverable] | None = Field(default=None,max_length=8)
+    deliverables: list[Annotated[str,Field(min_length=1,max_length=160)]] | None = Field(default=None,max_length=8)
     support: str | None = Field(default=None,max_length=480)
     fielding: Literal['specified','alignment','experience'] | None = None
     batting_rule: Literal['dh','no_dh'] | None = None
@@ -160,16 +156,6 @@ class Understanding(Strict):
     objectives: list[Annotated[str, Field(min_length=1,max_length=200)]] | None = Field(default=None,max_length=8)
     delegated: str | None = Field(default=None,max_length=480)
     assumptions: str | None = Field(default=None,max_length=480)
-
-    @field_validator('deliverables',mode='before')
-    @classmethod
-    def known_deliverables(cls,items):
-        # A stray advisory tag should not discard a valid reading, literal
-        # evidence anchors, time basis and conversation constraints with it.
-        if isinstance(items,list) and len(items)<=8 and all(type(s) is str for s in items):
-            return [s for s in items if s in get_args(Deliverable)] or None
-        return items
-
 
 class Need(Strict):
     temporal: TemporalBasis | None = None
@@ -245,7 +231,7 @@ class PlanningContext(Strict):
     dataset: Literal['parquet','postgres'] | None = None
     years: list[Annotated[int,Field(ge=1876,le=2100)]] = Field(default_factory=list,max_length=12)
     fields: list[Annotated[str,Field(pattern=r'^(?:[a-z][a-z0-9_]{0,62}\.)?[a-z][a-z0-9_]{0,62}$')]] = Field(default_factory=list,max_length=12)
-    artifacts: dict[Annotated[str,Field(pattern=r'^[fhptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
+    artifacts: dict[Annotated[str,Field(pattern=r'^[kfhptr][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=4)
     assessments: list[Annotated[str,Field(pattern=r'^[faoptr][0-9]{1,3}$')]] = Field(default_factory=list,max_length=3)
     conversation: bool = False
 
@@ -255,7 +241,83 @@ class SupportingGoal(Strict):
     need: str = Field(min_length=1,max_length=180)
 
 
-class Assignment(Acquisitions):
+ResearchPath = list[Annotated[str,Field(max_length=128)] | Annotated[int,Field(ge=0,le=8191)]]
+
+
+class Contribution(Strict):
+    """Plain authored content only. Each revision addresses one prior version."""
+    op: Literal['add','append','set','merge','remove','link','extend','qualify','correct','supersede','withdraw']='add'
+    target: str | None = Field(default=None,pattern=r'^f[0-9]{1,3}$')
+    base: int | None = Field(default=None,ge=1,le=256)
+    topic: str = Field(default='',max_length=120)
+    text: str = Field(default='',max_length=2400)
+    content: Any = Field(default=None,description='Any inert JSON value. Only this tree is path-editable.')
+    path: ResearchPath = Field(default_factory=list,max_length=16)
+    links: list[Annotated[str,Field(pattern=r'^f[0-9]{1,3}$')]]=Field(default_factory=list,max_length=16)
+    tasks: list[Annotated[str,Field(pattern=r'^j[0-9]{1,3}$')]]=Field(default_factory=list,max_length=16)
+    requirements: list[Annotated[str,Field(pattern=r'^[og][0-9]{1,3}$')]]=Field(default_factory=list,max_length=24)
+    evidence: list[Annotated[str,Field(pattern=r'^[trpw][0-9]{1,3}$')]]=Field(default_factory=list,max_length=48)
+    details: dict[str,Any]=Field(default_factory=dict,max_length=32)
+    basis: str = Field(default='',max_length=600)
+
+    @field_validator('content','details',mode='before')
+    @classmethod
+    def inert(cls,value):
+        from .research_content import validate
+        return validate(value)
+
+    @model_validator(mode='after')
+    def description_only(self):
+        # Legacy flat decorations cannot override metadata. New content is namespaced.
+        if self.details.keys() & {'id','revision','author','verified','access','origin','source','evidence',
+                                  'inputs','digest','provenance','processing','local_only','permission','png'}:
+            raise ValueError('reserved metadata')
+        return self
+
+
+class ResearchReview(Strict):
+    id: str = Field(pattern=r'^f[0-9]{1,3}$')
+    revision: int = Field(ge=1,le=256)
+    path: ResearchPath = Field(default_factory=list,max_length=16)
+    status: Literal['supported','partial','qualified','tentative','unsupported','incorrect','unresolved','superseded']
+    basis: str = Field(min_length=1,max_length=480)
+
+
+def independent(items,model):
+    """Malformed optional changes cannot poison a valid tool request or verdict."""
+    valid=[]
+    if isinstance(items,list):
+        for item in items[:8]:
+            try:valid.append(model.model_validate(item))
+            except ValidationError:continue
+    return valid
+
+
+class Contributor(Strict):
+    updates: list[Contribution] = Field(default_factory=list,max_length=8)
+
+    @model_validator(mode='wrap')
+    @classmethod
+    def valid_updates(cls,value,handler):
+        if not isinstance(value,dict) or 'updates' not in value:return handler(value)
+        updates=value['updates']
+        good=[];errors=[]
+        if not isinstance(updates,list):
+            errors.append(dict(error='updates must be a list'))
+        else:
+            for i,item in enumerate(updates[:8]):
+                try:good.append(Contribution.model_validate(item))
+                except ValidationError as exc:
+                    issue=exc.errors(include_input=False,include_context=False)[0]
+                    field=next(iter(issue['loc']),None)
+                    errors.append(dict(index=i,error=issue['type'],field=field if field in Contribution.model_fields else 'update'))
+            if len(updates)>8:errors.append(dict(error='batch limit 8'))
+        result=handler({**value,'updates':good})
+        object.__setattr__(result,'_update_errors',errors)
+        return result
+
+
+class Assignment(Acquisitions,Contributor):
     # Current assignment only; these are never user requirements or evidence.
     use_history: list[Annotated[str,Field(pattern=r'^h[0-9]{1,3}$')]]=Field(default_factory=list,max_length=12)
     independent_outcome: Annotated[str,Field(pattern=r'^o[0-9]{1,2}$')] | None = None
@@ -310,7 +372,7 @@ FindingLabel = Annotated[str,Field(min_length=1,max_length=600)]
 OutcomeRef = Annotated[str,Field(pattern=r'^o(?:[0-9]|1[0-5])$')]
 
 
-Inspection = dict[Annotated[str,Field(pattern=r'^[fpt][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
+Inspection = dict[Annotated[str,Field(pattern=r'^[kfpt][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]]
 
 
 class AssessmentNote(Strict):
@@ -322,58 +384,8 @@ class AssessmentNote(Strict):
     summary: Annotated[str,Field(min_length=1,max_length=300)]
 
 
-class Contribution(Strict):
-    """Plain authored content only. Each revision addresses one prior version."""
-    op: Literal['add','extend','qualify','correct','supersede','withdraw']='add'
-    target: str | None = Field(default=None,pattern=r'^f[0-9]{1,3}$')
-    base: int | None = Field(default=None,ge=1,le=8)
-    topic: str = Field(default='',max_length=64)
-    text: str = Field(default='',max_length=900)
-    evidence: list[Annotated[str,Field(pattern=r'^[trpw][0-9]{1,3}$')]]=Field(default_factory=list,max_length=12)
-    details: dict[Annotated[str,Field(pattern=r'^[a-z][a-z_]{0,31}$')],
-                  Annotated[str,Field(min_length=1,max_length=240)]]=Field(default_factory=dict,max_length=8)
-    basis: str = Field(default='',max_length=240)
-
-    @model_validator(mode='after')
-    def description_only(self):
-        if self.details.keys() & {'id','revision','author','verified','access','origin','source','evidence',
-                                  'inputs','digest','provenance','processing','local_only','permission','png','local_knowledge_build',
-                                  'register_identity','statcast_competition_years_not_census','pitches_all_null'}:
-            raise ValueError('reserved metadata')
-        if any(not v.isprintable() or '://' in v or '`' in v for v in
-               (self.topic,self.text,self.basis,*self.details.values())):
-            raise ValueError('use plain research text')
-        return self
-
-
-class ResearchReview(Strict):
-    id: str = Field(pattern=r'^f[0-9]{1,3}$')
-    revision: int = Field(ge=1,le=8)
-    status: Literal['supported','partial','unsupported']
-    basis: str = Field(min_length=1,max_length=280)
-
-
-def independent(items,model):
-    """Malformed optional changes cannot poison a valid tool request or verdict."""
-    valid=[]
-    if isinstance(items,list):
-        for item in items[:8]:
-            try:valid.append(model.model_validate(item))
-            except ValidationError:continue
-    return valid
-
-
-class Contributor(Strict):
-    updates: list[Contribution] = Field(default_factory=list,max_length=8)
-
-    @field_validator('updates',mode='before')
-    @classmethod
-    def valid_updates(cls,items):
-        return independent(items,Contribution)
-
-
 class Reviewer(Strict):
-    inspect: dict[Annotated[str,Field(pattern=r'^[fhpt][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
+    inspect: dict[Annotated[str,Field(pattern=r'^[kfhpt][0-9]{1,3}$')],Annotated[int,Field(ge=0,le=9999)]] = Field(default_factory=dict,max_length=2)
     @model_validator(mode='before')
     @classmethod
     def inspection_first(cls, value):

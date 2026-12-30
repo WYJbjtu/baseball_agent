@@ -1,5 +1,6 @@
 """Synthetic Research Desk turns, real local measurements, no provider traffic."""
 import asyncio
+from copy import deepcopy
 import json
 
 import pytest
@@ -79,7 +80,8 @@ def test_incremental_conflict_review_withdrawal_and_retraction(desk):
     assert ws.serial==2 and 'stale' in ws.lane('analytics').receipts[-1]['error']
     assert not ws.read(r,'composer','f0')
     judge(1)
-    assert not ws.read(r,'composer','f0')
+    revised=ws.read(r,'composer','f0')
+    assert revised['assessment']=='unreviewed' and 'citation_insert' not in revised
     judge(2)
     assert ws.read(r,'composer','f0')['evidence']==['t0','t1']
     page=knowledge_runtime.inspection(r,'composer',{'f0':0})
@@ -94,7 +96,8 @@ def test_incremental_conflict_review_withdrawal_and_retraction(desk):
     r.context.required_collection=None
     update(op='qualify',target='f0',base=2,text='Only this fixture.')
     assert not ws.authorized(r,'composer',page)
-    assert not ws.read(r,'composer','f0')
+    revised=ws.read(r,'composer','f0')
+    assert revised['assessment']=='unreviewed' and 'citation_insert' not in revised
     update(op='supersede',target='f0',base=3,text='Use counts only.',basis='Changed scope',evidence=['t0'])
     assert 'fixture' in ws.entries['f0'][2]['text']
     judge(4,notes=[dict(ref='t1',outcome='o0',status='incorrect',defect='population',summary='Wrong group')])
@@ -132,6 +135,110 @@ def test_authorized_restore_rebinds_and_requires_new_assessment(desk):
     assert not store.get('one') and not store.get('two') and not store.archives
 
 
+def restored_comparison(desk):
+    original=workbench(desk)
+    r=original.run
+    sql(original,'SELECT COUNT(*) AS n FROM pitches')
+    sql(original,'SELECT AVG(release_speed) AS avg_speed FROM pitches')
+    r.workspace.submit(r,'analytics',[
+        Contribution(content={'checks':['all competitions']},evidence=['t0']),
+        Contribution(target='f0',base=1,op='append',path=['checks'],content='all speeds measured'),
+        Contribution(target='f0',base=2,op='merge',content={'open':['coverage']})])
+    Prompts(r,original,{}).build('judge',{},TableReview)
+    reviews=[dict(id='f0',revision=3,status=status,path=path,basis='Check coverage.')
+             for path,status in [([], 'supported'),(['checks',0],'supported'),(['checks',1],'incorrect')]]
+    answer.assess(original.question,[],ProductVerdict(findings={'o0':['t0','t1']},reviews=reviews),r)
+    store=ConversationStore(lambda:1)
+    store.commit('thread',original.question,r)
+    later=workbench(desk)
+    semantic.candidates('Compare to before',store.get('thread'),later.run)
+    sql(later,"SELECT COUNT(*) AS n FROM pitches WHERE game_type='R'")
+    assert continuity.retrieve(later.run,'h0','planner')=='t1'
+    assert not later.run.workspace.entries  # uncited table still belongs to the disclosure basis
+    assert continuity.retrieve(later.run,'h1','planner')=='t2'
+    return later,store
+
+
+def test_edit_restored_copy_with_fresh_whole_review(desk):
+    w,store=restored_comparison(desk)
+    r=w.run
+    ws=r.workspace
+    packet=store.archives['thread'][0]
+    frozen=deepcopy(packet)
+    origin=packet['analytical_focus']['request']+':f0'
+    initial=ws.read(r,'planner','f0')
+    assert initial['revision']==3 and initial['evidence']==['t1'] and initial['assessment']=='unreviewed'
+    assert ws.entries['f0'][0]['content'] is not packet['research_content']['f0']['changes'][-1]['content']
+    assert [(v['path'],v['status']) for v in initial['scoped_reviews']]==[(['checks',1],'incorrect')]
+    ws.submit(r,'planner',[
+        Contribution(target='f0',base=3,op='merge',content={'next':{'sample':6}},
+                     requirements=['o0'],evidence=['t0']),
+        Contribution(target='f0',base=3,op='set',path=['open'],content=[]),
+        Contribution(target='f0',base=4,op='remove',path=['checks',0])])
+    assert ws.lane('planner').receipts[-2]['current']==4
+    assert [row['revision'] for row in ws.entries['f0']]==[3,4,5]
+    view=ws.read(r,'judge','f0')
+    assert view['content']['next']=={'sample':6} and view['prior']==origin
+    assert view['evidence']==['t1','t0'] and view['requirements']==['o0']
+    assert view['scoped_reviews'][0]['path']==['checks',0]
+    def judge(revision,path):
+        Prompts(r,w,{}).build('judge',{},TableReview)
+        answer.assess(w.question,[],ProductVerdict(findings={'o0':['t0','t1']},reviews=[
+            dict(id='f0',revision=revision,status='supported',path=path,basis='Checked this turn.')]),r)
+    judge(4,[])
+    judge(5,['next'])
+    assert not ws.read(r,'composer','f0')
+    judge(5,[])
+    assert ws.read(r,'composer','f0')['assessment']=='qualified'
+    ws.submit(r,'analytics',[Contribution(target='f0',base=5,op='set',path=['checks',0],
+                                          content='some speeds absent')])
+    assert not ws.read(r,'composer','f0') and not ws.rejected('f0',6)
+    ws.submit(r,'planner',[Contribution(content='linked comparison',links=['f0'])])
+    assert not ws.read(r,'composer','f1')
+    judge(6,[])
+    item=ws.read(r,'composer','f0')
+    assert item['assessment']=='supported' and item['citation_insert']=='{{finding:f0:6}}'
+    assert ws.read(r,'composer','f1')['links']=={'f0':6}
+    projected=dict(research_contributions=[item],basis_lines=item['citations'])
+    assert ws.authorized(r,'composer',projected)
+    r.context.verify_prior=True
+    assert not ws.authorized(r,'composer',projected) and not ws.read(r,'composer','f1')
+    r.context.verify_prior=False
+    withdrawal=Contribution(target='f0',base=6,op='withdraw',basis='Discard comparison')
+    ws.submit(r,'planner',[withdrawal])
+    assert ws.read(r,'analytics','f0')['revision']==6
+    ws.submit(r,'analytics',[withdrawal])
+    ws.restore(r)
+    assert len(ws.entries)==2 and ws.entries['f0'][-1]['op']=='withdraw'
+    assert not ws.read(r,'planner','f0') and not ws.read(r,'composer','f1')
+    assert packet==frozen and 'research_content' not in (r.memory or {})
+
+
+def test_replacement_does_not_drop_import_permissions(desk,monkeypatch):
+    w,_=restored_comparison(desk)
+    r=w.run
+    ws=r.workspace
+    replace=Contribution(target='f0',base=3,op='supersede',basis='Update context',content=1,evidence=['t0'])
+    r.context.verify_prior=True
+    ws.submit(r,'planner',[replace])
+    r.context.verify_prior=False
+    r.tables['t2']['local_only']=True
+    ws.submit(r,'planner',[replace])
+    assert ws.serial==1 and not ws.read(r,'analytics','f0')
+    r.tables['t2'].pop('local_only')
+    ws.submit(r,'planner',[replace])
+    assert ws.serial==2 and ws.read(r,'judge','f0')['evidence']==['t0']
+    assert ws.entries['f0'][-1]['prior']==ws.entries['f0'][0]['prior']
+    with monkeypatch.context() as env:
+        env.setenv('BASEBALL_PRODUCT_PROCESSING','common')
+        assert not ws.read(r,'planner','f0')
+    assert ws.read(r,'judge','f0')['revision']==4
+    r.event('invalid_prior_tables',origins=[r.tables['t2']['version']['retained_from']])
+    assert not ws.read(r,'planner','f0')
+    ws.submit(r,'planner',[replace.model_copy(update={'base':4,'op':'correct'})])
+    assert ws.serial==2
+
+
 def test_web_updates_link_kept_blocks_without_exposing_navigation(tools,monkeypatch):
     r=tools
     async def post(*args,**kwargs):
@@ -163,7 +270,8 @@ def test_wire_finish_retains_authored_delta_only(tools,monkeypatch):
     update,=action.updates
     assert update.text=='A possible explanation.'
     r.workspace.submit(r,'analytics',action.updates)
-    assert not r.workspace.read(r,'composer','f0')
+    revised=r.workspace.read(r,'composer','f0')
+    assert revised['assessment']=='unreviewed' and 'citation_insert' not in revised
     r.workspace.submit(r,'web_research',[Contribution(op='withdraw',base=1,target='f0',basis='No')])
     assert r.workspace.serial==1
 
@@ -190,7 +298,8 @@ def test_live_revision_does_not_mutate_an_assessed_checkpoint(desk):
                        text='Unreviewed wording.',evidence=['t0'])])
     assert len(prior['changes'])==1
     assert 'Unreviewed wording' not in str(r.memory)
-    assert not r.workspace.read(r,'composer','f0')
+    revised=r.workspace.read(r,'composer','f0')
+    assert revised['assessment']=='unreviewed' and 'citation_insert' not in revised
 
 
 def test_intervening_correction_refreshes_specialist_feedback(desk):

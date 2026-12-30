@@ -3,7 +3,7 @@ import asyncio
 import json
 import pytest
 
-from ballagent import agent, editorial, model, presentation, product, product_composer, telemetry
+from ballagent import agent, assignments, editorial, model, presentation, product, product_composer, telemetry
 from ballagent.domain import Understanding
 from test_lineups import player_names
 from test_native_deepseek import reply, wire
@@ -11,7 +11,7 @@ from test_research_desk import desk
 from test_responsive import streamed
 
 
-def test_order_chosen_once_before_writing_and_preserved_through_revision(desk):
+def test_editorial_revision_can_supply_optional_graphic_in_article(desk):
     r=product.Limits().run()
     order=player_names()[::-1]
     q='Design a fantasy batting order.'
@@ -28,23 +28,20 @@ def test_order_chosen_once_before_writing_and_preserved_through_revision(desk):
             assert not data['user_outcomes']
             return schema(action='explain')
         assert name=='composer'
-        if schema is editorial.NameOrder:
-            return schema(names=order)
         if schema is product_composer.Proofread:
             assert 'undecided' in data['draft_to_check']
             return schema(redraft='unresolved')
-        assert [x['name'] for x in data['selected_order']['slots']]==order
-        assert 'requested_graphics' not in data and 'undecided' not in str(data)
+        assert schema is product_composer.Article and 'selected_order' not in data
         if not data.get('editorial_retry'):return schema(answer='Still undecided.')
         return schema(answer='My first choice sets the table.\n:::visuals\n'+json.dumps(
-            dict(kind='lineup',mode='hypothetical',order=order[::-1])))
+            dict(kind='lineup',mode='hypothetical',order=order)))
     text=asyncio.run(agent.ask(q,run=r,call=role,root=desk))
     item,=r.presentation['items']
     assert text==editorial.order_text(item)+'\n\nMy first choice sets the table.'
     assert [item['records'][ref]['name'] for ref in item['spec']['refs']]==order
     assert 'undecided' not in str(checkpoints)
     assert previews==[dict(type='draft',text=text)]
-    assert calls==['Interpretation','Route','NameOrder','Article','Proofread','Article']
+    assert calls==['Interpretation','Route','Article','Proofread','Article']
     assert telemetry.summary(r)['editorial_redrafts']==1
 
 
@@ -99,7 +96,7 @@ def test_restricted_or_finishing_turn_cannot_buy_an_editorial_selection():
     r.task.visuals=[dict(kind='lineup',count=1)]
     r.explanation=True
     r.restricted=True
-    assert not asyncio.run(editorial.select_order(r,{},None))
+    assert not editorial.can_edit(r)
 
 
 def test_shared_mode_moves_into_member_only_without_a_conflict():
@@ -122,22 +119,21 @@ def test_position_group_check_requires_admitted_ids_and_respects_proposed_use():
     table=dict(source='parquet',version=dict(identity_columns={'id':'batter'},dimensions=['id']),
                columns=['id','pos'],rows=rows)
     r=request(table)
-    data=dict(analysis_tables=[dict(ref='t0')])
-    positions=editorial.candidate_positions(r,data)
+    positions=assignments.admitted_groups(r,{'t0'})
     assert positions['t0']['RF']==[100007]
-    order=dict(spec=dict(mode='proposed'),records={i:dict(player=pid,position=pos) for i,(pid,pos) in enumerate(rows)})
-    assert editorial.consistent(order,positions,'experience')
-    order['records'][3]['player']=990000
-    assert not editorial.consistent(order,positions,'experience')
-    assert editorial.consistent(order,positions,'alignment')
-    del order['records'][0]['position']
-    assert not editorial.consistent(order,positions,'alignment')
-    assert editorial.consistent(order,positions,None)
+    proposed=[dict(slot=i,player=pid,position=pos) for i,(pid,pos) in enumerate(rows,1)]
+    assignments.validate(proposed,complete=True,experience=positions)
+    proposed[3]['player']=990000
+    with pytest.raises(assignments.IncompleteOrder):assignments.validate(proposed,complete=True,experience=positions)
+    assignments.validate(proposed,complete=True)
+    del proposed[0]['position']
+    with pytest.raises(assignments.IncompleteOrder):assignments.validate(proposed,complete=True)
+    assignments.validate(proposed)
     table['version']['identity_columns']={}
-    assert not editorial.candidate_positions(r,data)
+    assert not assignments.admitted_groups(r,{'t0'})
     table['version']['identity_columns']={'id':'batter'}
     r.assessment.refs=[]
-    assert not editorial.candidate_positions(r,data)
+    assert not assignments.admitted_groups(r,{'t0'})
 
 
 @pytest.mark.parametrize('values,winner', [([1.25,1.12],0),([2,3],1),([3,3],'tie')])
@@ -170,16 +166,17 @@ def test_editorial_identity_requires_an_offered_key_and_normal_compilation(monke
 
 
 def test_id_pick_requires_one_actual_row_per_hitter():
-    index={'t2':dict(rows=[[i,800000+i,None] for i in range(10)])}
-    choice=dict(ref='t2',mode='proposed',player_ids=[800009-i for i in range(9)])
-    assert editorial.indexed_choice(choice,index)==dict(ref='t2',mode='proposed',rows=list(range(9,0,-1)))
+    from test_decisions import selection, POSITIONS
+    from test_presentation import views
+    run=selection()
+    choice=dict(kind='lineup',ref='t0',mode='proposed',player_ids=[870009-i for i in range(9)],positions=POSITIONS)
+    item,=views(run,choice)
+    assert [r['player'] for r in item['records'].values()]==choice['player_ids']
     for change in [dict(ref='t1'),dict(mode='recorded'),dict(rows=list(range(9))),
                    dict(player_ids=[None]*9),dict(player_ids=[777777]*9)]:
-        with pytest.raises(presentation.Rejected):
-            editorial.indexed_choice(choice|change,index)
-    index['t2']['rows'].append([10,800001,'Also here'])
-    with pytest.raises(presentation.Rejected):
-        editorial.indexed_choice(choice,index)
+        assert not views(run,choice|change)
+    run.tables['t0']['rows'].append(run.tables['t0']['rows'][1])
+    assert not views(run,choice)
 
 
 def test_prior_edit_requires_a_permutation_then_maps_previous_slots(desk):
@@ -193,20 +190,11 @@ def test_prior_edit_requires_a_permutation_then_maps_previous_slots(desk):
     r.context.focus_question='Choose nine.'
     r.explanation=True
     r.task.understanding=Understanding(intent='Reorder',outcome='A swap',depth='Brief',deliverables=['batting_order'])
-    catalog=presentation.suggestions(r)[1]
-    calls=[]
-    async def choose(name,prompt,data,schema,run):
-        calls.append(name)
-        assert 'prior_proposal' in data['presentation_options_not_evidence']
-        if len(calls)==1:return schema(slots=[1]*9)
-        assert 'binding_issue' in data
-        return schema(slots=list(range(9,0,-1)))
-    item,order=asyncio.run(editorial.select_order(r,dict(question='Reverse it.',
-        presentation_options_not_evidence=catalog),choose))
-    assert calls==['composer']*2
-    assert [v['previous_slot'] for v in order['slots']]==list(range(9,0,-1))
-    assert [v['name'] for v in order['slots']]==names[::-1]
-    assert len(item['records'])==9
+    assert 'prior_proposal' in presentation.suggestions(r)[1]
+    spec=dict(kind='lineup',mode='proposed',order=['slot:'+str(i) for i in range(9,0,-1)])
+    assert not views(r,spec|dict(order=['slot:1']*9))
+    item,=views(r,spec)
+    assert [v['name'] for v in item['records'].values()]==names[::-1]
 
 
 def test_ordinal_identity_survives_neutral_alias_with_checked_arms():
@@ -263,13 +251,7 @@ def test_parenthesized_per_nine_keeps_same_verified_components():
     assert item['records']['t0:0']['metrics']['m0']['value']==9
 
 
-def test_positions_are_out_of_scope_for_a_pure_batting_sequence():
-    assert editorial.sequence_only(dict(positions=['C'],order=[
-        dict(player='Full Name',position='SS'),dict(row=5,ref='t2',position='1B'),'Another Name'
-    ]))==dict(order=[dict(player='Full Name'),dict(row=5,ref='t2'),'Another Name'])
-
-
-def test_failed_transport_keeps_authenticated_starters_with_visible_partial_notice(monkeypatch):
+def test_failed_transport_after_authenticated_starters_is_never_retried(monkeypatch):
     from ballagent import visual_delivery
     from ballagent.runtime import Stop
     from test_lineups import recorded
@@ -286,13 +268,11 @@ def test_failed_transport_keeps_authenticated_starters_with_visible_partial_noti
     calls=[]
     async def role(name,prompt,data,schema,run):
         calls.append(schema.__name__)
-        if schema is editorial.OrderChoice:
-            return schema(selector=dict(kind='lineup',mode='recorded',ref='t0',rows=list(range(8,-1,-1))))
         raise Stop('model_transport_failure')
     text=asyncio.run(product_composer.compose('Actual starting order',r,role))
-    assert calls==['OrderChoice','Article']
+    assert calls==['Article']
     assert 'No automatic transport retry' in text.split('Evidence:')[0]
-    assert text.startswith(editorial.order_text(r.presentation['items'][0]))
+    assert r.assessment.lines and not r.presentation
     assert visual_delivery.terminal(r)['reason']=='composition_incomplete'
     assert not telemetry.summary(r)['composed']
 
@@ -319,9 +299,9 @@ def test_large_variant_groups_check_every_arm_before_offering_positions():
            rows=[[500000+200*j+i,pos,20] for j,pos in enumerate(positions) for i in range(180)])
     data=dict(analysis_tables=[dict(ref='t0')])
     r=request(t)
-    assert editorial.candidate_positions(r,data)['t0']['RF'][-1]==501579
+    assert assignments.admitted_groups(r,{'t0'})['t0']['RF'][-1]==501579
     v['variants'][-1]['identity_columns']={}
-    assert not editorial.candidate_positions(r,data)
+    assert not assignments.admitted_groups(r,{'t0'})
 
 
 def test_native_batting_credits_are_non_nullable_but_pitching_lines_are_nullable():
@@ -354,48 +334,35 @@ def test_unknown_optional_category_preserves_literal_requirements_and_valid_role
               deliverables=['batting_order','other'],fielding='experience',
               requirements=[dict(quote='positions played',evidence='measurement')])
     reading=Interpretation(**data)
-    assert reading.deliverables==['batting_order'] and reading.fielding=='experience'
+    assert reading.deliverables==['batting_order','other'] and reading.fielding=='experience'
     assert reading.requirements[0].quote=='positions played'
     for bad in [dict(deliverables=['batting_order',9]),dict(requirements=[dict(quote='X',evidence='unknown')]),
-                dict(deliverables=['defense']*9),dict(fielding='unknown')]:
+                dict(fielding='unknown')]:
         with pytest.raises(ValueError):Interpretation(**(data|bad))
 
 
-def test_edit_does_not_commission_a_fresh_selection_if_previous_order_was_unavailable():
-    r=product.Limits().run()
-    r.context.focus_question='An exhibition order'
-    r.context.prior=dict(visuals=[dict(kind='lineup')])
-    r.explanation=True
-    r.task.understanding=Understanding(intent='Edit',outcome='Swap two',depth='brief',deliverables=['batting_order'])
-    assert not asyncio.run(editorial.select_order(r,{},None))
-    assert r.events[-1]['reason']=='prior order unavailable'
+def test_an_edit_never_invents_a_missing_prior_binding():
+    from test_presentation import request,views
+    r=request()
+    r.context.focus_question='My exhibition team'
+    r.context.prior=dict(visuals=[])
+    r.task.understanding=Understanding(intent='Edit',outcome='Swap two',depth='brief',change_hitters=False)
+    assert not views(r,dict(kind='lineup',mode='proposed',order=player_names()))
+    assert not views(r,dict(kind='lineup',mode='proposed',order=[f'slot:{n}' for n in range(1,10)]))
 
 
-@pytest.mark.parametrize('still_repeated',[False,True])
-def test_commentary_cannot_issue_an_independent_second_order(desk,still_repeated):
+def test_without_card_a_numbered_choice_can_be_the_whole_answer(desk):
     r=product.Limits().run()
     names=player_names()
-    previews=[]
-    r.terminal_snapshot=previews.append
-    r.live=previews.append
+    table='\n'.join(f'| {i} | {s} |' for i,s in enumerate(reversed(names),1))
     async def role(name,prompt,data,schema,run):
         if name=='semantic_interpreter':
             return schema(intent='Order',outcome='Nine',depth='Concise',deliverables=['batting_order'])
         if name=='orchestrator':return schema(action='explain')
-        if schema is editorial.NameOrder:
-            return schema(names=names)
         assert schema is product_composer.Article
-        if not data.get('editorial_retry'):
-            return schema(answer='\n'.join(f'{i}. {s}' for i,s in enumerate(reversed(names),1)))
-        if still_repeated:
-            return schema(answer='\n'.join(f'| {i} | {s} |' for i,s in enumerate(reversed(names),1)))
-        return schema(answer='Give the leadoff hitter an extra opportunity.')
+        return schema(answer=table)
     answer=asyncio.run(agent.ask('Choose a fantasy batting order.',run=r,call=role,root=desk))
-    item,=r.presentation['items']
-    assert answer.startswith(editorial.order_text(item))
-    assert ('could not be reconciled' in answer)==still_repeated
-    assert ('extra opportunity' in answer)!=still_repeated
-    assert '1. '+names[-1] not in str((previews,answer))
+    assert answer==table and not r.presentation['items']
     assert not editorial.repeats_order('1. A reason\n2. A tradeoff\n3. The alternative')
 
 
@@ -443,70 +410,14 @@ def test_rank_cutoff_on_same_population_preserves_only_checked_credits():
         assert 'statistical' not in sql_tools.display_bindings(tree)
 
 
-def test_delegated_name_repair_can_only_replace_unresolved_slots(desk):
-    names=player_names()
-    proposed=names[:]
-    proposed[4]='Name Not In Directory'
-    r=product.Limits().run()
-    r.task.question='Pick an exhibition batting order'
-    r.task.understanding=Understanding(intent='Pick',outcome='Order',depth='Brief',
-                                     deliverables=['batting_order'],delegated='All hitters')
-    r.explanation=True
-    r.task.visuals=[dict(kind='lineup',members=[dict(mode='proposed',vs='R')])]
-    raw=dict(kind='lineup',mode='hypothetical',order=proposed)
-    assert editorial.fantasy_names(r,raw)==['5']
-    assert not editorial.fantasy_names(r,raw,{'1':[names[4]]})
-    assert not editorial.fantasy_names(r,raw,{'5':[names[0]]})
-    calls=[]
-    async def role(name,prompt,data,schema,run):
-        calls.append(schema)
-        if schema is editorial.NameOrder:return schema(names=proposed)
-        assert schema is editorial.NameRepairs and data['unresolved_slots']==['5']
-        return schema(replacements={'5':['Also Unavailable',names[4]]})
-    item,_=asyncio.run(editorial.select_order(r,dict(question=r.task.question),role))
-    assert calls==[editorial.NameOrder,editorial.NameRepairs]
-    assert [item['records'][k]['name'] for k in item['spec']['refs']]==names
-    assert item['spec']['vs']=='R'
-    assert proposed[4]=='Name Not In Directory'
-    r.task.question='Use Name Not In Directory in the order.'
-    assert not editorial.fantasy_names(r,raw,{'5':[names[4]]})
-
-
-def test_name_correction_preserves_assignments_and_drops_superseded_role_note():
-    names=player_names()
-    order=[*names[:-1],dict(player='Unresolved Nominee',position='CF',slot=9,role='Pinch runner')]
-    raw=dict(kind='lineup',mode='hypothetical',order=order)
-    r=product.Limits().run()
-    r.task.question='Design an exhibition order with positions.'
-    assert editorial.fantasy_names(r,raw)==['9']
-    fixed=editorial.fantasy_names(r,raw,{'9':[names[-1]]})
-    assert fixed['order'][-1]==dict(player=names[-1],position='CF',slot=9)
-    assert not editorial.fantasy_names(r,dict(raw,ref='t0'),{'9':[names[-1]]})
-
-
-def test_a_carried_unbound_order_and_edit_cannot_be_reinvented_together():
-    r=product.Limits().run()
-    r.context.focus_question='Choose my nine.'
-    r.context.prior=dict(visuals=[dict(kind='lineup')])
-    r.task.visuals=[dict(kind='lineup',count=2)]
-    assert not asyncio.run(editorial.select_order(r,{},None))
-    assert r.events[-1]['reason']=='prior order unavailable'
-
-
-def test_only_shape_failure_uses_the_existing_order_correction():
+def test_an_incomplete_visual_is_separate_from_a_valid_proposal():
     from ballagent.stores import ConversationStore
     from ballagent import visual_delivery
     r=product.Limits().run()
     r.task.question='Choose nine batters.'
     r.task.understanding=Understanding(intent='Pick',outcome='Order',depth='Brief',deliverables=['batting_order'])
     r.explanation=True
-    calls=[]
-    async def role(name,prompt,data,schema,run):
-        calls.append(schema)
-        if len(calls)==1:raise model.ResponseSchemaError('model_schema_mismatch')
-        return schema(names=player_names())
-    item,_=asyncio.run(editorial.select_order(r,dict(question=r.task.question),role))
-    assert calls==[editorial.NameOrder]*2
+    item=editorial.bind_order(r,dict(kind='lineup',mode='hypothetical',order=player_names()))
     r.presentation=dict(v=1,request=r.id,items=[item])
     r.task.visuals=[dict(kind='lineup',quote='nine batters',count=1,members=[dict(vs='L')])]
     r.event('objective_terminal',status='explained',reason='explanation')
@@ -517,17 +428,6 @@ def test_only_shape_failure_uses_the_existing_order_correction():
     ctx=store.get('a')['conversation_context']
     assert len(ctx['editorial_order']['picks'])==9 and ctx['missing_visuals']==[0]
     assert store.get('b') is None
-
-
-def test_unavailable_prior_edit_after_missing_visual_interpretation():
-    r=product.Limits().run()
-    r.context.focus_question='My exhibition team'
-    r.context.prior=dict(visuals=[])
-    r.task.understanding=Understanding(intent='Edit',outcome='Swap two',depth='brief',
-                                     deliverables=['batting_order'],change_hitters=False)
-    r.explanation=True
-    assert not asyncio.run(editorial.select_order(r,{},None))
-    assert r.events[-1]['reason']=='prior order unavailable'
 
 
 def test_settled_wrong_nested_shape_can_recover_without_replaying_the_input(desk,monkeypatch):

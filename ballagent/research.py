@@ -7,6 +7,7 @@ from pydantic import Field
 from . import artifacts, knowledge_runtime, retrosheet, temporal, web
 from .domain import BranchCheck, Contributor, KnowledgeQuery, Strict
 from .runtime import Passage, Stop
+from .source_http import facts_only
 from .model import FinalizationReserve
 
 
@@ -17,6 +18,7 @@ class Navigate(Contributor):
     publication: Literal['auto','any'] = 'auto'
     around: int = Field(default=0,ge=0,le=3)
     compare: list[Annotated[str,Field(pattern=r'^[ptf]\d{1,3}$')]] = Field(default_factory=list,max_length=6)
+    compare_offset: int = Field(default=0,ge=0,le=9999)
     record: Literal['games','participants','pitching','affiliations'] = 'participants'
     season: int | None = None
     date: str | None = Field(default=None,pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -352,7 +354,7 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
     external=run.product_meter is not None
     prompt=EXTERNAL if external else PROMPT
     if external:
-        prompt+=' Use compare with tN/fN to inspect a measurement or finding on your next step. Findings are hypotheses. Never put research text or internal refs in searches.'
+        prompt+=' Use compare with tN/fN and optional compare_offset to inspect a measurement or finding on your next step. Findings are hypotheses. Never put research text or internal refs in searches.'
     native=external and web.search.index()=='deepseek'
     temporal.bind(run)
     if external:
@@ -372,6 +374,7 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
     if not all(web.reader_allowed(run,h) for h in allowed):return 'publisher outside requested collection'
     previous=len(run.passages);ref=None;offset=0;last_gap=None;format_errors=None;open_credit=False
     actions=run.context.navigation if external else set()
+    compare_offset=0
     compare=[k for k in requested if k.startswith(('f','p'))];match=None;duplicates=0
     if run.context.local_source and run.context.local_source not in ('knowledge','logs'):
         return 'only the selected local analytical source is permitted'
@@ -472,8 +475,9 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
                                    if not p.fetched_from or knowledge_runtime.source_allowed(run,p)],'limitation':last_gap,'budget':run.budget()}
         if external:
             if compare:
-                data['requested_artifacts']={k:v for k in compare if re.fullmatch(r'[tf][0-9]{1,3}',k)
-                    and (v:=knowledge_runtime.inspect_task(run,k,'web_research')) and not v.get('access')}
+                data['requested_artifacts']={k:v for k in compare if re.fullmatch(r'[ktf][0-9]{1,3}',k)
+                    and (v:=knowledge_runtime.inspect_task(run,k,'web_research',
+                        offset=0 if k.startswith('k') else compare_offset)) and not v.get('access')}
             data['user_outcomes']=run.task.view()
             if strategy:data['new_strategy']=strategy
             if run.discoveries:
@@ -610,6 +614,10 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
             return last_gap if len(run.passages)>previous else str(e)
         format_errors=None
         run.context.viewed.update((ref,p.paragraph) for p in excerpts)
+        # A model can reuse wording in an authored update even with keep=[].
+        # A recalled excerpt already has its original page registered.
+        if external and excerpts and not recall and facts_only(run,excerpts[0]):
+            run.private_windows.add((ref,offset))
         if external and excerpts and ('original_window' in data or 'provider_excerpt_window' in data) and not recall:
             # Store only existing handles from the most recent page, bounded
             # by both total text and count. No new excerpts or automatic keep.
@@ -621,13 +629,13 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
                 length-=len(saved.pop(next(iter(saved))).text)
             inspected.clear()
             inspected[ref]=saved
-        compare=action.compare;match=None
+        compare=action.compare;compare_offset=action.compare_offset;match=None
         kept=[excerpts[i] for i in action.keep if 0<=i<len(excerpts)];run.retain(kept)
         if external and kept:
             run.workspace.associate(run,task,(f'p{run.passages.index(p)}' for p in kept))
-        if external and action.updates:
+        if external and (action.updates or getattr(action,'_update_errors',())):
             kept_refs={f'w{i}':f'p{run.passages.index(excerpts[i])}' for i in action.keep if 0<=i<len(excerpts)}
-            run.workspace.submit(run,'web_research',action.updates,window=kept_refs)
+            run.workspace.receive(run,'web_research',action,window=kept_refs)
         run.event('navigation',action=action.action,document=action.document,last_read=last_read,window_document=ref,
                   window_paragraphs=list(dict.fromkeys(p.paragraph for p in excerpts)),kept=[run.passages.index(p) for p in kept],
                   **({'offset':action.offset,'literal_lookup':bool(action.query),'around':action.around} if action.action=='inspect' else {}),
@@ -638,6 +646,9 @@ async def investigate(task,run,call,*,subject=None,seed=None,domains=(),suggeste
                 last_gap='statistical input requested';break
             last_gap='supply a distinct, relevant statistical objective';continue
         if not run.acquiring():break
+        if external and action.action=='retrieve_context' and re.fullmatch(r'k[0-9]{1,3}',action.query or ''):
+            compare=[*compare,action.query]
+            continue
         if external and action.action=='retrieve_context' and guide and action.query and not guide_refocused:
             guide_refocused=True
             guide=knowledge_runtime.source_guide(action.query,run)

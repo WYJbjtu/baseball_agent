@@ -100,6 +100,8 @@ Use a durable **private** directory for real operations. Installation alone neve
 
 ## Inspect and extend
 
+The [flexible research artifact guide](docs/engineering/FLEXIBLE_RESEARCH_ARTIFACTS.md) covers current behavior. The Desk can keep and revise a partial decision as structured data across research calls. Composer can use the accumulated work directly. A graphic has its own optional binding step.
+
 The [artifact lifecycle audit](docs/engineering/ARTIFACT_LIFECYCLE_AND_CONTRACT_AUDIT.md) traces the six original failure cases. The [revised lifecycle](docs/engineering/ARTIFACT_ARCHITECTURE_IMPROVEMENTS.md) covers checked retrieval, incremental enrichment, scoped corrections, late decision recovery and the local player-position lookup. The synthetic cases now check the revised behavior.
 
 The [shared research workspace](docs/engineering/SHARED_RESEARCH_WORKSPACE.md) explains how the conversational Desk retains native evidence, exchanges findings and assessments between independent role contexts, tracks unfinished decisions and selects meaningful statistical labels and visuals. It includes the offline request-size comparison and remaining limits on cross-turn reuse.

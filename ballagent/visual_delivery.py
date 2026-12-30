@@ -47,7 +47,10 @@ class VisualNeed(Strict):
     members: list[VisualMember] = Field(default_factory=list, max_length=60)
 
 
-INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote of the graphic instruction itself. If the user gives the instruction in its own sentence, copy that whole sentence as quote, not a measurement phrase elsewhere. A comparison, summary, table or list alone never requires a chart. Only copy a graphic instruction, never an example, suggestion or delegated choice. lineup = explicitly requested batting order or lineup card (never pitching rotation). count one per order, NOT per player. For named members of one order keep all together. Within members use mode only when explicit: recorded actual starting order vs proposed or hypothetical choices. For a lineup against a specified opposing hand use vs (L or R). Use p_throws only for an explicit demand for measurements split by pitcher hand. Keep a common scope on one entry without a named hitter when it applies to all nine. team = explicitly requested club badge or card, optional season. A club name on an order is its subject. Never add a separate team graphic just for that name. For a lineup include game_type only with game_type_quote copying the explicit competition name, never inferred from the date, opponent or score. Dated club display vocabulary is available for names on the graphic, including the proper club name in the requested year. This alone is a visual request. Never assume a user seeking the correct team name wants an official logo, document or verification. Retain any expressly requested history, source, verification or measurements. A badge identifies the club and edition year. Competition identifies participants but does not scope the badge itself. For team only include game_type on requested measurements. For team and lineup only, measures_per_entry is the number of statistics explicitly requested ON EACH club or hitter, e.g. two for a lineup card displaying both AVG and OBP. Always copy the exact phrase asking for those numbers into measure_quote. Omit both fields for an ordinary order, names or positions, selection criterion, a separate game total, or stats requested only in prose. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line (one chart can show multiple groups), bars = category bar chart, relationship = numeric scatter plot, mix = repertoire, locations = measured plate distribution (heat, density or scatter ONLY for plate locations), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For one multi-line comparison use one trend, count 1 with all its members. Request separate trends only when explicitly asked. Use subject ONLY for a named player, ID, club or venue, copied literally. For population series omit subject and role. A pitch, statistic or population is NOT a named entity: use pitch_type alone for a pitch code. Include only user-specified scope: numeric year, player role, game_type (R regular, postseason for playoffs/季后赛, S spring training ONLY, F wild card, D division series, L league championship, W World Series), pitch_type, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
+INTERPRET = ''' In visuals include ONLY graphics explicitly requested, with a short verbatim quote of the graphic instruction itself. If the user gives the instruction in its own sentence, copy that whole sentence as quote, not a measurement phrase elsewhere. A comparison, summary, table or list alone never requires a chart. Only copy a graphic instruction, never an example, suggestion or delegated choice. lineup = explicitly requested graphic of the batting order or lineup card. A plain order, assignment, or roster request is not a visual requirement. count one per order, NOT per player. For named members of one order keep all together. Within members use mode only when explicit: recorded actual starting order vs proposed or hypothetical choices. For a lineup against a specified opposing hand use vs (L or R). Use p_throws only for an explicit demand for measurements split by pitcher hand. Keep a common scope on one entry without a named hitter when it applies to all nine. team = explicitly requested club badge or card, optional season. A club name on an order is its subject. Never add a separate team graphic just for that name. For a lineup include game_type only with game_type_quote copying the explicit competition name, never inferred from the date, opponent or score. Dated club display vocabulary is available for names on the graphic, including the proper club name in the requested year. This alone is a visual request. Never assume a user seeking the correct team name wants an official logo, document or verification. Retain any expressly requested history, source, verification or measurements. A badge identifies the club and edition year. Competition identifies participants but does not scope the badge itself. For team only include game_type on requested measurements. For team and lineup only, measures_per_entry is the number of statistics explicitly requested ON EACH club or hitter, e.g. two for a lineup card displaying both AVG and OBP. Always copy the exact phrase asking for those numbers into measure_quote. Omit both fields for an ordinary order, names or positions, selection criterion, a separate game total, or stats requested only in prose. identity = compact player or team identity cards (names, portraits or monograms, no statistics; subject only, no role or year), players = statistical player cards, trend = season line (one chart can show multiple groups), bars = category bar chart, relationship = numeric scatter plot, mix = repertoire, locations = measured plate distribution (heat, density or scatter ONLY for plate locations), field = tactical illustration, zone = illustrative targets, park = park profile, chart = other plot, python = explicitly custom Python figure. One entry per comparison. count is the number of cards, panels or diagrams. In members give one object per explicit card or panel, or each requested point on a single trend. For one multi-line comparison use one trend, count 1 with all its members. Request separate trends only when explicitly asked. Use subject ONLY for a named player, ID, club or venue, copied literally. For population series omit subject and role. A pitch, statistic or population is NOT a named entity: use pitch_type alone for a pitch code. Include only user-specified scope: numeric year, player role, game_type (R regular, postseason for playoffs/季后赛, S spring training ONLY, F wild card, D division series, L league championship, W World Series), pitch_type, stand (batter side), p_throws (pitcher hand), zone (fixed/personal). Never guess IDs, groups, seasons, defaults or filters. Omit members for delegated subjects without a specified scope, chart and python.'''
+
+
+INTERPRET += """ When the user asks for a chart, graph or plot and leaves the format open, use kind chart without members. Keep the statistical scope in the research requirements. Reserve bars, relationship and trend for explicit graphic designs or scoped series. Never infer a required design from the shape of the data."""
 
 
 def _comparison_only(quote):
@@ -113,7 +116,31 @@ def _visual_anchor(quote, question):
     return match[0] if match else ''
 
 
-def _kind(need):
+def _generic_chart(need, question):
+    """Only an unqualified graphic instruction can relax an inferred plot type.
+
+    Check the original clause even if the interpreter quoted just "chart".
+    A requested series, point, named design or panel remains specific.
+    """
+    if need.kind not in ('bars','relationship','trend') or need.count!=1:
+        return False
+    if re.search(r'\b(?:bars?|lines?|trends?|series|scatter\w*|axes|axis|panels?|histograms?|'
+                 r'heatmaps?|density|python|matplotlib|relationships?)\b',question,re.I):
+        return False
+    clauses=re.split(r'[,.;!?，。；！？\n]|\b(?:and|plus)\b',question,flags=re.I)
+    graphic=r'(?:chart|plot|graph|figure|visuali[sz]ation)'
+    matches=[s.strip() for s in clauses if re.search(graphic+'|[图圖]表',s,re.I)
+             and (need.quote.strip() in s or s.strip() in need.quote)]
+    if len(matches)!=1:return False
+    return re.fullmatch(
+        r'(?:(?:please|also|include|add|show|give|provide|draw|make|create|supply|me)\s+)*'
+        r'(?:(?:a|an|one|1|simple|clear|small|compact|useful|well[- ]labelled|well[- ]labeled|labeled|labelled)\s+)*'
+        +graphic+r'(?:\s+please)?|(?:[请請并並再]|附上|加上|提供|包括|[绘繪]制)*(?:一[张張个個幅])?[图圖]表',matches[0],re.I) is not None
+
+
+def _kind(need, question):
+    if _generic_chart(need,question):
+        return 'chart'
     # In baseball "scatter" also describes the location of individual pitches.
     # Explicit axes for a statistical comparison belong to the relationship plot.
     if (need.kind=='scatter' and not any(m.zone for m in need.members)
@@ -131,7 +158,7 @@ def record(run, question, needs, *, prior=(), continuing=False):
     if continuing and run.context.prior:
         sources.extend(run.context.prior[k] for k in ('question','subject_question','refinement') if run.context.prior.get(k))
     numbers = {v for source in sources for v in re.findall(r'\d+', source)}
-    anchored=[v.model_copy(update={'quote':quote,'kind':_kind(v)}) for v in needs
+    anchored=[v.model_copy(update={'quote':quote,'kind':_kind(v,question)}) for v in needs
               if (quote:=_visual_anchor(v.quote,question))]
     orders = [v for v in anchored if v.kind=='lineup']
     for need in anchored:
@@ -432,9 +459,6 @@ def terminal(run):
     if issue:=pending(run):
         return with_obligation(result,issue)
     method = next((e.get('method') for e in reversed(run.events) if e['event']=='final'),None)
-    if result.get('status') in ('supported','measured','explained') and any(
-            e['event']=='lineup_incomplete' and e['useful'] for e in run.events):
-        return {**result,'status':'partial','reason':'lineup_incomplete'}
     if method in ('native fallback','assessed fallback') and result.get('status') in ('supported','measured','explained'):
         return {**result, 'status':'unanswered' if result['status']=='explained' else 'partial',
                 'reason':'composition_incomplete'}

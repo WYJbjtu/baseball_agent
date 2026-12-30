@@ -187,15 +187,14 @@ def test_full_results_not_preview_and_source_coverage(staged):
     assert not populations.flat_rates(tree,result)
 
 
-def test_position_review_applies_only_to_relevant_results(staged):
+@pytest.mark.parametrize('label',['batting_order','training calendar'])
+def test_deliverable_does_not_force_additional_analytics(staged,label):
     work=desk(staged)
-    view=submit(work,"SELECT fielder_6, COUNT(DISTINCT game_pk) AS n FROM pitches GROUP BY 1")
-    tab=work.run.tables['t0']
-    tab['rows']=[[i,4] for i in range(10)]
-    tab['version'].pop('statistical',None)
-    assert not lab.order_feedback(work.run,[view])
     work.run.task.understanding=Understanding(intent='A lineup',outcome='Proposed order',
-        depth='Compare',deliverables=['batting_order'])
-    assert 'per hitter' in lab.order_feedback(work.run,[view])
-    tab['local_only']=True
-    assert not lab.order_feedback(work.run,[view])
+        depth='Compare',deliverables=[label])
+    async def analyst(role,prompt,data,schema,run):
+        assert not run.tables
+        return schema(tool='execute_sql',years=[2021],complete_on_success=True,
+                      sql="SELECT fielder_6, COUNT(DISTINCT game_pk) AS n FROM pitches GROUP BY 1")
+    asyncio.run(lab.analyze('Observed position use',work,analyst))
+    assert work.run.tables['t0']['rows']

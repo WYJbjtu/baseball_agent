@@ -77,6 +77,54 @@ def test_one_search_reaches_composer_and_copied_draft_is_rewritten(tools,monkeyp
     assert len(product.status(tools.limits,tools.id)['research_tools'])==1
 
 
+@pytest.mark.parametrize('keep',[[],[0]],ids=['unretained','uncited'])
+def test_unlinked_window_copy_is_protected_before_publication(tools,monkeypatch,keep):
+    from ballagent import model_stream
+    from test_presentation import BOARD, PARK, views
+    from test_responsive import streamed
+    run=tools
+    q='What was reported?'
+    run.task.question=q
+    run.task.add(q,'coordinator')
+    monkeypatch.setenv('BASEBALL_DEEPSEEK_SEARCH_USE','facts')
+    async def post(*args):
+        return {'results':[dict(title='Report',url='https://beat.example/report',summary=BODY)]}
+    monkeypatch.setattr(deepseek_web,'_post',post)
+    asyncio.run(web.search_collection('club report',run,'web'))
+    async def inspect(role,prompt,data,schema,run):
+        assert role=='web_research' and data['window'][0]['text']==BODY
+        return schema(action='finish',keep=keep,updates=[dict(content={'working':[BODY]})])
+    asyncio.run(research.investigate(q,run,inspect,suggested_ref=0))
+    assert len(run.passages)==len(keep)
+    material=answer.assess(q,[],Verdict(findings={}),run,run.passages)
+    assert not material.private_lines and not material.refs and not product_composer.evidence_lines(run)
+    assert run.workspace.read(run,'composer','f0')['content']=={'working':[BODY]}
+    assert product_composer.copy_conflict(run,BODY)=={'protected_window':True}
+    assert not product_composer.publishable(run,'The report says “signed a two-year deal”.')
+    assert not product_composer.publishable(run,'THE CLUB announced, on Monday, that its catcher had signed.')
+    assert product_composer.publishable(run,'The report describes a two-year contract.')
+    assert product_composer.publishable(product.Limits().run(),BODY)
+    public=[]
+    run.live=public.append
+    asyncio.run(model_stream.article(streamed(BODY[:25],BODY[25:]),run,set(),200))
+    assert not public
+    park,=views(run,BOARD,PARK)
+    assert park['spec']['kind']=='park'
+    safe='I could not verify the report.'
+    async def write(role,prompt,data,schema,run):
+        assert role=='composer' and BODY not in str(data)
+        if 'rejected_wording' in data:
+            assert data['rejected_wording']=={'protected_window':True}
+            return schema(answer=safe)
+        return schema(answer=BODY)
+    result=asyncio.run(product_composer.compose(q,run,write))
+    assert safe in result and BODY not in str((public,result,api.activity(run),run.memory))
+    async def unsafe_edit(role,prompt,data,schema,run):
+        return schema(edits=[dict(before=safe,after=BODY)])
+    packet=dict(check_decision=True,counts_to_trace=[],within_card_only=[])
+    assert asyncio.run(product_composer.proofread(run,safe,packet,unsafe_edit))==safe
+
+
 def test_one_summary_cannot_unlock_a_market_recommendation(tools,monkeypatch):
     monkeypatch.setenv('BASEBALL_DEEPSEEK_SEARCH_USE','facts')
     run=tools;question='Which unsigned catchers are currently eligible?'

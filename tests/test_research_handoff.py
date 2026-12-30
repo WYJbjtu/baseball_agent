@@ -100,7 +100,8 @@ def test_new_interpretation_reopens_old_basis_without_reacquisition(desk):
     view=run.workspace.read(run,'composer','f0')
     assert view['citation_insert']=='{{finding:f0:1}}' and view['citations']==[1,2]
     run.workspace.submit(run,'analytics',[Contribution(op='qualify',target='f0',base=1,text='Regular season only.')])
-    assert not run.workspace.read(run,'composer','f0')
+    revised=run.workspace.read(run,'composer','f0')
+    assert revised['assessment']=='unreviewed' and 'citation_insert' not in revised
     assert not run.workspace.authorized(run,'composer',dict(research_contributions=[view],basis_lines=[1,2]))
 
 

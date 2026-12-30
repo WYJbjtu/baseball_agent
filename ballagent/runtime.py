@@ -107,6 +107,9 @@ class Run:
     rank_gap: str | None = None
     rank_links: dict[int,int] = field(default_factory=dict)
     documents: dict[str,Document] = field(default_factory=dict, repr=False)
+    # Request-local document version and window offset only. These handles
+    # protect publication without creating evidence or copying source text.
+    private_windows: set[tuple[int,int]] = field(default_factory=set,repr=False)
     index_leads: dict = field(default_factory=dict,repr=False)
     title_hints: list[dict] = field(default_factory=list,repr=False)  # latest discovery, never a URL or document
     provider_candidates: dict[str,Document] = field(default_factory=dict,repr=False)
@@ -187,6 +190,10 @@ class Run:
 
     @passages.setter
     def passages(self,value):self.workspace.passages=value
+
+    @property
+    def copy_protected(self):
+        return bool(self.private_windows or self.assessment and self.assessment.private_lines)
 
     @contextmanager
     def timing(self, stage):

@@ -190,7 +190,7 @@ def invocation(config, role, run, data):
         return params
     if (run.finishing() or run.acquisition_stop or run.finalizing_for_capacity
             or any(data.get(k) for k in ('format_errors','failed_selections','article_only',
-                                         'editorial_retry','selecting_order','counts_to_trace'))
+                                         'editorial_retry','counts_to_trace'))
             or role == 'analytics' and run.analytical_feedback):
         return {'reasoning': {'effort': 'low'}}
     return params

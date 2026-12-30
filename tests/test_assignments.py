@@ -43,7 +43,7 @@ def test_date_specific_rule_and_role_scope_are_semantic_not_question_keywords():
     assert views(run,spec|dict(positions=None))
     revise(run,deliverables=['recommendation'])
     revise(run,fielding='experience')
-    assert not assignments.playable(run)
+    assert assignments.playable(run)  # explicit role constraint, independent of label
 
 
 def test_missing_does_not_create_a_text_only_order():
@@ -82,7 +82,7 @@ def test_candidate_shortfalls_allow_reassignment_and_incremental_evidence():
     revise(run,batting_rule='no_dh')
     assert assignments.research_context(run)['missing_groups']==['P']
     single=request(groups([[8,'C']]))
-    assert editorial.candidate_positions(single,dict(analysis_tables=[dict(ref='t0')]))=={'t0':{'C':[8]}}
+    assert assignments.admitted_groups(single,{'t0'})=={'t0':{'C':[8]}}
     single.assessment.unreviewed=('t0',)
     assert not assignments.admitted_groups(single)
 
@@ -132,58 +132,22 @@ def test_measured_experience_from_multiple_tables_supports_rare_role_and_no_dh()
     assert not views(run,raw)
 
 
-def test_sparse_assignment_repair_is_the_same_decision_in_text_card_and_retention():
-    run=selection()
-    revise(run,batting_rule='dh')
-    wrong=['SS',*POSITIONS[1:]]
-    calls=[]
-    async def choose(role,prompt,data,schema,r):
-        calls.append(schema)
-        if len(calls)==1:
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=wrong))
-        if len(calls)==2:
-            assert data['previous_selector_not_evidence']['rows']==PICKS
-            assert 'Missing C' in data['binding_issue'] and 'Duplicate SS in slots 1, 2' in data['binding_issue']
-            return schema(reassign={'1':'C'})
-        slots=data['selected_order']['slots']
-        assert [s['position'] for s in slots]==POSITIONS
-        return schema(answer='I kept the batting sequence.\n:::visuals\n'+json.dumps(dict(
-            kind='lineup',mode='proposed',ref='t0',rows=PICKS[::-1],positions=POSITIONS)))
-    answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    item,=run.presentation['items']
-    assert calls==[editorial.OrderChoice,editorial.OrderChoice,product_composer.Article]
-    assert answer.startswith(editorial.order_text(item)+'\n\nI kept')
-    retained=decisions.chosen_order(run,answer)['slots']
-    assert [s['position'] for s in retained]==POSITIONS
-    assert [s['operand']['row'] for s in retained]==PICKS
-
-
-def test_duplicate_identity_reports_slots_and_accepts_an_authorized_substitution():
+@pytest.mark.parametrize('rows,positions,problem',[
+    (PICKS,['SS',*POSITIONS[1:]],'Duplicate SS in slots 1, 2'),
+    (PICKS[:-1]+[PICKS[1]],POSITIONS,'Duplicate batter in slots 2, 9'),
+    (PICKS,POSITIONS[:-1]+[None],'Unassigned slot 9'),
+])
+def test_assignment_diagnostics_keep_independent_partial_research(rows,positions,problem):
     run=selection()
     calls=[]
     async def choose(role,prompt,data,schema,r):
         calls.append(schema)
-        if schema is editorial.OrderChoice:
-            if len(calls)==2:
-                assert 'Duplicate batter in slots 2, 9' in data['binding_issue']
-            rows=PICKS[:-1]+[PICKS[1]] if len(calls)==1 else PICKS
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=rows,positions=POSITIONS))
-        return schema(answer='The last hitter covers center.')
+        spec=dict(kind='lineup',mode='proposed',ref='t0',rows=rows,positions=positions)
+        return schema(answer='My tentative catcher is Test Hitter 8 [1]. Other slots need work.\n:::visuals\n'+json.dumps(spec))
     answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert '⑨ Test Hitter 6 (CF)' in answer and len(calls)==3
-
-
-def test_failed_repair_preserves_independent_proposals_never_a_disclaimed_nine():
-    run=selection()
-    wrong=POSITIONS[:-1]+[None]
-    async def choose(role,prompt,data,schema,r):
-        assert schema is editorial.OrderChoice
-        return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=wrong))
-    answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert 'Missing CF' in answer and 'Unassigned slot 9' in answer
-    assert 'Test Hitter 8 (C)' in answer and 'Test Hitter 6 (CF)' not in answer
-    assert '⑨' not in answer and not run.presentation and not decisions.chosen_order(run,answer)
-    assert visual_delivery.terminal(run)['status']=='partial'
+    assert calls==[product_composer.Article] and answer.startswith('My tentative catcher')
+    assert any(problem in e['reason'] for e in run.events if e['event']=='visual_skipped')
+    assert not run.presentation['items'] and not decisions.chosen_order(run,answer)
 
 
 @pytest.mark.parametrize('group,where,fields,row',[
@@ -203,17 +167,17 @@ def test_released_single_position_results_retain_native_lineage(group,where,fiel
         assert not assignments.position_groups(other)
 
 
-def test_article_only_fallback_and_plural_orders_must_also_bind(monkeypatch):
+def test_plural_views_fail_independently_and_explicit_rule_conflict_is_disclosed(monkeypatch):
     monkeypatch.setattr(editorial,'can_edit',lambda run:False)
     run=selection()
     run.task.visuals=[dict(kind='lineup',count=2)]
     async def choose(role,prompt,data,schema,r):
         assert schema is product_composer.Article
         spec=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=POSITIONS)
-        return schema(answer='Two complete alignments!\n:::visuals\n'+json.dumps(spec)+'\n'+
+        return schema(answer='The first group shares a batting sample [1].\n:::visuals\n'+json.dumps(spec)+'\n'+
                       json.dumps(spec|dict(positions=['SS',*POSITIONS[1:]])))
     article=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert 'Two complete' not in article
+    assert 'first group shares' in article
     item,=run.presentation['items']
     assert article.startswith(editorial.order_text(item)) and visual_delivery.terminal(run)['status']=='partial'
     run=selection()
@@ -221,7 +185,8 @@ def test_article_only_fallback_and_plural_orders_must_also_bind(monkeypatch):
         return schema(answer='A complete lineup with no second baseman.\n'+'\n'.join(
             f'{n}. Hitter {n} (1B)' for n in range(1,10)))
     article=asyncio.run(product_composer.compose(run.task.question,run,unbound))
-    assert 'A complete lineup' not in article and 'Hitter 9 (1B)' not in article
+    assert article.startswith('**Unresolved proposal') and 'Duplicate 1B' in article
+    assert visual_delivery.terminal(run)['status']=='partial' and not decisions.chosen_order(run,article)
     assert 'Evidence:' in article and not run.presentation['items']
 
 
@@ -241,11 +206,12 @@ def test_batting_only_projection_is_an_acquisition_gap():
     data=assignments.research_context(run)
     assert data['missing_groups']==list(assignments.FIELD)
     assert data['position_refs']==[] and data['max_distinct_defenders']==0
-    async def never(*args):
-        raise AssertionError('No ungrounded reassignment after a missing evidence check')
-    article=asyncio.run(product_composer.compose(run.task.question,run,never))
-    assert 'reviewed groups' in article and 'Evidence:' in article
-    assert 'missing data' not in article.lower()
+    async def focused(role,prompt,packet,schema,r):
+        assert schema is product_composer.Article
+        return schema(answer='Test Hitter 8 has 52 hits [1]. His defensive experience is unresolved.')
+    article=asyncio.run(product_composer.compose(run.task.question,run,focused))
+    assert '52 hits [1]' in article and 'experience is unresolved' in article
+    assert 'Evidence:' in article and not decisions.chosen_order(run,article)
 
 
 def test_short_selector_reports_missing_role_before_identity_resolution():
@@ -305,11 +271,9 @@ def test_recovery_investigates_missing_positions_after_offensive_only_result(des
             assert data['lineup_coverage_not_evidence']['max_distinct_defenders']==8
             return schema(findings={'o1':['t1']})
         assert name=='composer'
-        if schema is editorial.OrderChoice:
-            assert data['presentation_options_not_evidence']['position_groups_to_check']['t1']['CF']==[ids[6]]
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),
-                                        positions=[*assignments.FIELD,'DH']))
-        return schema(answer='This uses observed positions [2] and the batting sample [1].')
+        assert schema is product_composer.Article and assignments.admitted_groups(r)['t1']['CF']==[ids[6]]
+        spec=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),positions=[*assignments.FIELD,'DH'])
+        return schema(answer='This uses observed positions [2] and the batting sample [1].\n:::visuals\n'+json.dumps(spec))
     article=asyncio.run(agent.ask(question,root=root,run=run,call=role))
     assert len(run.task.assessments)==2 and run.task.status=='supported'
     card,=run.presentation['items']
@@ -343,7 +307,7 @@ def test_bad_recorded_order_cannot_supply_proposed_recovery_picks():
     from test_lineups import recorded
     run=recorded()
     run.memory['native_tables']['t0']['rows'][1][4]=run.memory['native_tables']['t0']['rows'][0][4]
-    recovery={}
+    copies=[]
     selector=dict(kind='lineup',mode='recorded',ref='t0')
-    assert not presentation.compile_views(run,json.dumps(selector),'',order_recovery=recovery)['items']
-    assert recovery=={}
+    assert not presentation.compile_views(run,json.dumps(selector),'',order_copies=copies)['items']
+    assert not copies

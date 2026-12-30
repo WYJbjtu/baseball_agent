@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
 from . import assignments, identity, lineups, metric_labels
-from .domain import Strict
+from .domain import ResearchPath, Strict
 from .teams import ALIASES, CLUBS, badge_options
 from .visual_delivery import component, requested
 
@@ -95,7 +95,7 @@ def suggestions(run):
         try:catalog['park_editions']={k: CLUBS[k.split('@')[0]] + ' · ' + p[2] for k,p in atlas().items()}
         except (OSError,ValueError,KeyError,TypeError):pass
     guide = GUIDE + (TACTICS if tactics else '') + (lineups.GUIDE if orders else lineups.CLUB_GUIDE)
-    if scope & {'recommendation','comparison','batting_order','defense','rotation','bullpen','roster'} or getattr(run.task.understanding,'delegated',None):
+    if scope or run.workspace.entries or getattr(run.task.understanding,'delegated',None):
         from .decisions import GUIDE as decision_guide
         guide += decision_guide
     if set(requested(run)) & {'field','board'}:
@@ -124,7 +124,7 @@ def suggestions(run):
                   'Use explicit metrics for broad results. Use ordinary statistical names only for matching '
                   'methods and populations. Keep SQL and aliases in the inspector. Explain custom formulas '
                   'and denominators in prose. If no view expresses the result, use text or a short table.\n')
-        if not run.restricted and not run.assessment.private_lines:
+        if not run.restricted and not run.copy_protected:
             guide += ('• A custom measure on one table can add "custom_labels":{"column_name":"Contact gap"} '
                       'to its selector. Use the actual column key and a plain descriptive phrase, '
                       'up to 32 letters and spaces. Standard labels are automatic.\n')
@@ -143,7 +143,7 @@ def suggestions(run):
         guide+='• For team-themed player files add display:"profile" to a players selector. Each measured record keeps its own scope.\n'
     if any(s['kind']=='movement' for s in catalog.get('compatible_selectors',())):
         guide+='• Copy a movement selector for paired mean horizontal and vertical movement by pitch type, in catcher-view feet. These are aggregates. Never supply coordinates.\n'
-    if run.assessment and run.assessment.private_lines:
+    if run.copy_protected:
         guide += ' Board labels are unavailable for this turn due to source rights. Do not select boards.\n'
     return guide, catalog
 
@@ -1294,19 +1294,6 @@ def pages(spec, records, after):
     return result
 
 
-def order_card(run,item):
-    """Optional display after the actual order and its fallback are known."""
-    try:
-        batch=pages(item['spec'],item['records'],1)
-        require(len(batch)==1 and len(json.dumps(batch[0],allow_nan=False).encode())<=48000,
-                'component byte limit')
-    except (ValueError,KeyError,TypeError,AttributeError,OSError,OverflowError,RuntimeError) as exc:
-        run.event('visual_skipped',reason='lineup: '+rejection(exc))
-        return []
-    run.event('visual_compiled',component='lineup')
-    return batch
-
-
 def selection(raw):
     # Never echo unknown keys, free text, metric aliases or model-provided values.
     if not isinstance(raw,dict) or raw.get('kind') not in ('identity','players','trend','mix','park','board','locations','chart','team','lineup','movement'):
@@ -1452,7 +1439,59 @@ def same_component(old, new):
     return scope(old)==scope(new)
 
 
-def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0, order_recovery=None):
+class ArtifactSelection(Strict):
+    """Dereference a visible list of indices or IDs, never visual records."""
+    artifact: str = Field(pattern='^f[0-9]{1,3}$')
+    revision: int = Field(ge=1)
+    path: ResearchPath = Field(default_factory=list,max_length=16)
+    field: str | None = None
+
+
+def artifact_numbers(run, raw, ref):
+    """An explicit editorial choice. Check the live basis before binding it."""
+    from .research_content import locate, overlaps
+    pick=ArtifactSelection.model_validate(raw)
+    lane=run.workspace.lane('composer')
+    source=run.workspace.read(run,'composer',pick.artifact)
+    require(source and source['revision']==pick.revision==lane.seen.get(pick.artifact)
+            and source['assessment']=='supported' and ref in source['evidence']
+            and source.get('citation_insert') and 'content' in source
+            and lane.review_pages.get(pick.artifact,{}).get('content')==source['content'],
+            'use a current supported array with this evidence')
+    values=locate(source['content'],pick.path)
+    require(isinstance(values,list) and 1<=len(values)<=MAX_VIEWS*10,'expected a bounded list')
+    if pick.field is not None:
+        values=[x.get(pick.field) if isinstance(x,dict) else None for x in values]
+    require(all(type(v) is int for v in values),'selection must contain integers')
+    for review in source.get('scoped_reviews',()):
+        path=review.get('path',[])
+        if overlaps(path,pick.path):
+            require(review.get('status')=='supported','selection has an unresolved review')
+    run.event('visual_artifact_selection',ref=pick.artifact,revision=pick.revision,table=ref,size=len(values))
+    return values
+
+
+def resolve_selections(run,item):
+    """Map explicit keys and requested rows onto actual native tables."""
+    if not isinstance(item,dict):return item
+    if item.get('kind') in ('players','trend','chart','locations','lineup'):
+        for key in ('player_ids','rows'):
+            if isinstance(item.get(key),dict):
+                item[key]=artifact_numbers(run,item[key],item.get('ref'))
+    if (item.get('kind')=='lineup' and item.get('mode')=='proposed'
+            and isinstance(item.get('order'),list) and len(item['order'])==9):
+        entries=[]
+        for entry in item['order']:
+            if isinstance(entry,dict) and 'player_id' in entry:
+                require('row' not in entry,'use one row or player ID')
+                entry=entry.copy()
+                entry['row'],=player_rows(run,entry.get('ref'),[entry.pop('player_id')])
+            entries.append(entry)
+        item['order']=entries
+    return item
+
+
+def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0, order_copies=None):
     """Independently fail closed. Never transmit a model-authored record body."""
     from .product_composer import publishable
     items = []
@@ -1480,7 +1519,7 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0,
         run.event('visual_selection', selection=name)
         try:
             require(0 < len(line.encode()) <= 6500, 'selector byte limit')
-            normalized=normalize(raw)
+            normalized=resolve_selections(run,normalize(raw))
             selected_ids=None
             if (isinstance(normalized,dict) and normalized.get('kind') in ('players','lineup')
                     and 'player_ids' in normalized and not normalized.keys() & {'order','rows','refs'}
@@ -1500,14 +1539,17 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0,
                 if isinstance(view, Board):
                     # Free-form labels cannot extend, quote or reassemble text
                     # from a facts-only passage, even across multiple diagrams.
-                    require(not run.assessment or not run.assessment.private_lines, 'board withheld for facts-only sources')
+                    require(not run.copy_protected, 'board withheld for facts-only sources')
                     labels = [view.title, view.text, *(m.label for m in view.marks), *(l.label for l in view.legend)]
                     require(publishable(run, ' '.join(labels)), 'copy protection')
                 spec, records = drawing(view, question)
             elif isinstance(view, lineups.Team):
                 spec, records = lineups.team(view, run)
             elif isinstance(view, lineups.Lineup):
-                spec, records = lineups.batting_order(view, run)
+                from .editorial import order_text
+                spec,records=lineups.batting_order(view,run)
+                item=dict(after=view.after,spec=dict(v=1,**spec),records=records)
+                require(publishable(run,order_text(item)),'copy protection')
             elif isinstance(view, Identity):
                 spec, records = identities(view, run)
             elif isinstance(view, Movement):
@@ -1516,11 +1558,20 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0,
                 spec, records = locations(view, run)
             elif isinstance(view, Chart):
                 from .statistical import chart
+                if (view.display!='scatter' and view.ref and not view.refs and len(view.metrics)>1
+                        and len(set(view.metrics))==len(view.metrics)):
+                    tab,_=table(run,view.ref)
+                    keep=[m for m in view.metrics if m in tab['columns']]
+                    if keep and len(keep)<len(view.metrics):
+                        run.event('visual_skipped',reason='optional chart measure unavailable')
+                        view=view.model_copy(update=dict(metrics=keep))
                 spec, records = chart(view, run)
             else:
                 spec, records = cards(view, run)
             if selected_ids is not None:
                 require([records[k]['player'] for k in spec['refs']]==selected_ids,'selected player mismatch')
+            if order_copies is not None and isinstance(view,lineups.Lineup):
+                order_copies.append(item)
             batch = pages(spec, records, view.after + offset if view.after else None)
             require(existing+len(items)+len(batch) <= MAX_VIEWS, 'not enough remaining component slots')
             require(all(len(json.dumps(item, allow_nan=False).encode()) <= 48000 for item in batch), 'component byte limit')
@@ -1529,11 +1580,8 @@ def compile_views(run, suffix, question, *, offset=0, failures=None, existing=0,
                 run.event('visual_compiled', component=component(item['spec']))
             if isinstance(view, Board) and view.park and 'venue' not in spec:
                 run.event('visual_skipped', reason='park edition unavailable or year mismatch; generic field used')
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, RecursionError, OSError, ImportError) as exc:
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, RuntimeError, OSError, ImportError) as exc:
             why=rejection(exc)
-            if (order_recovery is not None and isinstance(exc,assignments.IncompleteOrder)
-                    and isinstance(view,lineups.Lineup) and view.mode!='recorded'):
-                order_recovery.update(problem=why,retained=exc.retained)
             run.event('visual_skipped', reason=name+': '+why)
             if failures is not None and isinstance(exc,Rejected) and isinstance(raw,dict) and (alternative:=line_alternative(raw)):
                 # Only an independently valid binding may be suggested to

@@ -177,3 +177,23 @@ def test_recorded_assignment_does_not_redirect_other_sources(with_log_slots,bloc
     if block=='proposed':member['mode']='proposed'
     if block=='paired':plan=plan.model_copy(update={'analysis':'Independent comparison'})
     assert planning.normalize_handoff(plan,r,work=work)==plan
+
+
+@pytest.mark.parametrize('measure',[
+    '2017 postseason plate appearances',
+    'regular season walks and strikeouts',
+    '2020–2022 stolen bases',
+    '2022 release speed',
+])
+def test_statistic_restriction_preserves_analytics_and_separate_origin_locks(measure):
+    q=f'Using only {measure}, compare the groups.'
+    run=product.Limits().run()
+    knowledge_runtime.constrain_request(run,q)
+    assert not run.context.publisher_only
+    assert planning.normalize_handoff(Plan(analysis=True),run).analysis
+    for locked in (q+' Consult only stats.example.',f'Use only {measure} Weekly.',
+                   f'Use only {measure}.example.',f'Cite only {measure}.'):
+        other=product.Limits().run()
+        knowledge_runtime.constrain_request(other,locked)
+        assert other.context.publisher_only
+        assert not planning.normalize_handoff(Plan(analysis=True),other).analysis

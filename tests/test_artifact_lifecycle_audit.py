@@ -2,6 +2,7 @@
 All measurements use invented inputs and the offline suite's temporary locations.
 """
 import asyncio
+import json
 
 import pytest
 
@@ -96,18 +97,16 @@ def test_alias_does_not_end_an_experience_constrained_order(desk):
                 if len(r.tables)==3:
                     return schema(tool='finish',input_artifacts=list(r.tables))
                 return schema(tool='execute_sql',years=[2021],sql=methods[len(r.tables)])
-            if name=='judge' or schema is editorial.OrderChoice:
+            if name in ('judge','composer'):
                 page = next(v for v in data['analysis_tables'] if v['ref']=='t2')
                 assert sorted(page['rows']) == [[ids[6],'CF',9],[ids[7],'RF',9]]
             if name=='judge':
                 return schema(findings={'o0':list(r.tables)})
             assert name=='composer'
-            if schema is editorial.OrderChoice:
-                groups_sent = data['presentation_options_not_evidence']['position_groups_to_check']
-                assert groups_sent['t2'] == {'CF':[ids[6]],'RF':[ids[7]]}
-                return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),
-                                            positions=[*assignments.FIELD,'DH']))
-            return schema(answer='Positions reflect observed usage [2] [3].')
+            assert schema is product_composer.Article
+            spec=dict(kind='lineup',mode='proposed',ref='t0',rows=list(range(9)),
+                      positions=[*assignments.FIELD,'DH'])
+            return schema(answer='Positions reflect observed usage [2] [3].\n:::visuals\n'+json.dumps(spec))
         article = asyncio.run(agent.ask(question, root=root, run=run, call=role))
         terminal = visual_delivery.terminal(run)
         admitted = assignments.admitted_groups(run)
@@ -122,7 +121,7 @@ def test_alias_does_not_end_an_experience_constrained_order(desk):
         assert context['editorial_order']
         assert admitted['t2'] == {'CF':[ids[6]],'RF':[ids[7]]}
         assert terminal['status'] == 'supported' and '⑨' in article
-        assert calls[-2:] == [('composer','OrderChoice'),('composer','Article')]
+        assert [c for c in calls if c[0]=='composer']==[('composer','Article')]
         run.context.local_source='logs'
         assert not assignments.admitted_groups(run)
         assert not assignments.research_context(run)['position_refs']

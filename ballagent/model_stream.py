@@ -80,7 +80,7 @@ async def article(response, run, allowed, output, *, expected=None):
         # possibly split Markdown link, citation or tag until it is complete.
         end=max(prose.rfind(c) for c in ' \t\n，。；！？')
         if end<1:continue
-        if run.assessment and run.assessment.private_lines:
+        if run.copy_protected:
             # Examine ahead of display so a streamed copy does not expose its
             # first nine words before the final-response overlap check trips.
             if not publishable(run,render(prose,allowed)):continue

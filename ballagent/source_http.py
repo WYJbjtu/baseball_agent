@@ -103,6 +103,18 @@ def document_rights(host,run=None):
     return rights
 
 
+def facts_only(run, passage):
+    """Apply the same publication rights to inspected windows and citations."""
+    from .deepseek_web import content_hosts
+    from .retrosheet import SOURCE
+    source=passage.fetched_from
+    if passage.knowledge or not source or source==SOURCE:return False
+    if source in FACTS_ONLY:return True
+    if source==DS_FETCH:return urlsplit(passage.url).hostname not in content_hosts()
+    if source in PROVIDERS or not run.product_meter:return False
+    return not document_rights(urlsplit(source).hostname,run)['quote']
+
+
 def restricts_quotation(value):
     # Do not try to allocate a publisher's snippet allowance across model turns.
     return re.search(r'\b(?:noai|noindex|nosnippet|none|unavailable_after)\b|\bmax-snippet\s*:\s*\d+',value,re.I)

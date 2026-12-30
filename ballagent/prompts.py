@@ -518,6 +518,12 @@ class Prompts:
                     data,raw=enriched,encoded
                 else:
                     r.event('research_projection_omitted',role=role,reason='context_capacity')
+            if operations:=knowledge_runtime.operational_context(r,role,data):
+                info=operations['operational_knowledge_not_evidence']
+                while len(encoded:=encode({**data,**operations}))>config.context_bytes and info.get('pages'):
+                    info['pages'].pop()
+                if len(encoded)<=config.context_bytes:
+                    data,raw={**data,**operations},encoded
             from .enrichment import visible
             if notes:=visible(r,role,data):
                 enriched={**data,'judge_interpretations_not_evidence':notes}
@@ -555,6 +561,7 @@ class Prompts:
                 passages=[v.get('index',i) if isinstance(v,dict) else i for i,v in enumerate(data.get('passages',data.get('originals',[])))],
                 **({'projection':{k:data[k] for k in ('requirements','objective_status','phase','prior_ids','steps_left','source_catalog_not_evidence','basis_lines','admitted_refs') if k in data},
                     'table_views':[{k:v.get(k) for k in ('ref','total_rows','complete','method_omitted')}|{'visible_rows':len(v.get('location_summary',v.get('rows') or []))} for v in data.get('analysis_tables',data.get('artifacts',[]))]} if r.diagnostics else {}),
+                operational_pages=[p['ref'] for p in data.get('operational_knowledge_not_evidence',{}).get('pages',())],
                 knowledge_guidance=[v['ref'] for key in ('knowledge_guidance_not_evidence','playbook_not_evidence') for v in data.get(key,[])],
                 assessment=r.task.assessments[-1]['id'] if r.task.assessments else None,
                 prior_request=(r.context.prior or {}).get('request') if role in ('semantic_interpreter','orchestrator') or role=='planner' and r.context.focus_question else None)

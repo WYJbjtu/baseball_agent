@@ -1,5 +1,6 @@
 """Synthetic Composer choices and assessed measurements, without any provider."""
 import asyncio
+import json
 from copy import deepcopy
 
 import pytest
@@ -39,66 +40,15 @@ def assigned():
     return run
 
 
-def test_minimum_reassignment_preserves_nine_and_needs_composer_endorsement():
+def test_conflicting_slots_do_not_trigger_runtime_assignment_or_invalidate_other_work():
     run=assigned()
-    calls=[]
     wrong=[*POSITIONS]
     wrong[1:3]=['2B','SS']
-
-    async def choose(role,prompt,data,schema,r):
-        calls.append(schema)
-        if len(calls)==1:
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,positions=wrong))
-        if len(calls)==2:
-            assert not any(e['event']=='order_selected' for e in r.events)
-            repair=data['possible_reassign_not_evidence']
-            assert repair=={'2':'SS','3':'2B'}
-            assert data['previous_selector_not_evidence']['rows']==PICKS
-            return schema(reassign=repair)
-        slots=data['selected_order']['slots']
-        assert [row['player_id'] for row in slots]==IDS
-        assert [row['position'] for row in slots]==POSITIONS
-        return schema(answer='The swap keeps the batting sequence and uses observed positions [2].')
-
-    answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert calls==[editorial.OrderChoice,editorial.OrderChoice,product_composer.Article]
-    card,=run.presentation['items']
-    assert answer.startswith(editorial.order_text(card))
-    assert [p['operand']['row'] for p in decisions.chosen_order(run,answer)['slots']]==PICKS
-
-
-def test_assignment_correction_refuses_missing_people_positions_and_ambiguous_rules():
-    rows=[dict(slot=i,player=pid,position=pos) for i,(pid,pos) in enumerate(zip(IDS,POSITIONS),1)]
-    eligible=assignments.admitted_groups(assigned())
-    changed=[dict(r,position=None) if r['position']=='DH' else r for r in rows]
-    assert assignments.position_correction(changed,'DH',eligible)=={'4':'DH'}
-    assert assignments.position_correction(changed,None,eligible) is None
-    assert assignments.position_correction(rows,'P',eligible) is None
-    assert assignments.position_correction(rows,'DH',None) is None
-    assert assignments.position_correction(rows[:-1],'DH',eligible) is None
-    for invalid in (dict(slot=1),dict(player=IDS[0]),dict(player=None),dict(player=999999)):
-        assert assignments.position_correction([*rows[:-1],dict(rows[-1],**invalid)],'DH',eligible) is None
-    # Unselected alternatives cannot replace the nine supplied identities.
-    eligible['t1']['CF']=[999999]
-    assert assignments.position_correction(rows,'DH',eligible) is None
-
-
-def test_suggested_correction_never_plays_without_endorsement():
-    run=assigned()
-    calls=[]
-
-    async def choose(role,prompt,data,schema,r):
-        calls.append(schema)
-        if len(calls)==1:
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,
-                                        positions=[*POSITIONS[:-1],None]))
-        assert data['possible_reassign_not_evidence']=={'9':'CF'}
-        return schema()
-
-    answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert calls==[editorial.OrderChoice]*2
-    assert 'Missing CF' in answer and not decisions.chosen_order(run,answer)
-    assert not any(e['event']=='order_selected' for e in run.events)
+    rows=[dict(slot=i,player=pid,position=pos) for i,(pid,pos) in enumerate(zip(IDS,wrong),1)]
+    with pytest.raises(assignments.IncompleteOrder,match='No matched experience for SS in slot 3') as issue:
+        assignments.validate(rows,complete=True,rule='DH',experience=assignments.admitted_groups(run))
+    assert rows[2] not in issue.value.retained and rows[1] in issue.value.retained
+    assert rows[2]['position']=='SS' and not decisions.chosen_order(run,'')
 
 
 def mixed(run):
@@ -118,20 +68,10 @@ def test_multi_table_ids_use_their_own_rows_and_omit_only_unbound_measure():
 
     async def choose(role,prompt,data,schema,r):
         calls.append(schema)
-        if schema is editorial.OrderChoice:
-            assert 'verified_batting_rows' in data['presentation_options_not_evidence']
-            index=data['presentation_options_not_evidence']['verified_batting_rows']
-            assert set(index)=={'t0','t2'}
-            return schema(selector=raw)
-        slots=data['selected_order']['slots']
-        assert [row['player_id'] for row in slots]==IDS
-        assert [row['position'] for row in slots]==POSITIONS
-        assert slots[0]['metrics']=={'h':52} and slots[1]['metrics']=={'n':101}
-        return schema(answer='The on-field roles follow the observed groups [2].')
-
+        return schema(answer='The on-field roles follow the observed groups [2].\n:::visuals\n'+json.dumps(raw))
     answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert calls==[editorial.OrderChoice,product_composer.Article]
-    assert [e['count'] for e in run.events if e['event']=='order_metric_omitted']==[9]
+    assert calls==[product_composer.Article]
+    assert sum(e.get('omitted',0) for e in run.events if e['event']=='visual_skipped')==9
     for i,slot in enumerate(decisions.chosen_order(run,answer)['slots']):
         assert slot['operand']==dict(original_ref='t0' if i%2==0 else 't2',
                                     row=PICKS[i] if i%2==0 else 9-PICKS[i],
@@ -141,9 +81,7 @@ def test_multi_table_ids_use_their_own_rows_and_omit_only_unbound_measure():
 def test_unknown_optional_measure_cannot_erase_constraints_or_choose_between_rows():
     run=assigned()
     raw=mixed(run)
-    index={ref:dict(rows=[[i,row[1],None] for i,row in enumerate(run.tables[ref]['rows'])])
-           for ref in ('t0','t2')}
-    resolved=editorial.indexed_choice(raw,index)
+    resolved=presentation.resolve_selections(run,raw.copy())
     for bad in (dict(team='BOS'),dict(year=2023),dict(mode='recorded')):
         with pytest.raises(ValueError):
             editorial.bind_order(run,dict(resolved,**bad))
@@ -153,57 +91,70 @@ def test_unknown_optional_measure_cannot_erase_constraints_or_choose_between_row
     duplicate=dict(resolved['order'][-1],ref='t2',row=9-PICKS[0])
     with pytest.raises(assignments.IncompleteOrder,match='Duplicate batter') as failure:
         editorial.bind_order(run,dict(resolved,order=[*resolved['order'][:-1],duplicate]))
-    assert failure.value.corrections is None
+    assert len(failure.value.retained)==7
     for bad in (dict(player_id=True),dict(row=0),dict(player_id=999999),dict(ref='t3')):
         with pytest.raises(presentation.Rejected):
-            editorial.indexed_choice(dict(raw,order=[dict(raw['order'][0],**bad),*raw['order'][1:]]),index)
-    index['t0']['rows'].append([10,IDS[0],None])
+            presentation.resolve_selections(run,dict(raw,order=[dict(raw['order'][0],**bad),*raw['order'][1:]]))
+    run.tables['t0']['rows'].append(run.tables['t0']['rows'][PICKS[0]])
     with pytest.raises(presentation.Rejected,match='ambiguous'):
-        editorial.indexed_choice(raw,index)
-    assert not any(e['event']=='order_metric_omitted' for e in run.events)
+        presentation.resolve_selections(run,raw)
+    assert not any(e['event']=='visual_compiled' for e in run.events)
 
 
-def partial(draft):
+def test_partial_decision_without_graphic_keeps_valid_citation_and_another_finding():
     run=selection()
-    run.delivered_slots=dict(slots=[dict(slot=i) for i in range(1,10)])
-    run.task.assessments.append(dict(id=1,notes=[],conflicts=[]))
-    calls=[]
-
+    run.task.visuals=[dict(kind='lineup',count=1)]
     async def choose(role,prompt,data,schema,r):
-        calls.append(schema)
-        if schema is editorial.OrderChoice:
-            return schema(selector=dict(kind='lineup',mode='proposed',ref='t0',rows=PICKS,
-                                        positions=[*POSITIONS[:-1],None]))
-        assert data['assignment_unresolved'] and data['article_only']
-        assert 'previous_selector_not_evidence' not in data and 'selected_order' not in data
-        assert data['basis_lines']==[1] and data['analysis_tables'][0]['ref']=='t0'
-        return schema(answer=draft)
-
+        assert schema is product_composer.Article and 'selected_order' not in data
+        return schema(answer='Tentative catcher: Test Hitter 8 [1].\n\nThe remaining selection is unresolved [9].')
     answer=asyncio.run(product_composer.compose(run.task.question,run,choose))
-    assert calls==[editorial.OrderChoice,editorial.OrderChoice,product_composer.Article]
-    assert not run.presentation and run.delivered_slots is None and not decisions.chosen_order(run,answer)
-    assert visual_delivery.terminal(run)['status']=='partial'
-    assert 'Missing CF' in answer and 'Test Hitter 8 (C)' in answer
-    return answer,run
-
-
-def test_unresolved_assignment_can_keep_a_separate_cited_finding():
-    draft='Test Hitter 8 collected 52 hits in 108 observed trips [1]. That supports considering the bat, with defensive fit still open.'
-    answer,run=partial(draft)
-    assert answer.startswith(draft) and run.delivered_summary==draft
+    assert 'Test Hitter 8 [1]' in answer and 'unresolved' in answer and '[9]' not in answer
+    assert not decisions.chosen_order(run,answer)
     assert [e['inline_citations'] for e in run.events if e['event']=='composition']==[[1]]
+    assert visual_delivery.terminal(run)['status']=='partial'
 
 
-@pytest.mark.parametrize('draft',[
-    'Invented result without evidence.',
-    'Invented citation [9].',
-    'Invented controls [1].\n:::visuals\n{"kind":"lineup"}',
-    'Invented order [1]. '+', '.join('Hitter '+str(i) for i in range(9)),
-    'Invented order [1]. '+' '.join(f'{i}) Hitter {i}' for i in range(1,10)),
-    'Invented order [1]. '+' / '.join(f'Hitter {i}' for i in range(1,10)),
-    'Invented order [1]. '+' '.join(f'Test Hitter {i}' for i in range(1,10)),
-])
-def test_failed_selection_cannot_return_an_invented_nine_or_fake_citation(draft):
-    answer,run=partial(draft)
-    assert 'Invented' not in answer
-    assert not any(e['event']=='composition' for e in run.events)
+def test_nested_research_can_select_native_records_without_copying_claims():
+    from ballagent.domain import Contribution, ResearchReview
+    from test_presentation import views
+    run=selection()
+    ws=run.workspace
+    ws.submit(run,'planner',[Contribution(topic='Approaches',evidence=['t0'],
+        content={'pair':[{'who':870008,'guess':123456}], 'other':[True,False]})])
+    ws.submit(run,'analytics',[Contribution(op='append',base=1,target='f0',path=['pair'],
+        content={'who':870001,'guess':123456})])
+    spec=dict(kind='players',ref='t0',metrics=['h'],
+              player_ids=dict(artifact='f0',revision=2,path=['pair'],field='who'))
+    def show(role):
+        ws.projected(run,role,{'research_contributions':[ws.read(run,role,'f0')]})
+    show('composer')
+    assert not views(run,spec)  # seen but unreviewed
+    show('judge')
+    run.task.assessments.append(dict(id=1,conflicts=[],notes=[]))
+    ws.assess(run,[ResearchReview(id='f0',revision=2,status='supported',basis='The two participants are present.')])
+    show('composer')
+    card,=views(run,spec)
+    assert list(card['records'])==['t0:8','t0:1'] and '123456' not in str(card)
+    assert [row['metrics']['m0']['value'] for row in card['records'].values()]==[52,59]
+    assert [e['revision'] for e in run.events if e['event']=='visual_artifact_selection']==[2]
+    for bad in [dict(revision=1),dict(field='guess'),dict(path=['other']),dict(path=[-1]),dict(field='missing')]:
+        assert not views(run,dict(spec,player_ids=spec['player_ids']|bad))
+    assert not views(selection(),spec)
+    run.tables['t0']['local_only']=True
+    assert not views(run,spec)
+    run.tables['t0']['local_only']=False
+    ws.submit(run,'planner',[Contribution(op='set',base=2,target='f0',path=['pair',0,'who'],content=870004)])
+    assert not views(run,spec)
+
+
+def test_an_unreviewed_object_guides_editorial_choices_but_cannot_insert_citations():
+    from ballagent.domain import Contribution
+    run=selection()
+    ws=run.workspace
+    ws.submit(run,'analytics',[Contribution(topic='Tactical choice',content={'idea':'Hold runners'},evidence=['t0'])])
+    ws.projected(run,'composer',{'research_contributions':[ws.read(run,'composer','f0')]})
+    async def choose(role,prompt,data,schema,r):
+        return schema(answer='Independently checked observation [1].\n\nAn invalid shortcut {{finding:f0:1}}')
+    answer=asyncio.run(product_composer.compose('What would you do?',run,choose))
+    assert answer.startswith('Independently checked observation [1].')
+    assert '{{finding:' not in answer

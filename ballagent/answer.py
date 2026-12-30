@@ -55,7 +55,6 @@ def finish(run, answer, reason, method):
             'model_http_error':'The provider returned an HTTP error. Unknown usage remains charged at its reserved bound.',
             'model_transport_failure':'The model connection failed or timed out. No automatic transport retry was made.',
             'model_schema_mismatch':'The model did not return a usable role decision.',
-            'duplicate order':'The batting order is available, but its explanation could not be reconciled with the selection.',
             'unrecognized_model_message':'The provider returned an unrecognized role message; the turn was stopped.',
             'model_refusal':'The provider declined this request.',
             'deadline':'The request reached its time limit.',
@@ -572,13 +571,10 @@ def assess(question: str, results: list[Result], verdict: Verdict, run: Run, pas
         if p.knowledge:return f'{p.text} — {p.title} ({p.url}; local record {p.knowledge["ref"]})'
         from .retrosheet import SOURCE
         if p.fetched_from==SOURCE:return f'{p.title} ({p.url}): {p.text}'
-        from .source_http import PROVIDERS,FACTS_ONLY,DS_FETCH,document_rights
-        from .deepseek_web import content_hosts
+        from .source_http import PROVIDERS,facts_only
         provider=PROVIDERS.get(p.fetched_from)
         date=f'; index publication time {p.index_published}' if p.index_published else ''
-        if (p.fetched_from in FACTS_ONLY or
-                p.fetched_from==DS_FETCH and urlsplit(p.url).hostname not in content_hosts() or
-                run.product_meter and p.fetched_from and not provider and not document_rights(urlsplit(p.fetched_from).hostname,run)['quote']):
+        if facts_only(run,p):
             private_lines[position]=p.text
             via=f'{provider} (not an original read{date})' if provider else 'Original, facts only'
             return f'{via}, block {p.paragraph} — {p.title} ({p.url})'

@@ -381,6 +381,8 @@ def analytical_hints(q,run,caller,*,views=(),detail=False,brief=False):
     projection={'planner':'direction','analytics':'method','judge':'check','composer':'meaning'}
     if caller not in projection or not method_allowed(run):return []
     if detail and caller not in ('planner','analytics'):raise ValueError('method detail is for research only')
+    if detail and re.fullmatch(r'k[0-9]{1,3}',q):
+        return hints(q,run,caller,collection='operations')
     fields=[];concepts=[] if detail else [_concepts(run)]
     for view in views:
         tab=run.tables.get(view.get('ref'))
@@ -402,8 +404,70 @@ def analytical_hints(q,run,caller,*,views=(),detail=False,brief=False):
     return result
 
 
+_READ_OPERATIONS={
+    'semantic_interpreter':'Understand scope. Research roles may share partial fN objects independently of presentation.',
+    'orchestrator':'In continuation use action inspect with refs ["k0"].',
+    'planner':'Use retrieve with method "k0".',
+    'analytics':'Use tool retrieve_context with query "k0".',
+    'web_research':'Use action retrieve_context with query "k0". Never send these references to search.',
+    'judge':'Use inspect {"k0":0}.',
+    'composer':'Use INSPECT k0:0. Substitute the desired key.',
+}
+
+
+def _operations_allowed(run,caller):
+    return (caller in _READ_OPERATIONS and method_allowed(run)
+            and os.getenv('BASEBALL_OPERATIONAL_KNOWLEDGE','1')=='1')
+
+
+def operational_context(run,caller,data):
+    """Extra context only after evidence and shared work have fit.
+
+    The catalog describes possibilities. The offer list names bindings
+    currently available. Both are independent of the completed article.
+    """
+    if not _operations_allowed(run,caller):return {}
+    from . import knowledge_operations as ops
+    try:
+        version,_=ops.edition()
+        info={'edition':version,'purpose':'Shared research objects evolve by revision. Check authored claims against native evidence.'}
+        if not (data.get('inspection_complete') or data.get('requested_context') or run.finishing()):
+            info['read']=_READ_OPERATIONS[caller]
+            if caller!='semantic_interpreter':
+                info['reference']='k0 updates and review, k1 optional field vocabulary, k2 presentation catalog'
+        if caller=='composer' and not run.finishing():
+            seen={v.get('ref') for v in data.get('requested_pages',())}
+            pages=[] if 'k2' in seen else [ops.page('k2')]
+            aliases={'field':'board','zone':'board','relationship':'chart','bars':'chart',
+                     'heat':'locations','density':'locations','scatter':'locations'}
+            kinds=[aliases.get(v['kind'],v['kind']) for v in run.task.visuals]
+            options=data.get('presentation_options_not_evidence',{})
+            kinds.extend(v.get('kind') for v in options.get('compatible_selectors',()))
+            keys={kind:f'k{i}' for i,kind in enumerate(ops.COMPONENTS,3)}
+            count=0
+            for kind in dict.fromkeys(kinds):
+                if kind in keys and keys[kind] not in seen:
+                    pages.append(ops.page(keys[kind]))
+                    count+=1
+                    if count==2:break
+            if pages:info['pages']=pages
+        return {'operational_knowledge_not_evidence':info}
+    except _UNAVAILABLE:
+        run.event('operational_guidance_omitted',caller=caller)
+        return {}
+
+
 def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=None):
     """Non-material context. Product review/synthesis may consult methods, never new factual evidence."""
+    if collection=='operations':
+        if not _operations_allowed(run,caller) or filters:return []
+        from .knowledge_operations import page
+        try:row=page(q)
+        except _UNAVAILABLE:return []
+        if not row:return []
+        run.event('context_retrieval',caller=caller,purpose='operations',edition=row['edition'],
+                  refs=[q],status='context_candidates',reads=1)
+        return [row]
     if caller=='semantic_interpreter' and (collection not in ('metric','domain') or not planner_wiki_allowed(run) or run.context.required_collection):return []
     method_only=caller in ('semantic_interpreter','judge','composer') and run.product_meter is not None and collection in ('metric','schema','domain')
     if not method_only and caller not in ('planner','analytics','web_research','orchestrator'):raise ValueError('role needs registered evidence references')
@@ -457,10 +521,12 @@ def hints(q,run,caller='analytics',*,collection=None,filters=None,diagnostics=No
 
 
 def inspect_task(run,ref,caller,*,visual=False,offset=0):
-    """Resolve a request artifact, never an arbitrary corpus read at composition."""
+    """Resolve request artifacts or a project guide. Never reopen the corpus at composition."""
+    if not visual and not offset and re.fullmatch(r'k[0-9]{1,3}',ref):
+        return next(iter(hints(ref,run,caller,collection='operations')),None)
     if not visual and re.fullmatch(r'f[0-9]{1,3}',ref):
-        if item:=run.workspace.read(run,caller,ref):
-            run.event('reference_inspect',caller=caller,purpose='context',ref=ref)
+        if item:=run.workspace.page(run,caller,ref,offset):
+            run.event('reference_inspect',caller=caller,purpose='context',ref=ref,offset=offset)
             return {'ref':ref,**item}
         return None
     if caller in ('orchestrator','planner','judge') and not visual and re.fullmatch(r'h[0-9]{1,3}',ref):
