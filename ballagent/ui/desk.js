@@ -65,7 +65,7 @@
       const remaining=limits?.interactive?.[provider]?.remaining_nano;
       let note=profile.selectedOptions[0].title;
       if(limits?.[provider+'_paused'])note='Provider paused. Review Sources & usage.';
-      else if(remaining!=null && remaining<=(expert?800000000:20000000))
+      else if(remaining!=null && remaining<limits.minimum_nano?.[profile.value])
         note='Insufficient interactive allowance after holds. Review Sources & usage or run ./start-local --setup.';
       text.hidden=false;text.textContent=profile.title=note;
       node('status').dataset.processor=expert?'OpenAI':'DeepSeek';

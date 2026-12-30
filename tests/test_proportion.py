@@ -133,9 +133,8 @@ def test_assessed_prerequisite_unlocks_only_its_authorized_inputs(desk,monkeypat
     assert r.task.status=='supported' and r.assessment.refs==['p0','t0']
 
 
-def test_judge_length_then_malformed_direct_generation_still_composes(desk,monkeypatch):
-    monkeypatch.setenv('DEEPSEEK_API_KEY','fixture');monkeypatch.setenv('BASEBALL_PRODUCT_THINKING_JUDGE','enabled')
-    monkeypatch.setenv('BASEBALL_PRODUCT_RECOVERY_JUDGE','direct')
+def test_judge_length_then_malformed_recovery_still_composes(desk,monkeypatch):
+    monkeypatch.setenv('DEEPSEEK_API_KEY','fixture')
     r=product.Limits().run();sent=[]
     decisions=['{"intent":"Count 2021 pitches","outcome":"Count","depth":"One number"}','{"action":"plan"}','{"analysis":true}',
                json.dumps(dict(tool='execute_sql',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches',complete_on_success=True)),
@@ -146,14 +145,14 @@ def test_judge_length_then_malformed_direct_generation_still_composes(desk,monke
             data=json.loads(body['messages'][1]['content'])
             assert data['analysis_tables'][0]['rows']==[[7]] and data['native_not_semantically_reviewed']==['t0']
             assert 'private analysis' not in str(body) and not data['assessment']
-        n=8192 if i==4 else 40
+        n=body['max_tokens'] if i==4 else 40
         return reply({'choices':[{'finish_reason':'length' if i==4 else 'stop','message':{
               'content':decisions[i],'reasoning_content':'private analysis'}}], 'usage':{'prompt_tokens':120,'completion_tokens':n,
               'completion_tokens_details':{'reasoning_tokens':n if i==4 else 0}}})
     wire(monkeypatch,server)
     out=asyncio.run(agent.ask('Count the 2021 pitch rows.',root=desk,run=r))
     assert out.startswith('**Provisional') and 'Seven pitch rows.' in out and 'independent scope and method review did not complete' in out
-    assert len(sent)==7 and sent[4]['thinking']['type']=='enabled' and sent[5]['thinking']['type']=='disabled'
+    assert len(sent)==7 and all(b['thinking']=={'type':'enabled'} and b['reasoning_effort']=='high' for b in sent[4:])
     assert not r.memory and not r.published and not r.task.assessments and not r.assessment.refs
     assert r.task.status=='partial' and r.task.terminal=='generation_exhausted'
     stats=telemetry.summary(r)

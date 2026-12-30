@@ -51,7 +51,7 @@ def test_interpretation_wire_policy_accounting_and_isolation(monkeypatch,tmp_pat
     role='semantic_interpreter'
     default=role_settings.settings(role)
     assert default.model=='deepseek-v4-pro' and not default.images and default.recovery=='off'
-    assert default.parameters()=={'thinking':{'type':'disabled'}}
+    assert default.parameters()=={'thinking':{'type':'enabled'},'reasoning_effort':'high'}
     assert progress.milestone({'event':'role','role':role})
     monkeypatch.setenv('BASEBALL_PRODUCT_MODEL','deepseek-flash')
     assert role_settings.settings(role).model=='deepseek-flash'

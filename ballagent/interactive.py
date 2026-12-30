@@ -191,6 +191,36 @@ def check(c, provider, amount, chosen):
         raise InteractiveLimit(name+' interactive limit insufficient including reservations. Review ./start-local --setup.')
 
 
+OPENAI_MINIMUM = 800_000_001
+
+
+def deepseek_headroom(roles, role):
+    """Keep room for review and writing. Only actual sends enter the ledger."""
+    from .telemetry import deepseek_bound
+    if role == 'composer':
+        return 0
+    remaining = ('composer',) if role == 'judge' else ('judge', 'composer')
+    # Each stage gets its own allowance for instructions, schema and JSON
+    # framing. The exact wire bound replaces the estimate at that stage.
+    projected = 0
+    for name in remaining:
+        cfg = roles[name]
+        if cfg['provider'] == 'deepseek':
+            inputs = cfg['context_bytes'] + 32768 + 512 + 1024 * cfg['images']
+            projected += deepseek_bound(cfg['model'], inputs, cfg['output'])
+    return projected
+
+
+def deepseek_minimum(roles):
+    # The full wire size is unknown at admission, but even an empty prompt
+    # needs framing and the first role's entire completion allowance.
+    from .telemetry import deepseek_bound
+    first = roles['semantic_interpreter']
+    if first['provider'] != 'deepseek':
+        return 1
+    return deepseek_headroom(roles, 'semantic_interpreter') + deepseek_bound(first['model'], 512, first['output'])
+
+
 def admit(selection, request):
     """Preflight credentials and readily detectable blocks. Wire reservation remains mandatory."""
     roles = selection.view()['roles']
@@ -205,8 +235,11 @@ def admit(selection, request):
             if product.provider_paused(c, provider):
                 raise Stop(('OpenAI' if provider=='openai' else 'DeepSeek')+' access paused. Review provider holds.')
             # Only reserve exact wire size under the send lock. Reject impossible starts here.
-            cushion = 800_000_000 if provider=='openai' else 20_000_000
-            check(c, provider, cushion+1 if roles['semantic_interpreter']['provider']==provider else 1, chosen)
+            if provider == 'deepseek':
+                minimum = deepseek_minimum(roles)
+            else:
+                minimum = OPENAI_MINIMUM if roles['semantic_interpreter']['provider']==provider else 1
+            check(c, provider, minimum, chosen)
         c.execute('INSERT INTO interactive_requests VALUES(?)', (request,))
 
 

@@ -156,6 +156,8 @@ def test_native_search_isolated_metered_and_snippet_only(tools,monkeypatch):
     monkeypatch.setenv('BASEBALL_DEEPSEEK_SEARCH_USE','facts');monkeypatch.setenv('BASEBALL_DEEPSEEK_NATIVE_SEARCH','1')
     assert not deepseek_web.native_available(tools)  # Pro stays Pro
     monkeypatch.setenv('BASEBALL_PRODUCT_MODEL_WEB_RESEARCH','deepseek-flash')
+    assert not deepseek_web.native_available(tools)  # Ordinary Flash research keeps thinking on.
+    monkeypatch.setenv('BASEBALL_PRODUCT_THINKING_WEB_RESEARCH','disabled')
     tools.task.question='PRIVATE user context'
     def server(req):
         obj=json.loads(req.content);assert obj['tools']==[{'type':'deepseek_web_search'}]

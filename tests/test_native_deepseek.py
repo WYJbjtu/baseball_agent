@@ -213,8 +213,8 @@ def test_real_png_wire_is_selective_and_reasoning_stays_private(desk,monkeypatch
     r,png=image_run();monkeypatch.setenv('DEEPSEEK_API_KEY',SECRET)
     def mock(req):
         b=json.loads(req.content)
-        assert b['model']=='deepseek-flash' and b['thinking']=={'type':'enabled'} and b['reasoning_effort']=='low'
-        assert 'tools' not in b and b['response_format']=={'type':'text'} and b['max_tokens']==8192
+        assert b['model']=='deepseek-flash' and b['thinking']=={'type':'enabled'} and b['reasoning_effort']=='high'
+        assert 'tools' not in b and b['response_format']=={'type':'text'} and b['max_tokens']==32768
         text,block=b['messages'][1]['content'];assert block['type']=='image_url'
         assert base64.b64decode(block['image_url']['url'].split(',')[1])==png
         data=json.loads(text['text']);meta,=data['attached_images_in_order']

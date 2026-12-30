@@ -50,7 +50,7 @@ def test_predispatch_stop_never_marks_an_unrelated_tool_lease(tools,monkeypatch,
     assert not calls and not access.receipt(DS).get('held')
     assert not product.status(tools.limits,tools.id)['research_tools']
     assert any(e['event']=='tool_budget_stop' for e in tools.events)==(reason=='budget')
-    allow(10)
+    allow(30)  # Cover Light's larger thinking budgets and finalization reserve.
     sibling = tools.limits.run()
     interactive.prepare(sibling,'Light')
     assert not asyncio.run(deepseek_web.search('independent',sibling,()))

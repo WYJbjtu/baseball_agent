@@ -105,7 +105,7 @@ def policy(job):
             if effort is None:
                 effort = 'low'
         elif effort is not None:
-            # A DeepSeek effort on a normally direct role must enable reasoning.
+            # An explicit DeepSeek effort pin also pins thinking on.
             name = pins.get('BASEBALL_PRODUCT_MODEL_' + role.upper(), pins.get('BASEBALL_PRODUCT_MODEL'))
             if name not in providers.OPENAI:
                 pins['BASEBALL_PRODUCT_THINKING_' + role.upper()] = 'enabled'
@@ -114,9 +114,7 @@ def policy(job):
     if 'cap' in job:
         if job['experiment'] != 'E' or type(job['cap']) is not int:
             raise ValueError('Only composition stress tests may change output')
-        name = pins.get('BASEBALL_PRODUCT_MODEL_COMPOSER', pins.get('BASEBALL_PRODUCT_MODEL'))
-        recovery = 'same' if name in providers.OPENAI else 'direct'
-        pins.update(BASEBALL_PRODUCT_OUTPUT_COMPOSER=str(job['cap']), BASEBALL_PRODUCT_RECOVERY_COMPOSER=recovery)
+        pins.update(BASEBALL_PRODUCT_OUTPUT_COMPOSER=str(job['cap']), BASEBALL_PRODUCT_RECOVERY_COMPOSER='same')
     return patch.dict(os.environ, pins)
 
 

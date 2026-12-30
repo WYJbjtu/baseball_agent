@@ -62,7 +62,8 @@ def test_settled_article_exhaustion_starts_clean_and_never_streams_abandoned_cho
             return reply({'choices':[dict(finish_reason='stop',message=dict(content=json.dumps(choice)))],
                           'usage':dict(prompt_tokens=200,completion_tokens=60)})
         if len(sent)==3:return streamed('Abandoned private choice. ',reason='length')
-        assert len(sent)==4 and body['thinking']=={'type':'disabled'}
+        assert len(sent)==4 and body['thinking']=={'type':'enabled'}
+        assert body['reasoning_effort']==sent[2]['reasoning_effort']=='high' and 'temperature' not in body
         assert 'Abandoned' not in str(body) and 'presentation_options_not_evidence' not in str(body)
         return streamed('Pick the contact hitter. ',reason='stop' if succeeds else 'length')
     wire(monkeypatch,provider)
@@ -333,19 +334,18 @@ def test_native_batting_credits_are_non_nullable_but_pitching_lines_are_nullable
     assert all(item['batting_credit'] for item in m.values())
 
 
-def test_review_preserves_output_after_length_without_overriding_a_pinned_profile():
+def test_review_keeps_effort_after_length_and_with_small_operator_cap():
     from dataclasses import replace
     from ballagent import role_settings
     r=product.Limits().run()
-    config=replace(role_settings.settings('composer'),adaptive=True,thinking='enabled',output=8192)
+    config=role_settings.resolve('composer','Standard','High')
     packet=dict(counts_to_trace=[],within_card_only=[],check_decision=True)
     def review(profile):
-        return role_settings.invocation(profile,'composer',r,packet)['thinking']['type']
-    assert review(config)=='enabled'
-    assert review(replace(config,output=512))=='disabled'
+        return role_settings.invocation(profile,'composer',r,packet)
+    expected={'thinking':{'type':'enabled'},'reasoning_effort':'max'}
+    assert review(config)==review(replace(config,output=512))==expected
     r.event('generation_recovery',role='composer')
-    assert review(config)=='disabled'
-    assert review(replace(config,adaptive=False))=='enabled'
+    assert review(config)==expected
 
 
 def test_unknown_optional_category_preserves_literal_requirements_and_valid_roles():

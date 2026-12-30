@@ -323,8 +323,9 @@ def test_real_wire_length_settles_then_one_fresh_tool_decision(desk,monkeypatch,
     wire(monkeypatch,mock)
     out=asyncio.run(agent.ask('Measure the pitch count in 2021.',root=desk,run=r))
     assert out.startswith('Measured') and 'private chain' not in str(r.events)
-    assert [v['thinking']['type'] for v in sent[3:6]]==['enabled','disabled','enabled']
-    assert 'reasoning_effort' not in sent[4] and sent[4]['max_tokens']==sent[3]['max_tokens']
+    assert all(v['thinking']=={'type':'enabled'} and v['reasoning_effort']=='high' for v in sent[3:6])
+    assert sent[4]['max_tokens']==sent[3]['max_tokens']==24576
+    assert 'smallest useful next decision' in sent[4]['messages'][0]['content']
     assert product.status(r.limits,r.id)['turn']['unsettled']==0
     stats=telemetry.summary(r);assert stats['generation_recoveries']==1 and stats['sql_executions']==1 and stats['composed']
     assert stats['model_sends'][0]['role']=='semantic_interpreter'
@@ -363,5 +364,6 @@ def test_explicit_thinking_setting_is_not_overridden(desk,monkeypatch):
     assert role_settings.settings('analytics').recovery=='same'
     monkeypatch.setenv('BASEBALL_PRODUCT_RECOVERY_ANALYTICS','off')
     assert role_settings.settings('analytics').recovery=='off'
-    monkeypatch.setenv('BASEBALL_PRODUCT_RECOVERY_ANALYTICS','arbitrary')
-    with pytest.raises(model.Stop):role_settings.settings('analytics')
+    for unsupported in ('direct','arbitrary'):
+        monkeypatch.setenv('BASEBALL_PRODUCT_RECOVERY_ANALYTICS',unsupported)
+        with pytest.raises(model.Stop):role_settings.settings('analytics')

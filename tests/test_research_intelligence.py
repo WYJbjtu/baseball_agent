@@ -16,8 +16,8 @@ def test_local_role_experiment_and_precedence(desk,monkeypatch):
     models=role_settings.catalog()
     pro={'semantic_interpreter','web_research','planner'}
     assert {k for k,v in models.items() if v['model']=='deepseek-v4-pro'}==pro
-    assert all(not models[k]['images'] and models[k]['thinking']=='disabled' for k in pro)
-    assert models['composer']['images']==2 and models['analytics']['adaptive']
+    assert all(not models[k]['images'] and models[k]['thinking']=='enabled' for k in pro)
+    assert models['composer']['images']==2 and not any(m['adaptive'] for m in models.values())
     monkeypatch.setenv('BASEBALL_PRODUCT_MODEL','deepseek-flash')
     assert role_settings.settings('planner').model=='deepseek-flash'
     monkeypatch.setenv('BASEBALL_PRODUCT_MODEL_PLANNER','deepseek-v4-pro')

@@ -97,22 +97,21 @@ def test_pg_pair_and_operator_serial_policy(desk,monkeypatch):
     with pytest.raises(Stop):product.Limits.configured()
 
 
-def test_local_feedback_escalates_on_a_failed_decision_and_pins_win(desk,monkeypatch):
+def test_local_feedback_preserves_effort_and_pins_win(desk,monkeypatch):
     r=product.Limits().run();r.simple_analysis=True;efforts=[]
     def params(role,data):return role_settings.invocation(role_settings.settings(role),role,r,data)
     async def decide(role,prompt,data,s,run):
-        efforts.append(params(role,data)['thinking']['type'])
+        efforts.append(params(role,data))
         if len(efforts)==1:return s(tool='execute_sql',years=[2021],sql='SELECT COUNT(unknown) FROM pitches')
         return s(tool='execute_sql',years=[2021],sql='SELECT COUNT(*) AS n FROM pitches',complete_on_success=True)
     w=Execution(r,desk,'Measure',{},False);r.source_catalog={'archive':{'listed_partition_years':[2021]}}
     assert asyncio.run(lab.analyze('Measure',w,decide)) is None
-    assert asyncio.run(lab.analyze('Measure',w,decide)) is None and efforts==['disabled','enabled']
-    assert params('composer',{})=={'thinking':{'type':'disabled'}}
-    assert params('composer',{'inspection_complete':True})['reasoning_effort']=='low'
-    assert params('composer',{'conflicts_not_findings':['conflicting reports']})['reasoning_effort']=='high'
-    assert params('judge',{})=={'thinking':{'type':'disabled'},'temperature':0.2}
-    assert params('judge',{'analysis_tables':[{'source':'python'}]})['reasoning_effort']=='low'
-    assert params('judge',{'analysis_tables':[{'checked_comparisons':[{'rank':1}]}]})['reasoning_effort']=='low'
+    expected={'thinking':{'type':'enabled'},'reasoning_effort':'high'}
+    assert asyncio.run(lab.analyze('Measure',w,decide)) is None and efforts==[expected,expected]
+    assert params('composer',{})==params('composer',{'inspection_complete':True})==expected
+    assert params('composer',{'conflicts_not_findings':['conflicting reports']})==expected
+    assert params('judge',{})==params('judge',{'analysis_tables':[{'source':'python'}]})==expected
+    assert params('judge',{'analysis_tables':[{'checked_comparisons':[{'rank':1}]}]})==expected
     monkeypatch.setenv('BASEBALL_PRODUCT_EFFORT_ANALYTICS','max');r.analytical_feedback=True
     assert params('analytics',{})['reasoning_effort']=='max'
     assert params('analytics',{'format_errors':['shape']})['reasoning_effort']=='max'
@@ -175,6 +174,7 @@ def test_discretionary_wire_interrupted_not_retried_or_refunded(desk,monkeypatch
     assert asyncio.run(model.complete('composer','Write.',{},Article,r)).answer=='So far.'
     st=product.status(r.limits,r.id)
     assert st['turn']['sends']==len(sends)==2 and st['turn']['unsettled']==1
+    assert all(b['thinking']=={'type':'enabled'} and b['reasoning_effort']=='high' for b in sends)
     assert st['model_bounds_today']['reserved']==0 and st['turn']['output_tokens']==sends[0]['max_tokens']+3
     assert telemetry.summary(r)['interrupted_sends']==1
 

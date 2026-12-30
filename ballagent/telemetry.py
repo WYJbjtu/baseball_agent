@@ -12,6 +12,12 @@ from datetime import timedelta
 RATES={'deepseek-flash':(3,150,600),'deepseek-v4-pro':(22,660,1980)}
 
 
+def deepseek_bound(model, input_bound, output_bound):
+    """Peak nano-USD, assuming a cold cache and the entire completion budget."""
+    _, miss, out = RATES[model]
+    return 2 * (input_bound * miss + output_bound * out)
+
+
 # Group by the request builder's fields, never values or user wording. Keep
 # free-form keys and all fingerprints out of both wire events and the ledger.
 CONTEXT_GROUPS = {

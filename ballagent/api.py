@@ -160,6 +160,10 @@ def create_app(*, limits=None, archive_only=False, pg_inventory=None, maintain_a
         return False
 
     def client_usage(accounting):
+        if selectable() and accounting and 'interactive' in accounting:
+            minimum = {profile: interactive.deepseek_minimum(role_settings.snapshot(profile).view()['roles'])
+                       for profile in ('Light', 'Standard')}
+            return {**accounting, 'minimum_nano': {**minimum, 'Expert': interactive.OPENAI_MINIMUM}}
         if not accounting or limits.profile=='local':return accounting
         # Anonymous demo visitors need their turn's usage, not a shared ledger
         # or the timing/disposition of someone else's model request.

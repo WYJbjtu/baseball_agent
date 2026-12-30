@@ -358,7 +358,9 @@ def reserve_tool(request,operation,fingerprint,*,interactive_turn=False,run=None
             raise Stop('previously rejected tool input; choose a different request')
         if c.execute('SELECT 1 FROM interactive_requests WHERE request=?',(request,)).fetchone():
             from . import interactive
-            interactive.check(c,'deepseek',750_000,interactive.policy())
+            selection = getattr(run.product_meter, 'selection', None) if run else None
+            reserve = interactive.deepseek_headroom(selection.view()['roles'], 'web_research') if selection else 0
+            interactive.check(c,'deepseek',750_000 + reserve,interactive.policy())
         elif interactive_turn:
             raise Stop('interactive request missing from ledger')
         elif studying():reserve_study(c,request,750_000+800_000_000)
@@ -499,6 +501,7 @@ class Meter:
 
 
     def reserve(self, input_bound, output_bound, *, run=None):
+        from . import interactive
         with transaction() as c:
             if self.pending is not None:
                 raise Stop('previous send not settled')
@@ -525,12 +528,13 @@ class Meter:
                     price = providers.cost(model,input_bound,output_bound,0,input_bound)
                     reserve = 0 if role=='composer' else 450_000_000 if role=='judge' else 800_000_000
                 else:
-                    from .telemetry import RATES
-                    _,miss,out = RATES[model]
-                    price = 2*(input_bound*miss+output_bound*out)
-                    reserve = 0 if role=='composer' else 20_000_000
+                    from .telemetry import deepseek_bound
+                    price = deepseek_bound(model, input_bound, output_bound)
+                    if self.selection is not None:
+                        reserve = interactive.deepseek_headroom(self.selection.view()['roles'], role)
+                    else:
+                        reserve = 0 if role=='composer' else 20_000_000
                 if self.selection is not None:
-                    from . import interactive
                     if not c.execute('SELECT 1 FROM interactive_requests WHERE request=?',(self.request,)).fetchone():
                         raise Stop('interactive request missing from ledger')
                     interactive.check(c,provider,price+reserve,interactive.policy())

@@ -62,14 +62,14 @@ def test_role_wires(monkeypatch,profile,effort):
             else:
                 pro=profile=='Standard' and role in ('semantic_interpreter','planner','web_research')
                 assert body['model']==('deepseek-v4-pro' if pro else 'deepseek-flash')
-                direct=not strategic or role=='analytics' and effort=='Low'
-                assert body['thinking']['type']==('disabled' if direct else 'enabled')
-                high=effort=='High' or role=='composer' and effort=='Medium'
-                assert body.get('reasoning_effort')==(None if direct else 'high' if high else 'low')
+                assert body['thinking']=={'type':'enabled'}
+                assert body['reasoning_effort']=={'Low':'low','Medium':'high','High':'max'}[effort]
             assert body['model']==selection['roles'][role]['model']
         await model.complete('analytics','Repair.',{'format_errors':['bad input']},Pick,run)
         if profile=='Expert':assert wires[-1]['reasoning']['effort']=='low'
-        else:assert wires[-1]['thinking']['type']=='disabled'
+        else:
+            assert wires[-1]['thinking']=={'type':'enabled'}
+            assert wires[-1]['reasoning_effort']==selection['roles']['analytics']['effort']
     assert not wires
     asyncio.run(exercise())
     state=product.status(run.limits,run.id)
@@ -103,6 +103,7 @@ def test_controls_and_switching(monkeypatch):
                 if thread:message.update(profile=profile,effort='High')
                 answer=(await c.post('/api/ask',json=message)).json()
                 assert answer['configuration']['profile']==profile
+                assert answer['usage']['minimum_nano']=={'Light':214886400,'Standard':238018560,'Expert':800000001}
                 if thread:assert answer['thread']==thread
                 thread=answer['thread']
             assert seen[0][0].effort=='Medium' and seen[1][0].effort=='High'

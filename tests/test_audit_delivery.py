@@ -353,17 +353,17 @@ def test_article_citation_strips_mixed_handle_without_authorizing_more_sources()
     assert product_composer.render('Fact [3 t0] [6 p2] or [1]',{'1','3'})=='Fact [3]  or [1]'
 
 
-def test_numerical_explanation_can_check_work_without_buying_a_second_pass(monkeypatch):
+def test_composer_effort_is_independent_of_arithmetic_and_capacity():
     from ballagent import role_settings
     r=product.Limits().run()
     r.explanation=True
     config=role_settings.settings('composer')
     def policy(q):
         return role_settings.invocation(config,'composer',r,{'question':q})
-    assert policy('What is slugging?')['thinking']['type']=='disabled'
-    assert policy('Compare 3/15 and 4/19')['reasoning_effort']=='low'
+    expected={'thinking':{'type':'enabled'},'reasoning_effort':'high'}
+    assert policy('What is slugging?')==policy('Compare 3/15 and 4/19')==expected
     r.finalizing_for_capacity=True
-    assert policy('Compare 3/15 and 4/19')['thinking']['type']=='disabled'
+    assert policy('Compare 3/15 and 4/19')==expected
 
 
 def test_joined_game_key_and_equalities_never_inherit_other_club_or_counts():
