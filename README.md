@@ -61,7 +61,7 @@ source .venv/bin/activate
 
 Open [127.0.0.1:8765](http://127.0.0.1:8765/) on the same machine. Keep this single-operator desk on numeric loopback. Never expose it through a tunnel or reverse proxy.
 
-The composer starts on **Standard · Medium**. Light uses Flash, Standard uses a mix of DeepSeek Pro and Flash, and Expert uses GPT-6.2 Sol. Select Low, Medium or High independently. Preferences apply to the next question, including follow-ups. Change profiles without restarting. **Sources & usage** shows local accounting and includes the preference reset. **Execution and resources** shows the models, effort and evidence references for each answer.
+The composer starts on **Standard · Medium**. Light uses Flash, Standard uses a mix of DeepSeek Pro and Flash, and Expert uses GPT-6.2 Sol. On Light and Standard, [all seven roles use thinking](docs/engineering/FULL_DEEPSEEK_REASONING.md). Low, Medium and High request `low`, `high` and `max` respectively, including during editing and recovery. Preferences apply to the next question, including follow-ups. Change profiles without restarting. **Sources & usage** shows local accounting and includes the preference reset. **Execution and resources** shows the models, effort and evidence references for each answer.
 
 All three profiles can use [authorized detailed data](docs/engineering/DETAILED_DATA_PROCESSING_POLICY.md) for personal research. Analytics can read a single pitch, join an ordered sequence to its game or compare curated season statistics. Judge and Composer can request exact evidence by reference. The Desk sends bounded selections under the configured source and processor permissions.
 

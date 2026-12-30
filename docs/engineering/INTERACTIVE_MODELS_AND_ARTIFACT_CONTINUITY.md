@@ -28,20 +28,20 @@ The selectors sit beside the composer. During a run the active settings stay vis
 | Standard | Pro for Semantic Interpreter, Planner and Web Research. Flash for Orchestrator, Analytics, Judge and Composer | Balanced performance for general baseball research. |
 | Expert | `gpt-6.2-sol` on all seven roles | Advanced analysis and complex research. |
 
-Flash and Pro resolve to `deepseek-flash` and `deepseek-v4-pro`. The first four coordination and acquisition roles (Semantic Interpreter, Orchestrator, Planner and Web Research) use direct mode on DeepSeek and low reasoning on Sol. The other three adapt to work in progress.
+Flash and Pro resolve to `deepseek-flash` and `deepseek-v4-pro`. The [full DeepSeek reasoning policy](FULL_DEEPSEEK_REASONING.md) supersedes the original adaptive settings. All seven roles keep thinking enabled on Light and Standard.
 
 | Preference | Light and Standard | Expert |
 |---|---|---|
-| Low | Start Analytics directly. Keep low thinking available for substantive reviews, complex synthesis and recovery. | Low reasoning throughout. |
-| Medium | Original adaptive policy. Analytics usually starts low, routine feedback is direct, Judge escalates to low for substantive evidence, Composer uses direct or low and can use high for conflicts or multiple figures. | Medium for Analytics, Judge and Composer, with low on lightweight follow-ups and repairs. |
-| High | High on initial analysis, substantive review and synthesis of measured tables or figures. Preserve direct responses on routine steps and low on short checks. | High for Analytics, Judge and Composer, with the same low-effort exceptions as Medium. |
+| Low | `low` throughout | Low throughout |
+| Medium | `high` throughout | Medium for Analytics, Judge and Composer with existing low-effort exceptions |
+| High | `max` throughout | High for Analytics, Judge and Composer with the same exceptions |
 
-DeepSeek direct requests omit reasoning effort. Sol uses Responses reasoning and keeps its native recovery semantics. Feedback, formatting, end-of-turn pressure and selected editing steps can lower effort. Effort changes no source permissions, projection limits, deadlines, tool counts or required workflow. A selected preference does not guarantee a particular reasoning token count.
+Sol keeps low effort for Semantic Interpreter, Orchestrator, Planner and Web Research. Its existing feedback, formatting, finalization and editing rules can lower effort on the other roles. Effort does not change source permissions, projection limits, deadlines, tool counts or workflow. A preference cannot guarantee a particular reasoning token count.
 
 ### Authority and isolation
 
-* The desk accepts only the three named profiles and effort levels alongside the question and optional thread. The server resolves all seven role records and passes a frozen snapshot to a fresh worker. The child verifies processing compatibility and activates its own role settings. No request changes server environment variables. The completed turn metrics retain the resolved allocation, generation policy and processing profile. Per-send receipts show the actual effort after adaptation. The page, menus, status and preference changes dispatch no inference.
-* Explicit server model, provider or generation pins hide the ordinary selects. Requests attempting to override pinned selections are rejected. Role pins outrank shared pins, which outrank allocation defaults. Existing operator controls for limits, images, context and recovery remain in force. No fallback model is selected after a denial. The restricted `common` environment remains available to controlled experiments.
+* The desk accepts only the three named profiles and effort levels alongside the question and optional thread. The server resolves all seven role records and passes a frozen snapshot to a fresh worker. The child verifies processing compatibility and activates its own role settings. No request changes server environment variables. The completed turn metrics retain the resolved allocation, generation policy and processing profile. Per-send receipts show the requested provider effort. The page, menus, status and preference changes dispatch no inference.
+* Explicit server model, provider or generation pins hide the ordinary selects. Requests attempting to override pinned selections are rejected. Role pins outrank shared pins, which outrank allocation defaults. Operator limits, image and context controls still apply. Recovery supports `same` and `off`. No fallback model is selected after a denial. The restricted `common` environment remains available to controlled experiments.
 * An explicit server processing setting takes precedence over the private research opt-in. Without either, original DeepSeek permissions apply. Switching models never authorizes a processor. Missing permissions, keys, holds and unavailable allowance can prevent a turn without clearing its thread.
 * Use [private credentials](OPENAI_PROVIDER_AND_CROSS_MODEL_STUDY.md#execution-boundary) or the existing shell credentials. File defaults are `deepseek.key` and `openai.key` in the operator-owned, mode 0700 directory `~/.baseball-agent-product`. Private files must be single-link regular files with mode 0600. The browser never receives keys. The local CLI writes `interactive.json` by atomic replacement and leaves serving, standalone tool and ledger files intact.
 

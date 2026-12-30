@@ -111,6 +111,12 @@ The reviewed base for this sync is public `main` at `484e90481f490c5c6ded90f258d
 
 Keep installed observations, source archives, the knowledge index, private settings, accounting, local probes, browser traces and development ancestry outside the public clone. Recheck the exported project with disposable fixtures.
 
+## Full DeepSeek reasoning
+
+Start from public `main` at `5899e1cb75dda25d052ff152874af5fa77ed718c`. The first stage updates role settings, spending preflight, the browser allowance warning, the composition stress utility and synthetic tests. The second updates documentation and commented configuration examples. The only new files are `tests/test_full_reasoning.py` and the [reasoning policy](engineering/FULL_DEEPSEEK_REASONING.md).
+
+Use one exact `Development-Revision:` trailer per stage on the separate public history. Exclude private configuration, operator limits, actual requests, provider responses, account records, traces, test environments and serving data. Verify both trees with disposable offline fixtures.
+
 ## Repeat a reviewed export
 
 From V2, use an empty staging directory and a committed revision. The following allowlist is the first export, **not** continuing approval for future additions inside these directories.
